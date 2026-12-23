@@ -44,6 +44,8 @@ const (
 	kindText              // .brht — журнал Berichte
 	kindSuper             // суперфайл
 	kindBoard             // доска
+	kindData              // база данных
+	kindPass              // база паролей
 )
 
 // entry — строка папки. size у папки — -1: папки не обходим ради цифры.

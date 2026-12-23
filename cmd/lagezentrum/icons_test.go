@@ -74,3 +74,49 @@ func TestCreateTypes(t *testing.T) {
 		}
 	}
 }
+
+// Столбцы таблицы одинаковые при любой ширине клетки.
+func TestIconColumns(t *testing.T) {
+	st := sized(settings{}, 80, 14).st
+	for _, k := range []mark{markBoard, markData} {
+		for cw := 8; cw <= 24; cw++ {
+			img, err := png.Decode(bytes.NewReader(theme.IconMark(cw, cw*2+2, st.Gray[3], icons[k])))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := img.Bounds()
+			y, best := 0, 1<<30 // строка внутри таблицы: линии есть, но их меньше всего
+			for i := range b.Dy() {
+				n := 0
+				for x := range b.Dx() {
+					if _, _, _, a := img.At(x, i).RGBA(); a > 0xf000 {
+						n++
+					}
+				}
+				if n > 0 && n < best {
+					y, best = i, n
+				}
+			}
+			var starts []int
+			was := false
+			for x := range b.Dx() {
+				_, _, _, a := img.At(x, y).RGBA()
+				if now := a > 0xf000; now != was {
+					was = now
+					if now {
+						starts = append(starts, x)
+					}
+				}
+			}
+			if len(starts) < 4 {
+				t.Fatalf("метка %d, клетка %d: линий %v", k, cw, starts)
+			}
+			for i := 2; i < len(starts); i++ {
+				if starts[i]-starts[i-1] != starts[1]-starts[0] {
+					t.Errorf("метка %d, клетка %d: линии %v", k, cw, starts)
+					break
+				}
+			}
+		}
+	}
+}

@@ -111,9 +111,9 @@ type Palette struct {
 	// OpenFile — знак открытого файла в дереве (lagezentrum).
 	OpenFile color.Color
 
-	// IconNote, IconBericht, IconSuper, IconBoard — значки типов файлов
+	// IconNote, IconBericht, IconSuper, IconBoard, IconData, IconPass — значки типов файлов
 	// (lagezentrum): не состояние, а тип, поэтому тусклые. Пробные.
-	IconNote, IconBericht, IconSuper, IconBoard color.Color
+	IconNote, IconBericht, IconSuper, IconBoard, IconData, IconPass color.Color
 
 	// Folder — имя папки в списке файлов (minicommander): синий. Это не
 	// состояние, а тип строки. Оттенок пробный.
@@ -231,6 +231,8 @@ func NewPalette(bg color.Color) Palette {
 	p.IconBericht = c("#A8794A") // тусклый оранжевый
 	p.IconSuper = c("#4A9A94")   // тусклый бирюзовый
 	p.IconBoard = c("#5078AE")   // тусклый синий
+	p.IconData = c("#1E8F55")    // зелёный Excel, чуть светлее: фон тёмный
+	p.IconPass = c("#8A5FC0")    // тусклый фиолетовый
 	p.Folder = c("#5C9DFF")      // синий (пробный) — пока как Notice
 	p.SelBg = c("#FFFFFF")       // инверсия: белый фон
 	p.SelFg = c("#000000")       // инверсия: чёрный текст

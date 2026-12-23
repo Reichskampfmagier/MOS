@@ -47,6 +47,8 @@ const (
 	markBericht
 	markSuper
 	markBoard
+	markData
+	markPass
 	nMarks
 )
 
@@ -54,7 +56,7 @@ const (
 func (k mark) glyph() string {
 	return [nMarks]string{theme.GlyphFolded, theme.GlyphUnfolded, theme.GlyphRight,
 		theme.GlyphMove, theme.GlyphUp, theme.GlyphOpenFile,
-		theme.GlyphNote, theme.GlyphBericht, theme.GlyphSuperfile, theme.GlyphBoard}[k]
+		theme.GlyphNote, theme.GlyphBericht, theme.GlyphSuperfile, theme.GlyphBoard, theme.GlyphData, theme.GlyphPass}[k]
 }
 
 // draw — метка картинкой на две клетки w×h.
@@ -68,7 +70,7 @@ func (k mark) draw(w, h int, c color.Color) []byte {
 		return theme.UpArrow(w, h, c)
 	case markOpen:
 		return theme.OpenMark(w, h, c)
-	case markNote, markBericht, markSuper, markBoard:
+	case markNote, markBericht, markSuper, markBoard, markData, markPass:
 		return theme.IconMark(w, h, c, icons[k])
 	}
 	return theme.FoldMark(w, h, c, k == markUnfolded)
@@ -168,6 +170,10 @@ func (m model) iconStyle(t fileType, s lipgloss.Style) lipgloss.Style {
 		return s.Foreground(m.st.Palette.IconSuper)
 	case kindBoard:
 		return s.Foreground(m.st.Palette.IconBoard)
+	case kindData:
+		return s.Foreground(m.st.Palette.IconData)
+	case kindPass:
+		return s.Foreground(m.st.Palette.IconPass)
 	}
 	return s.Foreground(m.st.Palette.IconNote)
 }

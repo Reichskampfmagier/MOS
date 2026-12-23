@@ -56,6 +56,8 @@ const (
 	GlyphBericht   = "▤"
 	GlyphSuperfile = "§"
 	GlyphBoard     = "▦"
+	GlyphData      = "▥"
+	GlyphPass      = "⚿"
 
 	// GlyphCheck — проверь перед действием: не та раскладка, Caps Lock
 	// (меню авторизации neugier-guard). Оранжевый.

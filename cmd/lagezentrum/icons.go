@@ -12,7 +12,7 @@ import (
 )
 
 // Типы файлов базы: окончание, значок (icons/*.svg автора) и пункт меню
-// создания. Bericht, суперфайл и доска пока заглушки: обычные текстовые
+// создания. Все, кроме заметки, пока заглушки: обычные текстовые
 // файлы, их поведение — отдельными планами.
 
 // fileType — тип файла.
@@ -29,6 +29,8 @@ var fileTypes = []fileType{
 	{kindText, "bericht", "b", ".brht", markBericht},
 	{kindSuper, "superfile", "s", ".super", markSuper},
 	{kindBoard, "board", "o", ".board", markBoard},
+	{kindData, "database", "d", ".database", markData},
+	{kindPass, "passbase", "p", PassExt, markPass}, // одна на базу (passbase.go)
 }
 
 // typeOf — тип файла по имени; ok — он известен.
@@ -79,8 +81,10 @@ func parseIcon(data []byte) (theme.Icon, error) {
 	var svg struct {
 		ViewBox string `xml:"viewBox,attr"`
 		Stroke  string `xml:"stroke-width,attr"`
+		Step    string `xml:"data-step,attr"` // шаг линий таблицы (theme.Icon)
 		Paths   []struct {
-			D string `xml:"d,attr"`
+			D     string `xml:"d,attr"`
+			Class string `xml:"class,attr"` // over — поверх остального
 		} `xml:"path"`
 	}
 	ic := theme.Icon{Straight: true}
@@ -95,9 +99,21 @@ func parseIcon(data []byte) (theme.Icon, error) {
 	if ic.Stroke, err = strconv.ParseFloat(svg.Stroke, 64); err != nil {
 		return ic, err
 	}
-	for _, p := range svg.Paths {
-		if err := iconPath(&ic, p.D); err != nil {
+	if svg.Step != "" {
+		if ic.Step, err = strconv.ParseFloat(svg.Step, 64); err != nil {
 			return ic, err
+		}
+	}
+	for _, p := range svg.Paths {
+		lines, curved, err := iconPath(p.D)
+		if err != nil {
+			return ic, err
+		}
+		ic.Straight = ic.Straight && !curved
+		if p.Class == "over" {
+			ic.Over = append(ic.Over, lines...)
+		} else {
+			ic.Lines = append(ic.Lines, lines...)
 		}
 	}
 	if len(ic.Lines) == 0 {
@@ -106,13 +122,13 @@ func parseIcon(data []byte) (theme.Icon, error) {
 	return ic, nil
 }
 
-// iconPath — ломаные контура d — в ic.
-func iconPath(ic *theme.Icon, d string) error {
+// iconPath — ломаные контура d; curved — в нём есть кривые.
+func iconPath(d string) (lines [][][2]float64, curved bool, err error) {
 	toks := numRe.FindAllString(d, -1)
 	var line [][2]float64
 	flush := func() {
 		if len(line) > 1 {
-			ic.Lines = append(ic.Lines, line)
+			lines = append(lines, line)
 		}
 		line = nil
 	}
@@ -131,13 +147,13 @@ func iconPath(ic *theme.Icon, d string) error {
 		}
 		need := map[string]int{"M": 1, "L": 1, "C": 3}[cmd]
 		if need == 0 || i+2*need > len(toks) || (cmd != "M" && len(line) == 0) {
-			return fmt.Errorf("path near %q", toks[min(i, len(toks)-1)])
+			return nil, false, fmt.Errorf("path near %q", toks[min(i, len(toks)-1)])
 		}
 		p := make([][2]float64, need)
 		for j := range 2 * need {
 			v, err := strconv.ParseFloat(toks[i+j], 64)
 			if err != nil {
-				return err
+				return nil, false, err
 			}
 			p[j/2][j%2] = v
 		}
@@ -150,12 +166,12 @@ func iconPath(ic *theme.Icon, d string) error {
 		case "L":
 			line = append(line, p[0])
 		case "C":
-			ic.Straight = false
+			curved = true
 			line = append(line, bezier(line[len(line)-1], p[0], p[1], p[2])...)
 		}
 	}
 	flush()
-	return nil
+	return lines, curved, nil
 }
 
 // bezier — кубическая кривая отрезками, без начальной точки.

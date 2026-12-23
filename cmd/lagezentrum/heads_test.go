@@ -232,6 +232,7 @@ func TestNvimClickNoSelect(t *testing.T) {
 		}
 	}
 	lv.update(tea.MouseClickMsg(mouse(2, 3)))
+	lv.settle() // нажатие и сдвиг ближе 3 мс Neovim принимает за клик
 	lv.update(tea.MouseMotionMsg(mouse(5, 3)))
 	lv.update(tea.MouseReleaseMsg(mouse(5, 3)))
 	lv.pump("выделение мышью", func(m model) bool { return strings.HasPrefix(m.scr.mode, "visual") })

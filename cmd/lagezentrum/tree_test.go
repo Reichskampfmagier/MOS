@@ -414,6 +414,7 @@ func TestTreeMenuPlace(t *testing.T) {
 	}
 	m.tree.cur, m.file = "", "а.md"
 	m.tree.menu, m.tree.create = false, true
+	m.height += 4 // меню создания длинное: под строкой ему нужно место
 	if _, y := top(m); y != 4 {
 		t.Errorf("у открытого файла (четвёртая строка): y %d", y)
 	}

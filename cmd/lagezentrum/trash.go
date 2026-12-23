@@ -105,6 +105,9 @@ func moveIn(base, from, to string) error {
 	if _, err := os.Lstat(src); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(from), errGone)
 	}
+	if err := checkPass(base, from, to); err != nil { // passbase.go
+		return err
+	}
 	// Слой — в папку-спутник: её нет (первый слой; отмена возвращает
 	// последний) — создать; не вышло перенести — убрать снова.
 	if err := ensureLayerDir(base, to); err != nil {
@@ -178,6 +181,11 @@ func restoreItem(base, name, rel string) error {
 		return err
 	}
 	src := filepath.Join(base, TrashDir, "files", name)
+	if back := findPass(src); back != "" { // вернулась бы вторая база паролей
+		if have := findPass(base + "/"); have != "" {
+			return onePass(have)
+		}
+	}
 	if err := moveNoReplace(src, dst); err != nil {
 		return err
 	}

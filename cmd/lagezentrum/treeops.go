@@ -194,6 +194,12 @@ func (m model) createKey(k string) (model, tea.Cmd) {
 		return m, nil
 	}
 	t.create = false
+	if ft, _ := typeNamed(what); ft.kind == kindPass { // уже есть — сразу слово, а не поле имени
+		if p := t.passbase(); p != "" { // passbase.go
+			m.err = onePass(p).Error()
+			return m, nil
+		}
+	}
 	dir := m.targetDir(t.index())
 	m.err = ""
 	ft, _ := typeNamed(what) // у папки окончания нет
@@ -283,6 +289,11 @@ func createIn(base, rel string, dir bool) error {
 	p, err := basePath(base, rel)
 	if err != nil {
 		return err
+	}
+	if !dir {
+		if err := checkPass(base, "", rel); err != nil { // passbase.go
+			return err
+		}
 	}
 	if dir {
 		err = os.Mkdir(p, 0o700)
