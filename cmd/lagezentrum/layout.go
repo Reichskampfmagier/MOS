@@ -43,7 +43,19 @@ type layout struct {
 	textX int  // первый столбец колонки текста (сетки Neovim)
 	textW int  // ширина колонки текста: editW, но не больше TextWMax
 	h     int  // строк внутри рамки
+	gridX int  // столбец сетки Neovim, с которого начинается колонка
+	gridW int  // ширина всей сетки
+
+	// Двойная вкладка (split.go): две колонки. textX, textW и gridX — той,
+	// где курсор; другая — l.on.
+	two   bool
+	panes [2]pane
+	sep   int // столбец линии между ними
 }
+
+// pane — колонка текста: первый столбец на экране, ширина, первый столбец
+// в сетке Neovim.
+type pane struct{ x, w, grid int }
 
 // newLayout — раскладка для терминала w×h. wantTree — дерево выбрано в
 // меню Alt+V, treeW — его запомненная ширина (0 — по умолчанию).
@@ -73,7 +85,48 @@ func newLayout(w, h int, wantTree bool, treeW int) layout {
 func (l layout) column() layout {
 	l.textW = min(l.editW, TextWMax)
 	l.textX = l.editX + (l.editW-l.textW)/2
+	l.gridX, l.gridW = 0, l.textW
 	return l
+}
+
+// PaneGap — самый узкий зазор двойной вкладки: по обе стороны каждого
+// текста. Между ними — ещё линия.
+const PaneGap = 2
+
+// halves — l с двумя колонками одной ширины: мало места — уже обе, много —
+// лишнее поровну по обе стороны каждой, между ними — линия. gridW — какая сетка у Neovim
+// сейчас (0 — уже нужная): окна в ней делят её пополам, между ними столбец.
+func (l layout) halves(gridW int) layout {
+	w := max(min((l.editW-4*PaneGap-1)/2, TextWMax), 1)
+	gap := (l.editW - 2*w - 1) / 4
+	l.gridW, l.two = 2*w+1, true
+	now := w
+	if gridW > 0 {
+		now = max((gridW-1)/2, 1)
+	}
+	l.panes = [2]pane{
+		{l.editX + gap, min(w, now), 0},
+		{l.editX + l.editW - gap - w, min(w, now), now + 1},
+	}
+	l.sep = l.editX + l.editW/2
+	return l.on(0)
+}
+
+// on — l, где колонка текста — k-я (0 — первая). У обычной вкладки она одна.
+func (l layout) on(k int) layout {
+	if l.two {
+		p := l.panes[k]
+		l.textX, l.textW, l.gridX = p.x, p.w, p.grid
+	}
+	return l
+}
+
+// half — у какой колонки столбец x экрана.
+func (l layout) half(x int) int {
+	if l.two && x >= l.sep {
+		return 1
+	}
+	return 0
 }
 
 // maxTreeW — самое широкое дерево в окне шириной w: редактору остаётся

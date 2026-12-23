@@ -75,12 +75,13 @@ vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callba
 -- узнаёт сам. С номером последнего запроса вкладок (lagezentrum_req,
 -- tabs.go): сообщение о старом запросе Lagezentrum узнаёт и не путает с
 -- новым.
-local function file()
+local function file(half)
 	local b = vim.api.nvim_get_current_buf()
 	local name = vim.bo[b].buftype == '' and vim.api.nvim_buf_get_name(b) or ''
-	vim.rpcnotify(0, 'lagezentrum', 'file', name, vim.g.lagezentrum_req or 0)
+	vim.rpcnotify(0, 'lagezentrum', 'file', name, vim.g.lagezentrum_req or 0, half or lagezentrum_half())
 end
-vim.api.nvim_create_autocmd({'BufEnter', 'BufFilePost'}, {callback = file})
+_G.lagezentrum_file = file
+vim.api.nvim_create_autocmd({'BufEnter', 'BufFilePost'}, {callback = function() file() end})
 -- Выделение для замены набранным (select) интерфейс называет так же, как
 -- обычное, — visual; какое оно, Neovim сообщает сам.
 vim.api.nvim_create_autocmd('ModeChanged', {callback = function()
@@ -343,6 +344,10 @@ end
 
 -- Enter в командной строке: сначала проверка (оболочка, пути), потом
 -- <C-]> — раскрыть сокращение (quit.go), как сделал бы сам Enter.
+local splits = {}
+for _, c in ipairs({'split', 'vsplit', 'new', 'vnew', 'sview', 'only', 'help', 'sbuffer', 'sfind', 'tabedit', 'tabnew', 'wincmd'}) do
+	splits[c] = true
+end
 function _G.lagezentrum_cmdline()
 	if vim.fn.getcmdtype() ~= ':' then
 		return
@@ -350,6 +355,12 @@ function _G.lagezentrum_cmdline()
 	local line = vim.fn.getcmdline()
 	if usesShell(line) then
 		vim.fn.setcmdline('lua lagezentrum_noshell()')
+		return
+	end
+	-- Двойная вкладка — ровно два окна рядом (split.lua).
+	local ok, r = pcall(vim.api.nvim_parse_cmd, line, {})
+	if lagezentrum_double and ok and splits[r.cmd] then
+		vim.fn.setcmdline("lua vim.api.nvim_echo({{'two files already'}}, true, {err = true})")
 		return
 	end
 	local fixed = inBase(line)

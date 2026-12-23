@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,7 +34,29 @@ func TestLatency(t *testing.T) {
 	lv.typ(ctrlI)
 	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" })
 	lv.settle()
+	latency(t, lv)
+}
 
+// То же в двойной вкладке: рядом такая же длинная заметка.
+func TestLatencySplit(t *testing.T) {
+	lv := newSplit(t, 220, 60)
+	text := strings.Repeat("## Раздел\n\nОбычный абзац с **жирным**, _курсивом_ и 日本語, достаточно длинный, чтобы переноситься по ширине половины окна.\n\n", 2000)
+	for _, f := range []string{"а.md", "б.md"} {
+		if err := os.WriteFile(filepath.Join(lv.m.base, f), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lv.m.ed.lua(highlightLua, hlGroups(lv.m.st))
+	lv.typ(ctrlI)
+	lv.pick("а.md", enterKey)
+	lv.pick("б.md", ctrlEnter)
+	lv.pump("пара", pairIs("б.md", "б.md", "а.md"))
+	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" })
+	lv.settle()
+	latency(t, lv)
+}
+
+func latency(t *testing.T, lv *live) {
 	const n = 200
 	var nv, view []time.Duration
 	for i := 0; i < n; i++ {

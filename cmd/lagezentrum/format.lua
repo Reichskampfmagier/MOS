@@ -243,10 +243,10 @@ end
 -- under — сколько пустых строк оставить под заголовком: крупный вид
 -- занимает по две строки на каждую свою. Место одно и то же, крупно он
 -- сейчас или нет: текст ниже не прыгает.
-local function under(text, level)
+local function under(text, level, win)
 	if not scales[level] or text == '' then return 0 end
-	local win = fn.getwininfo(api.nvim_get_current_win())[1]
-	local width = win.width - win.textoff
+	local info = fn.getwininfo(win)[1]
+	local width = info.width - info.textoff
 	return math.max(2 * wrap(text, math.max(math.floor(width / scales[level]), 1)) - wrap(text, width), 0)
 end
 
@@ -256,6 +256,8 @@ local function wanted(buf, top, bot)
 	local r = scan(buf, top, bot, true)
 	local a, b
 	if writing and buf == api.nvim_get_current_buf() then a, b = region() end
+	local win = fn.bufwinid(buf) -- половины двойной вкладки одной ширины, но метки у каждой свои
+	if win < 0 then win = api.nvim_get_current_win() end
 	local rows = {}
 	local function add(row, s, e, open, group, pad)
 		if row < top or row >= bot or s >= e then return end
@@ -267,7 +269,7 @@ local function wanted(buf, top, bot)
 		add(row, h.s, h.e, a ~= nil and a[1] <= row and row <= b[1])
 		local text, len = title(buf, r, row, h)
 		-- Крупно — только заголовок сам по себе, не в списке и не в цитате.
-		local pad = h.s == 0 and under(text, h.level) or 0
+		local pad = h.s == 0 and under(text, h.level, win) or 0
 		add(row, h.e, len, true, 'LagezentrumH' .. h.level, pad)
 		if pad > 0 then table.insert(r.titles, {row, h.level, text}) end
 	end
@@ -323,22 +325,40 @@ end
 
 local function ours(buf) return vim.bo[buf].filetype == 'markdown' and vim.bo[buf].buftype == '' end
 
--- near — строки на экране с запасом: их метки верны всегда.
-local told = ''
-local function near(buf)
+-- look — строки на экране окна win с запасом: их метки верны всегда.
+local told, titles = '', {}
+local function look(win)
+	local buf = api.nvim_win_get_buf(win)
+	titles[win] = nil
 	if not ours(buf) then return end
-	local h = api.nvim_win_get_height(0)
-	local r = paint(buf, fn.line('w0') - 1 - h, math.max(fn.line('w$'), fn.line('.')) + h)
-	-- Заголовки — Lagezentrum: их картинки готовы до того, как строка
-	-- окажется на экране.
+	local h = api.nvim_win_get_height(win)
+	local r = paint(buf, fn.line('w0', win) - 1 - h, math.max(fn.line('w$', win), fn.line('.', win)) + h)
+	titles[win] = r and r.titles
+end
+
+-- tell — заголовки рядом с экраном — Lagezentrum: их картинки готовы до
+-- того, как строка окажется на экране.
+local function tell()
 	local list = {}
-	for _, t in ipairs(r and r.titles or {}) do table.insert(list, {t[2], t[3]}) end
+	for win, ts in pairs(titles) do
+		if api.nvim_win_is_valid(win) then
+			for _, t in ipairs(ts) do table.insert(list, {t[2], t[3]}) end
+		else
+			titles[win] = nil
+		end
+	end
 	table.sort(list, function(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]) end)
 	local sig = vim.inspect(list)
 	if sig ~= told then
 		told = sig
 		vim.rpcnotify(0, 'lagezentrum', 'heads', list)
 	end
+end
+
+local function near(buf)
+	if not ours(buf) then return end
+	look(api.nvim_get_current_win())
+	tell()
 end
 
 refresh = function(buf)
@@ -422,12 +442,23 @@ on({'BufWinEnter', 'FileType'}, function(buf)
 	near(buf)
 	vim.schedule(function() sweep(buf) end)
 end)
+-- Двойная вкладка: знаки видны только там, где курсор.
+local function all(f)
+	for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do f(win) end
+end
+api.nvim_create_autocmd({'WinEnter', 'WinScrolled'}, {group = group, callback = function()
+	if #api.nvim_tabpage_list_wins(0) < 2 then return end
+	all(look)
+	tell()
+end})
 -- Ширина другая — под заголовками другое место.
-on({'WinResized', 'VimResized'}, function(buf) sweep(buf) end)
+api.nvim_create_autocmd({'WinResized', 'VimResized'}, {group = group, callback = function()
+	all(function(win) sweep(api.nvim_win_get_buf(win)) end)
+end})
 function _G.lagezentrum_big(list)
 	scales, told = list, ''
 	near(api.nvim_get_current_buf())
-	sweep(api.nvim_get_current_buf())
+	all(function(win) sweep(api.nvim_win_get_buf(win)) end)
 end
 function _G.lagezentrum_format_mode(write)
 	writing = write

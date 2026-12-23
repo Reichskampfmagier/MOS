@@ -185,7 +185,7 @@ func (m model) foldStyle(s lipgloss.Style) lipgloss.Style {
 }
 
 // isOpen — файл строки r открыт в какой-нибудь вкладке.
-func (m model) isOpen(r treeRow) bool { return !r.e.dir && slices.Contains(m.tabs, r.path) }
+func (m model) isOpen(r treeRow) bool { return !r.e.dir && m.tabAt(r.path) >= 0 }
 
 // openStyle — знак открытого файла p в строке стиля s: оранжевый; только
 // что открытого — сначала тёмный того же цвета, потом горит.
@@ -208,7 +208,7 @@ func flickTick() tea.Cmd {
 // переехавшие (moves) — не открыты, а переименованы.
 func (m model) lightUp(was []string, moves [][2]string) (model, tea.Cmd) {
 	var opened []string
-	for _, p := range m.tabs {
+	for _, p := range m.openFiles() {
 		moved := slices.ContainsFunc(moves, func(mv [2]string) bool { return p == mv[1] || strings.HasPrefix(p, mv[1]+"/") })
 		if p != "" && !moved && !slices.Contains(was, p) {
 			opened = append(opened, p)

@@ -260,6 +260,20 @@ func (s *screen) cursorShape() string {
 	return s.modes[s.modeIdx].shape
 }
 
+// part — экран одной колонки текста l: у двойной вкладки — своя половина
+// сетки. Только для чтения.
+func (s *screen) part(l layout) *screen {
+	if !l.two {
+		return s
+	}
+	out := *s
+	out.w, out.cells = l.textW, make([][]cell, len(s.cells))
+	for i, line := range s.cells {
+		out.cells[i] = line[min(l.gridX, len(line)):min(l.gridX+l.textW, len(line))]
+	}
+	return &out
+}
+
 // text — сетка обычным текстом, строка на строку (для тестов и отладки).
 func (s *screen) text() string {
 	var b strings.Builder

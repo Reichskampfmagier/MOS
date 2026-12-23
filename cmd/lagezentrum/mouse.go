@@ -73,36 +73,38 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		m.focus, m.hover = f, f
 	}
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
-		return m.treeClick(i) // tree.go
+		return m.treeClick(i, ms.Mod) // tree.go
 	}
-	if row, col, ok := m.gridAt(ms.X, ms.Y); ok {
+	if l, row, col, ok := m.gridAt(ms.X, ms.Y); ok {
 		m.pressed = true
-		m.press = pressPlace{x: ms.X, y: ms.Y}
-		if r, c := m.gridCell(m.layout(), row, col); r != row || c != col {
+		m.press = pressPlace{x: ms.X, y: ms.Y, half: l.half(ms.X)}
+		m.hoverHalf = m.press.half
+		if r, c := m.gridCell(l, row, col); r != row || c != col {
 			m.press.slack = 1 // крупный заголовок: дрогнувшая рука — ещё не выделение
 		}
-		m.toNvimMouse("left", "press", ms, row, col)
+		m.toNvimMouse(l, "left", "press", ms, row, col)
 	}
 	return m, nil
 }
 
-// gridAt — клетка сетки Neovim под мышью; ok — мышь над редактором. Слева и
+// gridAt — клетка под мышью в колонке текста l (у двойной вкладки — в
+// ближней к мыши); ok — мышь над редактором. Слева и
 // справа от колонки текста столбец — за краем сетки: toNvimMouse берёт
 // крайний, и клик в отступ ставит курсор в начало или конец строки.
-func (m model) gridAt(x, y int) (row, col int, ok bool) {
-	l := m.layout()
+func (m model) gridAt(x, y int) (l layout, row, col int, ok bool) {
+	l = m.layout()
+	l = l.on(l.half(x))
 	row, col = y-1, x-l.textX
 	ok = !l.small && !m.menu && !m.help && m.ed != nil && !m.nvimDown && m.file != "" &&
 		row >= 0 && row < l.h && x >= l.editX && x < l.editX+l.editW
-	return row, col, ok
+	return l, row, col, ok
 }
 
-// toNvimMouse — событие мыши в Neovim. Сообщения уходят, как от клавиши.
-func (m model) toNvimMouse(button, action string, ms tea.Mouse, row, col int) {
+// toNvimMouse — событие мыши в Neovim, клетка — в колонке l. Сообщения уходят, как от клавиши.
+func (m model) toNvimMouse(l layout, button, action string, ms tea.Mouse, row, col int) {
 	if m.ed == nil || m.nvimDown {
 		return
 	}
-	l := m.layout()
 	row, col = m.gridCell(l, row, col) // на крупном заголовке — своя буква
 	row, col = max(min(row, l.h-1), 0), max(min(col, l.textW-1), 0)
 	mod := ""
@@ -118,7 +120,7 @@ func (m model) toNvimMouse(button, action string, ms tea.Mouse, row, col int) {
 	if m.scr != nil {
 		m.scr.clearMessages()
 	}
-	if !m.ed.mouse(button, action, mod, row, col) {
+	if !m.ed.mouse(button, action, mod, row, l.gridX+col) {
 		m.err = "nvim: " + errLost.Error()
 	}
 }
@@ -131,7 +133,7 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	row, col, ok := m.gridAt(ms.X, ms.Y)
+	l, row, col, ok := m.gridAt(ms.X, ms.Y)
 	if !ok {
 		return m, nil
 	}
@@ -140,7 +142,7 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		tea.MouseWheelLeft: "left", tea.MouseWheelRight: "right",
 	}[ms.Button]
 	if dir != "" {
-		m.toNvimMouse("wheel", dir, ms, row, col)
+		m.toNvimMouse(l, "wheel", dir, ms, row, col)
 	}
 	return m, nil
 }
@@ -162,8 +164,8 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 			return m, nil
 		}
 		m.press.moved = true
-		l := m.layout()
-		m.toNvimMouse("left", "drag", ms, ms.Y-1, ms.X-l.textX)
+		l := m.layout().on(m.press.half) // выделение не выходит из своей половины
+		m.toNvimMouse(l, "left", "drag", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
 	if ms.Button != tea.MouseNone || m.format.open {
@@ -171,6 +173,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f != m.hover {
 		m.focus, m.hover = f, f
+		m = m.hoverTo(ms.X, true) // split.go
+	} else if ok && f == focusEditor {
+		m = m.hoverTo(ms.X, false)
 	} else if ok && f == focusTree && ms.Y != m.mouseY {
 		// Заметку открыли — фокус в редакторе, а мышь осталась над деревом.
 		// Сдвинулась на другую строку — снова выбирают в дереве; дрогнула на
@@ -189,6 +194,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 type pressPlace struct {
 	x, y, slack int // slack — на сколько клеток можно сдвинуться
 	moved       bool
+	half        int // в какой половине двойной вкладки
 }
 
 // left — мышь ушла с места нажатия.
@@ -207,8 +213,8 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 		if !m.press.moved && !m.press.left(ms) {
 			return m, nil // простой клик: курсор уже на месте
 		}
-		l := m.layout()
-		m.toNvimMouse("left", "release", ms, ms.Y-1, ms.X-l.textX)
+		l := m.layout().on(m.press.half)
+		m.toNvimMouse(l, "left", "release", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
 	if !m.drag {

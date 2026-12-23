@@ -52,7 +52,7 @@ local function files()
 end
 local function quit(all, write)
 	return function(a)
-		if not all and #vim.api.nvim_tabpage_list_wins(0) > 1 then
+		if not all and #vim.api.nvim_tabpage_list_wins(0) > (lagezentrum_double and 2 or 1) then
 			if write then vim.cmd(write == 'always' and 'write' or 'update') end
 			vim.cmd(a.bang and 'close!' or 'close')
 			return
@@ -105,6 +105,9 @@ func (m model) closed(msg nvimClosedMsg) model {
 	m = m.closedFile(rel) // tabs.go
 	if rel == m.file {
 		m.file, m.pos = "", [2]int{}
+		if i := m.curTab(); m.split && i >= 0 {
+			m.file = m.active(i) // второй файл остаётся на экране
+		}
 		if m.scr != nil {
 			m.scr.clearMessages()
 		}
@@ -117,6 +120,7 @@ func (m model) closed(msg nvimClosedMsg) model {
 type nvimFileMsg struct {
 	path string
 	req  int // номер запроса вкладок, после которого это случилось (tabs.go)
+	win  int // в каком окне Neovim: 2 — вторая половина двойной вкладки
 }
 
 // relFile — путь файла для Lagezentrum: от корня базы; вне базы — полный.
@@ -140,8 +144,11 @@ func (m model) relFile(path string) string {
 
 // fileOpened — Neovim сообщил, какой файл открыт.
 func (m model) fileOpened(msg nvimFileMsg) model {
-	m.file = m.relFile(msg.path)      // позицию Neovim сообщает сам (cursor)
-	return m.tabFile(m.file, msg.req) // tabs.go
+	if msg.req == showReq {
+		return m // два файла открываются по очереди: чей курсор, скажет последнее сообщение
+	}
+	m.file = m.relFile(msg.path)               // позицию Neovim сообщает сам (cursor)
+	return m.tabFile(m.file, msg.req, msg.win) // tabs.go
 }
 
 // exited — процесс Neovim завершился: запустить заново с теми же файлами.
@@ -150,6 +157,7 @@ func (m model) exited(msg nvimExitedMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.scr, m.pos, m.asked, m.pressed, m.argNext = nil, [2]int{}, [2]int{}, false, false
+	m.split = false
 	m.req = 0 // у нового Neovim номера запросов вкладок с нуля
 	now := time.Now()
 	recent := m.restarts[:0]
@@ -179,7 +187,7 @@ func (m model) startEditor() tea.Cmd {
 	m.setMode()    // режим, выбранный пользователем
 	w, h := 80, 24 // размер окна ещё может быть неизвестен — потом syncSize
 	if l := m.layout(); m.width > 0 && !l.small {
-		w, h = l.textW, l.h
+		w, h = l.gridW, l.h
 	}
 	file := ""
 	if m.file != "" {
@@ -190,5 +198,9 @@ func (m model) startEditor() tea.Cmd {
 	}
 	cmd := m.ed.start(m.cwd, m.base, file, w, h)
 	m.demoMarks() // после открытия файла
+	if i := m.curTab(); i >= 0 && m.pairs[m.tabs[i]].file != "" {
+		code, args := m.showCode(i)
+		m.ed.lua(code, args...) // двойная вкладка: второй файл рядом (split.go)
+	}
 	return cmd
 }

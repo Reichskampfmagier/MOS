@@ -113,32 +113,52 @@ type treeSaved struct {
 }
 
 type savedTab struct {
-	File string `json:"file"`
-	Num  int    `json:"num"`
+	File  string `json:"file"`
+	Num   int    `json:"num"`
+	Pair  string `json:"pair,omitempty"`  // второй файл двойной вкладки
+	Right bool   `json:"right,omitempty"` // курсор был в нём
 }
 
 // loadTabs — вкладки прошлого запуска. Файлы, которых больше нет, и
 // записи с негодным номером пропускаются; номера — по возрастанию, как
 // были. Нет вкладок — nil.
-func loadTabs(base string) (tabs []string, nums []int, tab int) {
+func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, tab int) {
 	var s treeSaved
 	data, err := os.ReadFile(filepath.Join(base, TreeFile))
 	if err != nil || json.Unmarshal(data, &s) != nil {
-		return nil, nil, 0
+		return nil, nil, nil, 0
+	}
+	seen := map[string]bool{} // один файл — одно место
+	good := func(p string) bool {
+		if !clean(p) || seen[p] {
+			return false
+		}
+		st, err := os.Stat(filepath.Join(base, p))
+		seen[p] = err == nil && st.Mode().IsRegular()
+		return seen[p]
 	}
 	for i, t := range s.Tabs {
-		if !clean(t.File) || t.Num < 1 || t.Num > 9 || (len(nums) > 0 && t.Num <= nums[len(nums)-1]) || slices.Contains(tabs, t.File) {
+		if t.Num < 1 || t.Num > 9 || (len(nums) > 0 && t.Num <= nums[len(nums)-1]) {
 			continue
 		}
-		if st, err := os.Stat(filepath.Join(base, t.File)); err != nil || !st.Mode().IsRegular() {
+		first, second := good(t.File), good(t.Pair)
+		switch {
+		case !first && !second:
 			continue
+		case !first: // остался только второй — обычная вкладка
+			t.File = t.Pair
+		case second:
+			if pairs == nil {
+				pairs = map[string]half{}
+			}
+			pairs[t.File] = half{t.Pair, t.Right}
 		}
 		if i <= s.Tab {
 			tab = len(tabs) // текущая пропала — ближайшая левее
 		}
 		tabs, nums = append(tabs, t.File), append(nums, t.Num)
 	}
-	return tabs, nums, tab
+	return tabs, nums, pairs, tab
 }
 
 // loadTree — состояние дерева из базы. Нет файла или он битый — всё
@@ -181,7 +201,7 @@ func (m model) saveTree() tea.Cmd {
 		if i <= m.tab {
 			s.Tab = len(s.Tabs)
 		}
-		s.Tabs = append(s.Tabs, savedTab{f, m.nums[i]})
+		s.Tabs = append(s.Tabs, savedTab{f, m.nums[i], m.pairs[f].file, m.pairs[f].right})
 	}
 	path := filepath.Join(m.base, TreeFile)
 	return func() tea.Msg {
@@ -470,7 +490,11 @@ func (m model) treeKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			t.moveTo(i + 1)
 		}
 	case "enter":
-		return m.treeEnter(i)
+		return m.treeEnter(i, inTab)
+	case "alt+enter":
+		return m.treeEnter(i, inNewTab)
+	case "ctrl+enter":
+		return m.treeEnter(i, inPair)
 	}
 	t.scroll(h)
 	return m, cmd
@@ -497,7 +521,7 @@ func (m model) fold(p string, open bool) (model, tea.Cmd) {
 
 // treeEnter — Enter или двойной клик на строке i: папку раскрыть или
 // свернуть, файл открыть в редакторе и перевести туда фокус.
-func (m model) treeEnter(i int) (model, tea.Cmd) {
+func (m model) treeEnter(i int, how place) (model, tea.Cmd) {
 	r := m.tree.rows[i]
 	m.tree.cur = r.path
 	if r.e.dir {
@@ -506,18 +530,20 @@ func (m model) treeEnter(i int) (model, tea.Cmd) {
 	if !r.e.opens() || m.ed == nil || m.nvimDown {
 		return m, nil
 	}
-	m = m.openFile(r.path) // в текущей вкладке (tabs.go)
-	m.focus = focusEditor
+	m.err = ""
+	switch how {
+	case inNewTab:
+		m = m.openNew(r.path) // split.go
+	case inPair:
+		m = m.openPair(r.path)
+	default:
+		m = m.openFile(r.path) // в текущей вкладке (tabs.go)
+	}
+	if m.err == "" {
+		m.focus = focusEditor
+	}
 	return m, m.saveTree()
 }
-
-// openLua — открыть файл. Ошибка — сообщением Neovim (в нижней линии),
-// а не исключением.
-const openLua = `
-local ok, err = pcall(vim.cmd.edit, vim.fn.fnameescape(...))
-if not ok then
-	vim.api.nvim_echo({{tostring(err):gsub('^Vim%(%a+%):', ''), 'ErrorMsg'}}, true, {})
-end`
 
 // inTree — мышь над деревом (внутри рамки).
 func (m model) inTree(x, y int) bool {
@@ -535,8 +561,8 @@ func (m model) treeAt(x, y int) (i int, ok bool) {
 }
 
 // treeClick — клик по дереву: выбрать строку, второй клик по ней —
-// открыть (как Enter).
-func (m model) treeClick(i int) (model, tea.Cmd) {
+// открыть (как Enter): с Alt — в новой вкладке, с Ctrl — рядом с открытым.
+func (m model) treeClick(i int, mod tea.KeyMod) (model, tea.Cmd) {
 	t := &m.tree
 	if t.field != nil || t.create || t.confirm != "" { // клик снимает поле, меню и вопрос
 		t.field, t.create, t.confirm = nil, false, ""
@@ -547,7 +573,14 @@ func (m model) treeClick(i int) (model, tea.Cmd) {
 	t.press, t.drag = p, false
 	if t.crow == p && now.Sub(t.click) <= DoubleClick {
 		t.click = time.Time{} // третий клик — снова первый
-		return m.treeEnter(i)
+		how := inTab
+		switch {
+		case mod.Contains(tea.ModCtrl):
+			how = inPair
+		case mod.Contains(tea.ModAlt):
+			how = inNewTab
+		}
+		return m.treeEnter(i, how)
 	}
 	t.click, t.crow, t.cur = now, p, p
 	return m, nil

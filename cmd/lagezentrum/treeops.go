@@ -569,7 +569,7 @@ end
 -- Пока буфер перечитывается, Neovim на миг считает текущим его и сообщает
 -- о нём (BufEnter) — какой файл открыт на самом деле, сказать ещё раз.
 local cur = vim.api.nvim_get_current_buf()
-vim.rpcnotify(0, 'lagezentrum', 'file', vim.bo[cur].buftype == '' and vim.api.nvim_buf_get_name(cur) or '', -1)`
+vim.rpcnotify(0, 'lagezentrum', 'file', vim.bo[cur].buftype == '' and vim.api.nvim_buf_get_name(cur) or '', -1, 0)`
 
 // opDone — операция выполнена: ошибка — словом; дерево перечитывается,
 // курсор — на новое место; новая заметка открывается в редакторе.

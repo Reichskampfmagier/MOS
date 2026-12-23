@@ -28,6 +28,8 @@ import (
 //     текущей. Клик по вкладке —
 //     переход. Пустая вкладка живёт, только пока она текущая: перешли на
 //     другую, ничего в ней не открыв, — она пропадает.
+//   - Alt+двойной клик или Alt+Enter в дереве — файл в новой вкладке; с
+//     Ctrl — вторым рядом с открытым: двойная вкладка (split.go).
 //   - Ctrl+W, средняя кнопка мыши по вкладке, :q — закрыть вкладку.
 //     Правки уже сохранены автосохранением; закрылась текущая — текущей
 //     становится соседняя (справа, у крайней правой — слева).
@@ -59,10 +61,10 @@ func tabName(p string) string {
 	return safeName(n)
 }
 
-// tabAt — номер вкладки файла p; -1 — нет.
+// tabAt — номер вкладки файла p (у двойной — любого из двух); -1 — нет.
 func (m model) tabAt(p string) int {
 	for i, t := range m.tabs {
-		if t == p && p != "" {
+		if p != "" && (t == p || m.pairs[t].file == p) {
 			return i
 		}
 	}
@@ -80,43 +82,61 @@ func (m model) curTab() int {
 // tabFile — Neovim показывает файл p после запроса вкладок req: он в своей
 // вкладке (переход на неё) или в текущей. Сообщение о старом запросе
 // (Neovim ещё не дошёл до последнего) вкладки не трогает: иначе быстрые
-// переходы путались бы. "" — пустой буфер: вкладки как были.
-func (m model) tabFile(p string, req int) model {
+// переходы путались бы. "" — пустой буфер: вкладки как были. win — в какой
+// половине двойной вкладки (0 — вкладка обычная, -1 — там, где надо).
+func (m model) tabFile(p string, req, win int) model {
 	if p == "" || req != m.req {
 		return m
 	}
 	if i := m.tabAt(p); i >= 0 {
 		m, m.tab = m.leaveEmpty(i)
+		want := 0
+		if h := m.pair(); h.file != "" {
+			h.right = p == h.file
+			want = 1 + btoi(h.right)
+			m = m.setPair(m.tabs[m.tab], h)
+		}
+		if win >= 0 && win != want { // :e открыл файл не на его месте
+			return m.openTab(m.tab)
+		}
 		return m
 	}
-	m.tabs = append([]string(nil), m.tabs...)
+	return m.replace(p, win == 2 || win < 1 && m.rightHalf())
+}
+
+// replace — файл p вместо того, что в текущей вкладке (в двойной — в её
+// половине right). Вкладок нет — в новой.
+func (m model) replace(p string, right bool) model {
 	if len(m.tabs) == 0 {
 		m.tabs, m.nums, m.tab = []string{p}, []int{1}, 0
 		return m
 	}
 	m.tab = m.curTab()
+	h := m.pair()
+	if h.file != "" && right {
+		return m.setPair(m.tabs[m.tab], half{p, true})
+	}
+	m = m.setPair(m.tabs[m.tab], half{})
+	m.tabs = slices.Clone(m.tabs)
 	m.tabs[m.tab] = p
-	return m
+	return m.setPair(p, half{file: h.file})
 }
 
 // openFile — открыть файл p (от корня базы): уже открыт — переход на его
-// вкладку, иначе — в текущей вкладке.
+// вкладку, иначе — в текущей вкладке, где курсор.
 func (m model) openFile(p string) model {
 	if m.ed == nil || m.nvimDown {
 		return m
 	}
-	if i := m.tabAt(p); i >= 0 {
-		return m.openTab(i)
+	i := m.tabAt(p)
+	if i < 0 {
+		m = m.replace(p, m.rightHalf())
+		return m.openTab(m.tab)
 	}
-	if len(m.tabs) == 0 {
-		m.tabs, m.nums, m.tab = []string{p}, []int{1}, 0
-	} else {
-		m.tabs = append([]string(nil), m.tabs...)
-		m.tab = m.curTab()
-		m.tabs[m.tab] = p
+	if h := m.pairs[m.tabs[i]]; h.file != "" {
+		m = m.setPair(m.tabs[i], half{h.file, p == h.file})
 	}
-	m = m.ask(openLua, m.fullPath(p))
-	return m
+	return m.openTab(i)
 }
 
 // ask — запрос вкладок к Neovim: со своим номером (tabFile). После него —
@@ -129,20 +149,15 @@ func (m model) ask(code string, args ...any) model {
 	return m
 }
 
-// openTab — перейти на вкладку i: её файл в редакторе, пустая — пустой
-// буфер.
+// openTab — перейти на вкладку i: её файл (или два) в редакторе, пустая —
+// пустой буфер.
 func (m model) openTab(i int) model {
 	if i < 0 || i >= len(m.tabs) || m.ed == nil || m.nvimDown {
 		return m
 	}
 	m, m.tab = m.leaveEmpty(i)
-	i = m.tab
-	if m.tabs[i] == "" {
-		m = m.ask(emptyLua)
-	} else {
-		m = m.ask(openLua, m.fullPath(m.tabs[i]))
-	}
-	return m
+	code, args := m.showCode(m.tab)
+	return m.ask(code, args...)
 }
 
 // leaveEmpty — уходим с текущей вкладки на вкладку to: текущая пустая —
@@ -161,18 +176,26 @@ func (m model) leaveEmpty(to int) (model, int) {
 
 // tabRemove — убрать вкладку i из списка (с её номером).
 func (m model) tabRemove(i int) model {
+	m = m.setPair(m.tabs[i], half{})
 	m.tabs = slices.Delete(slices.Clone(m.tabs), i, i+1)
 	m.nums = slices.Delete(slices.Clone(m.nums), i, i+1)
 	return m
 }
 
-// emptyLua — пустой буфер для пустой вкладки; уходя с него, Neovim его
-// стирает.
-const emptyLua = `
-if vim.api.nvim_buf_get_name(0) ~= '' or vim.bo.modified then
-	vim.cmd('enew')
-	vim.bo.bufhidden = 'wipe'
-end`
+// tabInsert — новая вкладка номером n с файлом p на своём месте по порядку
+// номеров. Возвращает, какая она по счёту. Текущая остаётся текущей.
+func (m model) tabInsert(n int, p string) (model, int) {
+	i := 0
+	for i < len(m.nums) && m.nums[i] < n {
+		i++
+	}
+	if len(m.tabs) > 0 && i <= m.curTab() {
+		m.tab = m.curTab() + 1 // текущая сдвинулась вправо
+	}
+	m.tabs = slices.Insert(slices.Clone(m.tabs), i, p)
+	m.nums = slices.Insert(slices.Clone(m.nums), i, n)
+	return m, i
+}
 
 // fullPath — полный путь файла вкладки.
 func (m model) fullPath(p string) string {
@@ -198,38 +221,50 @@ func (m model) dropTab(i int) model {
 }
 
 // closeTab — закрыть вкладку i. Её файл Neovim сохраняет и закрывает;
-// закрылась текущая — редактор показывает новую текущую.
+// закрылась текущая — редактор показывает новую текущую. У двойной
+// закрывается только второй файл.
 func (m model) closeTab(i int) model {
 	if i < 0 || i >= len(m.tabs) || m.ed == nil || m.nvimDown {
 		return m
 	}
 	wasCur := i == m.curTab()
+	if h := m.pairs[m.tabs[i]]; h.file != "" {
+		m = m.setPair(m.tabs[i], half{}).forget(h.file)
+		if wasCur {
+			m = m.openTab(i)
+		}
+		return m.ask(closeTabLua, m.fullPath(h.file), "", false)
+	}
 	file := m.tabs[i]
 	m = m.dropTab(i).forget(file) // закрыли — своя версия записана (closeTabLua)
 	next := ""                    // что показать вместо закрытого файла, "" — пустой буфер
 	if wasCur && len(m.tabs) > 0 && m.tabs[m.tab] != "" {
-		next = m.fullPath(m.tabs[m.tab])
+		next = m.fullPath(m.active(m.tab))
 	}
-	switch {
-	case file != "":
+	if file != "" {
 		m = m.ask(closeTabLua, m.fullPath(file), next, wasCur)
-	case wasCur && next != "":
-		m = m.ask(openLua, next)
+	}
+	if wasCur && next != "" && (file == "" || m.pair().file != "") {
+		m = m.openTab(m.tab)
 	}
 	return m
 }
 
 // closedFile — Neovim закрыл файл (:q): его вкладка закрывается, текущая —
-// соседняя.
+// соседняя. У двойной остаётся другой файл.
 func (m model) closedFile(p string) model {
 	i := m.tabAt(p)
 	if i < 0 {
 		return m
 	}
 	wasCur := i == m.curTab()
-	m = m.dropTab(i)
-	if wasCur && len(m.tabs) > 0 {
+	m = m.dropFile(p)
+	switch {
+	case !wasCur || m.ed == nil || m.nvimDown:
+	case len(m.tabs) > 0:
 		m = m.openTab(m.tab)
+	default: // :qa закрыл всё, а соседнюю вкладку уже просили показать
+		m = m.ask("lagezentrum_show(...)", "", "", false)
 	}
 	return m
 }
@@ -239,15 +274,23 @@ func (m model) closedFile(p string) model {
 // пропавшего закрывается. Буферы Neovim уже переименованы и закрыты
 // (followLua); закрылась текущая — показать новую текущую.
 func (m model) tabsFollow(moves [][2]string, gone []string) model {
-	m.tabs = slices.Clone(m.tabs)
-	for i, f := range m.tabs {
+	moved := func(f string) string {
 		for _, mv := range moves {
 			if f != "" && under(f, mv[0]) {
-				m.tabs[i] = mv[1] + f[len(mv[0]):]
-				break
+				return mv[1] + f[len(mv[0]):]
 			}
 		}
+		return f
 	}
+	m.tabs = slices.Clone(m.tabs)
+	pairs := map[string]half{}
+	for i, f := range m.tabs {
+		m.tabs[i] = moved(f)
+		if h := m.pairs[f]; h.file != "" {
+			pairs[m.tabs[i]] = half{moved(h.file), h.right}
+		}
+	}
+	m.pairs = pairs
 	for p := range m.conflicts {
 		for _, mv := range moves {
 			if under(p, mv[0]) {
@@ -264,13 +307,10 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 		}
 	}
 	closedCur := false
-	for i := len(m.tabs) - 1; i >= 0; i-- {
-		for _, p := range gone {
-			if m.tabs[i] != "" && under(m.tabs[i], p) {
-				closedCur = closedCur || i == m.curTab()
-				m = m.dropTab(i)
-				break
-			}
+	for _, f := range m.openFiles() {
+		if f != "" && slices.ContainsFunc(gone, func(p string) bool { return under(f, p) }) {
+			closedCur = closedCur || m.tabAt(f) == m.curTab()
+			m = m.dropFile(f)
 		}
 	}
 	if closedCur && len(m.tabs) > 0 {
@@ -290,15 +330,7 @@ func (m model) tabKey(k string) (model, tea.Cmd) {
 		if m.ed == nil || m.nvimDown {
 			return m, nil
 		}
-		i = 0
-		for i < len(m.nums) && m.nums[i] < n {
-			i++
-		}
-		if len(m.tabs) > 0 && i <= m.curTab() {
-			m.tab = m.curTab() + 1 // текущая сдвинулась вправо
-		}
-		m.tabs = slices.Insert(slices.Clone(m.tabs), i, "")
-		m.nums = slices.Insert(slices.Clone(m.nums), i, n)
+		m, i = m.tabInsert(n, "")
 	}
 	m = m.openTab(i)
 	m.focus = focusEditor
@@ -340,8 +372,9 @@ const wordLua = `
 vim.keymap.set({'i', 'c'}, '<C-BS>', '<C-w>')
 `
 
-// tabSpan — где вкладка в линии: столбцы [x0, x1) от начала линии.
-type tabSpan struct{ i, x0, x1 int }
+// tabSpan — где вкладка в линии: столбцы [x0, x1) от начала линии; у двойной
+// с mid начинается второй файл.
+type tabSpan struct{ i, x0, x1, mid int }
 
 // tabsLine — вкладки открытых файлов в линии шириной w и где каждая.
 // Вкладок нет — прочерк.
@@ -353,7 +386,11 @@ func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 	tab := func(i, room int) theme.Tab {
 		t := theme.Tab{Name: ansi.Truncate(tabName(m.tabs[i]), room, "…")}
 		t.Key = theme.Superscript(m.nums[i])
-		if m.conflicts[m.tabs[i]] {
+		h := m.pairs[m.tabs[i]]
+		if h.file != "" {
+			t.Pair, t.Right = ansi.Truncate(tabName(h.file), room, "…"), h.right
+		}
+		if m.conflicts[m.tabs[i]] || m.conflicts[h.file] {
 			t.State = theme.Paused // changed on disk (conflict.go)
 		}
 		return t
@@ -382,10 +419,15 @@ func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 	var spans []tabSpan
 	x := 0
 	for i := from; i <= to; i++ {
-		s := st.TabRow([]theme.Tab{tab(i, room)}, map[bool]int{true: 0, false: -1}[i == cur])
+		t := tab(i, room)
+		s := st.TabRow([]theme.Tab{t}, map[bool]int{true: 0, false: -1}[i == cur])
 		b.WriteString(st.FrameLine(1))
 		x++
-		spans = append(spans, tabSpan{i, x, x + lipgloss.Width(s)})
+		span := tabSpan{i, x, x + lipgloss.Width(s), x + lipgloss.Width(s)}
+		if t.Pair != "" {
+			span.mid = x + 1 + lipgloss.Width(t.Key+t.Name) + lipgloss.Width(theme.TabPair)/2
+		}
+		spans = append(spans, span)
 		b.WriteString(s)
 		x += lipgloss.Width(s)
 	}
@@ -393,13 +435,17 @@ func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 }
 
 // tabClick — клик по верхней линии над редактором (x — столбец от начала
-// вкладок): левая кнопка — перейти, средняя — закрыть.
+// вкладок): левая кнопка — перейти (у двойной — в тот файл, по чьему имени
+// щёлкнули), средняя — закрыть.
 func (m model) tabClick(ms tea.Mouse, x int) (model, bool) {
 	_, spans := m.tabsLine(m.st, m.layout().editW)
 	for _, s := range spans {
 		if x >= s.x0 && x < s.x1 {
 			if ms.Button == tea.MouseMiddle {
 				return m.closeTab(s.i), true
+			}
+			if h := m.pairs[m.tabs[s.i]]; h.file != "" {
+				m = m.setPair(m.tabs[s.i], half{h.file, x >= s.mid})
 			}
 			m = m.openTab(s.i)
 			m.focus = focusEditor

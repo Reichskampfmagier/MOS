@@ -39,28 +39,31 @@ type model struct {
 	drag          bool                 // мышь тянет границу между деревом и редактором
 	err           string
 
-	base     string      // путь к базе (base.go); "" — без неё (тесты)
-	envBase  string      // тестовая папка вместо места из настроек (BaseEnv)
-	open     bool        // база на месте: можно работать
-	locked   bool        // база в архиве arkancrypt, а он недоступен
-	arkanOK  bool        // папка базы в архиве доступна (архив открыт)
-	setup    setupForm   // экран первого входа (setup.go)
-	logoPics *theme.Pics // картинка логотипа у терминала (logo.go)
-	sortPics *theme.Pics // стрелки сортировки у терминала (sort.go)
-	markPics *theme.Pics // метки дерева у терминала (treemarks.go)
-	dropPic  *dropLine   // линия перемещения у терминала (treemarks.go)
-	bgKnown  bool        // цвет фона известен (или ждать его больше нечего): можно слать логотип
-	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — словом)
-	now      time.Time   // время последнего тика: мигание каретки
-	checked  bool        // базу уже проверяли: до этого экран пуст, а не «sealed»
-	mounts   *os.File    // таблица монтирования: по ней видно, что архив открыли или закрыли
-	cwd      string      // рабочая папка Neovim — вне архива
-	out      *sender     // куда шлёт сообщения новый Neovim
-	ed       *editor     // встроенный Neovim (nvim.go); nil — без него (тесты)
-	tabs     []string    // вкладки: файлы от корня базы, "" — пустая (tabs.go)
-	nums     []int       // постоянные номера вкладок 1…9, по возрастанию
-	tab      int         // текущая вкладка
-	req      int         // номер последнего запроса вкладок к Neovim (tabs.go)
+	base      string          // путь к базе (base.go); "" — без неё (тесты)
+	envBase   string          // тестовая папка вместо места из настроек (BaseEnv)
+	open      bool            // база на месте: можно работать
+	locked    bool            // база в архиве arkancrypt, а он недоступен
+	arkanOK   bool            // папка базы в архиве доступна (архив открыт)
+	setup     setupForm       // экран первого входа (setup.go)
+	logoPics  *theme.Pics     // картинка логотипа у терминала (logo.go)
+	sortPics  *theme.Pics     // стрелки сортировки у терминала (sort.go)
+	markPics  *theme.Pics     // метки дерева у терминала (treemarks.go)
+	dropPic   *dropLine       // линия перемещения у терминала (treemarks.go)
+	bgKnown   bool            // цвет фона известен (или ждать его больше нечего): можно слать логотип
+	cw, ch    int             // размер знака в пикселях; 0 — неизвестен (логотип — словом)
+	now       time.Time       // время последнего тика: мигание каретки
+	checked   bool            // базу уже проверяли: до этого экран пуст, а не «sealed»
+	mounts    *os.File        // таблица монтирования: по ней видно, что архив открыли или закрыли
+	cwd       string          // рабочая папка Neovim — вне архива
+	out       *sender         // куда шлёт сообщения новый Neovim
+	ed        *editor         // встроенный Neovim (nvim.go); nil — без него (тесты)
+	tabs      []string        // вкладки: файлы от корня базы, "" — пустая (tabs.go)
+	nums      []int           // постоянные номера вкладок 1…9, по возрастанию
+	tab       int             // текущая вкладка
+	pairs     map[string]half // вторые файлы двойных вкладок, по первому (split.go)
+	split     bool            // Neovim сейчас показывает два файла
+	hoverHalf int             // половина, над которой мышь была последней
+	req       int             // номер последнего запроса вкладок к Neovim (tabs.go)
 
 	conflicts   map[string]bool // файлы с правками, изменённые снаружи (conflict.go)
 	conflictSel int             // пункт меню конфликта
@@ -101,7 +104,15 @@ func (m model) Init() tea.Cmd {
 
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.
 func (m model) layout() layout {
-	return newLayout(m.width, m.height, !m.set.HideTree, m.set.TreeW)
+	l := newLayout(m.width, m.height, !m.set.HideTree, m.set.TreeW)
+	if !m.split || l.small {
+		return l
+	}
+	if m.scr == nil {
+		return l.halves(0)
+	}
+	l = l.halves(m.scr.w)
+	return l.on(btoi(m.scr.col >= l.panes[1].grid)) // где курсор
 }
 
 // shown — видна ли сейчас панель f (редактор виден всегда).
@@ -123,6 +134,13 @@ func (m *model) fixFocus() {
 // Края нет дальше — фокус остаётся.
 func (m *model) moveFocus(d int) {
 	l := m.layout()
+	if m.focus == focusEditor && m.split && m.rightHalf() == (d < 0) { // между половинами двойной вкладки
+		*m = m.toHalf(d > 0)
+		return
+	}
+	if m.focus == focusTree && d > 0 && m.split { // из дерева — в ближнюю
+		*m = m.toHalf(false)
+	}
 	for f := int(m.focus) + d; f >= 0 && f < int(nFocus); f += d {
 		if l.shown(focus(f)) {
 			m.focus = focus(f)
@@ -140,7 +158,7 @@ func (m model) save() tea.Cmd {
 // Update — после любого сообщения сетка Neovim подгоняется под место
 // редактора.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	was, tabs, open := m.focus, m.tabs, m.open
+	was, tabs, open := m.focus, m.openFiles(), m.open
 	m, cmd := m.update(msg)
 	var flick tea.Cmd
 	if open { // при открытии базы вкладки восстанавливаются сразу яркими
@@ -270,6 +288,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.conflict(msg), nil // conflict.go
 	case nvimFileMsg:
 		return m.fileOpened(msg), nil // quit.go
+	case nvimSplitMsg:
+		m.split = bool(msg) // split.go
 	case nvimClosedMsg:
 		m = m.closed(msg)
 	case nvimSelectMsg:
@@ -290,11 +310,11 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 // у Neovim сетку того же размера.
 func (m model) syncSize() model {
 	l := m.layout()
-	if m.ed == nil || m.nvimDown || l.small || m.asked == [2]int{l.textW, l.h} {
+	if m.ed == nil || m.nvimDown || l.small || m.asked == [2]int{l.gridW, l.h} {
 		return m
 	}
-	if m.ed.resize(l.textW, l.h) {
-		m.asked = [2]int{l.textW, l.h}
+	if m.ed.resize(l.gridW, l.h) {
+		m.asked = [2]int{l.gridW, l.h}
 	}
 	return m
 }
@@ -436,7 +456,8 @@ func (m model) hints() []theme.KeyHint {
 		}
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
 			theme.KeyHint{Key: "space", Do: "select"},
-			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "ctrl+a", Do: "new"},
+			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "alt+enter", Do: "new tab"},
+			theme.KeyHint{Key: "ctrl+enter", Do: "side by side"}, theme.KeyHint{Key: "ctrl+a", Do: "new"},
 			theme.KeyHint{Key: "ctrl+n", Do: "rename"}, theme.KeyHint{Key: "alt+x", Do: "delete"},
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},

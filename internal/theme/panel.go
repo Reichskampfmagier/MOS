@@ -50,7 +50,12 @@ func (s Styles) Panel(w int, top string, rows []string, bottom string) string {
 type Tab struct {
 	Key, Name string
 	State     State
+	Pair      string // второе имя двойной вкладки: «имя & второе»; "" — вкладка обычная
+	Right     bool   // клавиши — у второго: он ярче первого
 }
+
+// TabPair — между именами двойной вкладки.
+const TabPair = " & "
 
 // Tabs — нутро верхней линии шириной w: вкладки слева, через «─»,
 // текущая (cur) — тёмным по светлому. Клавиши — самым тусклым серым.
@@ -91,8 +96,19 @@ func (s Styles) TabName(name string, current bool) string {
 // tab — одна вкладка: текущая — тёмным по светлому, клавиша — самым
 // тусклым серым, имя — серым или цветом состояния.
 func (s Styles) tab(t Tab, current bool) string {
+	if current && t.Pair != "" {
+		on := lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3])
+		first, second := on, on.Foreground(s.Gray[1])
+		if t.Right {
+			first, second = second, first
+		}
+		return on.Render(" "+t.Key) + first.Render(t.Name) + on.Foreground(s.Gray[1]).Render(TabPair) + second.Render(t.Pair) + on.Render(" ")
+	}
 	if current {
 		return lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3]).Render(" " + t.Key + t.Name + " ")
+	}
+	if t.Pair != "" {
+		t.Name += TabPair + t.Pair
 	}
 	n := lipgloss.NewStyle().Foreground(s.Gray[1])
 	if t.State != Inactive {

@@ -46,10 +46,10 @@ func (m model) cursor() *tea.Cursor {
 		_, x := s.cmdLine(m.st, cl, l.editW)
 		c = tea.NewCursor(l.editX+x, l.h+1)
 	} else {
-		if s.row < 0 || s.row >= l.h || s.col < 0 || s.col >= l.textW {
+		if s.row < 0 || s.row >= l.h || s.col < l.gridX || s.col >= l.gridX+l.textW {
 			return nil
 		}
-		row, col := m.headCell(l, s.row, s.col)
+		row, col := m.headCell(l, s.row, s.col-l.gridX)
 		c = tea.NewCursor(l.textX+min(col, l.textW-1), 1+row)
 	}
 	c.Blink = false
@@ -92,7 +92,14 @@ func (m model) frame(st theme.Styles, l layout) string {
 	tree := m.treeRows(st, l)
 	edit := m.editorRows(st, l)
 	var b strings.Builder
-	b.WriteString(joint(st, "┌") + m.topLine(st, l) + joint(st, "┐") + "\n")
+	top, bottom := m.topLine(st, l), m.bottomLine(st, l)
+	if l.two && !m.help { // линия между двумя файлами входит в рамку
+		top = lineJoint(st, top, "┬", l.sep-1)
+		if _, ok := m.scr.cmdActive(); !ok {
+			bottom = lineJoint(st, bottom, "┴", l.sep-1)
+		}
+	}
+	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")
 	for i := range l.h {
 		b.WriteString(joint(st, "│"))
 		if l.tree {
@@ -100,7 +107,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 		b.WriteString(edit[i] + joint(st, "│") + "\n")
 	}
-	b.WriteString(joint(st, "└") + m.bottomLine(st, l) + joint(st, "┘"))
+	b.WriteString(joint(st, "└") + bottom + joint(st, "┘"))
 	return b.String()
 }
 
@@ -240,13 +247,25 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			rows[i] = " " + rows[i]
 		}
 		rows = fitRows(rows, l.editW, l.h)
-	} else if m.scr != nil && m.file != "" {
-		rows = m.scr.rows(l.textW, l.h)
-		m.drawHeads(l, rows) // крупные заголовки (heads.go)
-		left := strings.Repeat(" ", l.textX-l.editX)
-		right := strings.Repeat(" ", l.editX+l.editW-l.textX-l.textW)
+	} else if m.scr != nil && (m.file != "" || l.two) {
+		rows = make([]string, l.h)
+		x := l.editX
+		for k := range 1 + btoi(l.two) { // у двойной вкладки две колонки
+			p := l.on(k)
+			text := m.scr.part(p).rows(p.textW, l.h)
+			m.drawHeads(p, text) // крупные заголовки (heads.go)
+			left := strings.Repeat(" ", p.textX-x)
+			if k == 1 {
+				left = strings.Repeat(" ", l.sep-x) + joint(st, "│") + strings.Repeat(" ", p.textX-l.sep-1)
+			}
+			for i := range rows {
+				rows[i] += left + text[i]
+			}
+			x = p.textX + p.textW
+		}
+		right := strings.Repeat(" ", l.editX+l.editW-x)
 		for i := range rows {
-			rows[i] = left + rows[i] + right
+			rows[i] += right
 		}
 	} else {
 		body := lipgloss.Place(l.editW, l.h, lipgloss.Center, lipgloss.Center, st.Header.Render("no file"))
@@ -257,7 +276,13 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		_, inLine := m.msgInLine(st, left)
 		rows = m.cmdOverlays(st, l, rows, inLine)
 	}
-	if m.inConflict() && !m.help {
+	if l.two && !m.help {
+		for k, p := range l.panes { // у двойной вкладки — над своей половиной
+			if m.conflicts[m.halfFile(k)] {
+				rows = overlay(rows, m.conflictBox(st), p.x-l.editX, 0, l.editW)
+			}
+		}
+	} else if m.inConflict() && !m.help {
 		rows = overlay(rows, m.conflictBox(st), 1, 0, l.editW) // conflict.go
 	}
 	if m.format.open && !m.help {
@@ -292,6 +317,15 @@ func title(st theme.Styles, name string, focused bool, w int) string {
 // joint — знак рамки цветом рамки: стык ┬ ┴ или вертикальная линия.
 func joint(st theme.Styles, r string) string {
 	return ansi.Style{}.ForegroundColor(st.Line).Styled(r)
+}
+
+// lineJoint — стык r в столбце at линии рамки s; там подпись — линия под
+// неё просто уходит.
+func lineJoint(st theme.Styles, s, r string, at int) string {
+	if ansi.Strip(ansi.Cut(s, at, at+1)) != "─" {
+		return s
+	}
+	return ansi.Cut(s, 0, at) + joint(st, r) + ansi.TruncateLeft(s, at+1, "")
 }
 
 // fillLine — s, добитая линией рамки до ширины w (длинная — обрезается).

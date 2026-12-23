@@ -125,6 +125,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(modeLua+marksLua+quitLua+wordLua, nil) },
 			func() error { return v.ExecLua(textLua, nil) },
 			func() error { return v.ExecLua(formatLua, nil) },
+			func() error { return v.ExecLua(splitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error {
 				if file == "" { // все файлы закрыты (:q) — пусто
@@ -185,8 +186,12 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "cursor" {
 		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2])})
 	}
-	if len(args) == 3 && args[0] == "file" {
-		e.send(nvimFileMsg{toStr(args[1]), toInt(args[2])})
+	if len(args) == 4 && args[0] == "file" {
+		e.send(nvimFileMsg{toStr(args[1]), toInt(args[2]), toInt(args[3])})
+	}
+	if len(args) == 2 && args[0] == "split" {
+		b, _ := args[1].(bool)
+		e.send(nvimSplitMsg(b))
 	}
 	if len(args) == 2 && args[0] == "conflict" {
 		e.send(nvimConflictMsg{toStr(args[1])})

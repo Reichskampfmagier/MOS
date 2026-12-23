@@ -228,11 +228,11 @@ func (m model) bigHeads() bool { return m.cw > 0 && m.ch > 0 && m.bgKnown && m.h
 
 // headsOn — заголовки, которые сейчас видны картинками.
 func (m model) headsOn(l layout) []bigHead {
-	if !m.bigHeads() || m.scr == nil || m.file == "" || l.small {
+	if !m.bigHeads() || m.scr == nil || m.file == "" && !l.two || l.small {
 		return nil
 	}
 	var out []bigHead
-	for _, b := range m.scr.heads(l.textW, l.h, m.busyBg()) {
+	for _, b := range m.scr.part(l).heads(l.textW, l.h, m.busyBg()) {
 		ready := true
 		for i := range b.lines {
 			ready = ready && m.headPics.pics.Sent(m.headKey(b.level, b.text(i)))
@@ -298,10 +298,13 @@ func (m model) syncHeads() tea.Cmd {
 		specs = append(specs, theme.PicSpec{Key: key, Cols: cols, Rows: 2,
 			Draw: func() []byte { return drawHead(chars, HeadScales[level-1], cols, cw, ch, fg) }})
 	}
-	if m.file != "" {
-		for _, b := range m.scr.heads(l.textW, l.h, nil) {
-			for _, x := range b.lines {
-				add(b.level, b.chars[x[0]:x[1]])
+	if m.file != "" || l.two {
+		for k := range 1 + btoi(l.two) {
+			p := l.on(k)
+			for _, b := range m.scr.part(p).heads(p.textW, p.h, nil) {
+				for _, x := range b.lines {
+					add(b.level, b.chars[x[0]:x[1]])
+				}
 			}
 		}
 		for _, h := range m.nearHeads {

@@ -113,7 +113,7 @@ func (m model) formatOverlay(st theme.Styles, l layout, rows []string) []string 
 	box := winBox(st, "format", items, m.format.sel)
 	x, y := 1, 0
 	if m.scr != nil {
-		x, y = l.textX-l.editX+m.scr.col, m.scr.row+1
+		x, y = l.textX-l.editX+m.scr.col-l.gridX, m.scr.row+1
 		if y+len(box) > l.h {
 			y = m.scr.row - len(box)
 		}

@@ -258,10 +258,10 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 	// Вкладки прошлого запуска; Neovim открывает текущую, остальные — при
 	// переходе на них. Вкладок нет — первая заметка, вкладку она получит,
 	// когда Neovim её откроет.
-	m.tabs, m.nums, m.tab = loadTabs(path)
+	m.tabs, m.nums, m.pairs, m.tab = loadTabs(path)
 	m.file = firstNote(path)
 	if len(m.tabs) > 0 {
-		m.file = m.tabs[m.tab]
+		m.file = m.active(m.tab)
 	}
 	m.tree = loadTree(path)
 	m.watch.Close()
@@ -290,6 +290,7 @@ func (m model) baseClosed() model {
 	m.pos, m.asked, m.restarts, m.nvimDown = [2]int{}, [2]int{}, nil, false
 	m.pressed, m.argNext, m.menu = false, false, false
 	m.format, m.nearHeads = formatMenu{}, nil
+	m.pairs, m.split = nil, false
 	m.tree, m.tabs, m.nums, m.conflicts = treeState{}, nil, nil, nil // имена из базы — только пока она открыта
 	m.watch.Close()
 	m.watch = nil
