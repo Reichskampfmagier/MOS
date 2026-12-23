@@ -25,6 +25,12 @@ func homeTrash(t *testing.T) (string, string) {
 	return filepath.Join(home, ".local", "share", "Trash"), t.TempDir()
 }
 
+// trashName — убрать в корзину; ответ — имя в ней.
+func trashName(p string) (string, error) {
+	got, err := trashOne(p)
+	return got.name, err
+}
+
 // Имя на 250 байт (125 русских букв): «<имя>.trashinfo» длиннее предела
 // ФС. В корзине имя укорочено по границе буквы, сведения есть, путь в них
 // полный; восстановление возвращает полное имя.
@@ -35,7 +41,7 @@ func TestTrashLongName(t *testing.T) {
 	if err := os.WriteFile(f, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name, err := trashOne(f)
+	name, err := trashName(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +68,7 @@ func TestTrashPathEscaped(t *testing.T) {
 		if err := os.WriteFile(f, []byte(n), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		name, err := trashOne(f)
+		name, err := trashName(f)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +93,7 @@ func TestTrashRestoreNewlineName(t *testing.T) {
 	if err := os.WriteFile(ab, []byte("ab"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name, err := trashOne(ab)
+	name, err := trashName(ab)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +118,7 @@ func TestRestoreNoOverwrite(t *testing.T) {
 	if err := os.WriteFile(f, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name, err := trashOne(f)
+	name, err := trashName(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +151,7 @@ func TestTrashReservesName(t *testing.T) {
 	if err := os.WriteFile(f, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name, err := trashOne(f)
+	name, err := trashName(f)
 	if err != nil || name != "same 1.txt" {
 		t.Fatalf("имя %q, %v", name, err)
 	}
@@ -268,7 +274,7 @@ func TestUniqueNameKinds(t *testing.T) {
 	}
 }
 
-// moveNoReplace: занято — отказ, оба на месте; свободно — переносит.
+// Move: занято — отказ, оба на месте; свободно — переносит.
 func TestMoveNoReplace(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
@@ -277,14 +283,14 @@ func TestMoveNoReplace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := moveNoReplace(src, dst); !errors.Is(err, fs.ErrExist) {
+	if err := Move(src, dst, nil); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("err %v, want «exists»", err)
 	}
 	if data, _ := os.ReadFile(dst); string(data) != "dst" {
 		t.Fatalf("dst затёрт: %q", data)
 	}
 	os.Remove(dst)
-	if err := moveNoReplace(src, dst); err != nil || exists(src) {
+	if err := Move(src, dst, nil); err != nil || exists(src) {
 		t.Fatalf("перенос: %v, src на месте %v", err, exists(src))
 	}
 }

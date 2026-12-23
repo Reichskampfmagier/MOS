@@ -16,7 +16,7 @@ func TestCopyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var done, total int64
-	if err := CopyAny(src, filepath.Join(dir, "b.txt"), func(d, tot int64) { done, total = d, tot }); err != nil {
+	if err := CopyAny(src, filepath.Join(dir, "b.txt"), &job{report: func(d, tot int64) { done, total = d, tot }}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "b.txt"))

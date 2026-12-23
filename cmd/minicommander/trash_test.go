@@ -28,8 +28,10 @@ func TestTrashRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Trash([]string{f, sub}); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{f, sub} {
+		if _, err := trashOne(p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// оригиналов нет
 	if _, err := os.Lstat(f); !errors.Is(err, os.ErrNotExist) {
@@ -91,8 +93,10 @@ func TestTrashNameCollision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := Trash([]string{a, b}); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{a, b} {
+		if _, err := trashOne(p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tdir, err := TrashDir(dirA)
 	if err != nil {
@@ -152,8 +156,17 @@ func TestTrashOtherDevice(t *testing.T) {
 	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 		t.Skipf("cannot write /dev/shm: %v", err)
 	}
-	t.Cleanup(func() { os.RemoveAll(f) })
-	if _, err := Trash([]string{f}); err != nil {
+	own := filepath.Join(shm, fmt.Sprintf(".Trash-%d", os.Getuid()))
+	had := exists(own)
+	t.Cleanup(func() {
+		os.RemoveAll(f)
+		if !had { // корзину создал этот тест; непустая папка так не удалится
+			for _, d := range []string{"files", "info", ""} {
+				os.Remove(filepath.Join(own, d))
+			}
+		}
+	})
+	if _, err := trashOne(f); err != nil {
 		t.Fatal(err)
 	}
 	tdir, err := TrashDir(shm)

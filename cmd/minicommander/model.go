@@ -160,9 +160,6 @@ type opDoneMsg struct {
 	apply func(*model)
 }
 
-// progFn — ход операции: (готово, всего) байт.
-type progFn = func(done, total int64)
-
 // progDelay — раньше этого строка прогресса не появляется: короткая
 // операция не дёргает высоту окна. progEvery — чаще не перерисовываем.
 const (
@@ -208,9 +205,9 @@ func formatBytes(n int64) string {
 // функцию, которая применит итог к модели (opDoneMsg → Update). Окно
 // тем временем отвечает. Строка прогресса — не раньше progDelay и не
 // чаще progEvery. Без программы (тесты, send nil) — сразу, на месте.
-func (m *model) runOp(desc string, fn func(prog progFn) func(*model)) {
+func (m *model) runOp(desc string, fn func(*job) func(*model)) {
 	if m.send == nil {
-		if apply := fn(func(int64, int64) {}); apply != nil {
+		if apply := fn(&job{}); apply != nil {
 			apply(m)
 		}
 		return
@@ -230,7 +227,7 @@ func (m *model) runOp(desc string, fn func(prog progFn) func(*model)) {
 	// Операция без хода (удаление, отмена) тоже покажет, что идёт.
 	shown := time.AfterFunc(progDelay, func() { send(opProgressMsg{desc: desc}) })
 	go func() {
-		apply := fn(prog)
+		apply := fn(&job{report: prog})
 		shown.Stop()
 		send(opDoneMsg{desc: desc, apply: apply})
 	}()
@@ -982,9 +979,9 @@ func (m *model) applyRename() {
 	m.closeRename()
 	var err error
 	if same {
-		err = renameFn(src, dst)
+		err = os.Rename(src, dst)
 	} else {
-		err = moveNoReplace(src, dst)
+		err = renameFn(src, dst)
 	}
 	if err != nil {
 		m.err = err.Error()
@@ -999,30 +996,6 @@ func (m *model) applyRename() {
 		}
 	}
 	m.scroll()
-}
-
-// renamedEntry — запись журнала переименования: проверка — новое имя на
-// месте, старого нет (при смене регистра на FAT это одно имя); отмена —
-// вернуть старое имя, ничего не затирая.
-func renamedEntry(src, dst string, same bool) opEntry {
-	return opEntry{
-		desc: "renamed",
-		check: func() error {
-			if !same {
-				if err := goneCheck(src); err != nil {
-					return err
-				}
-			}
-			_, err := os.Lstat(dst)
-			return err
-		},
-		undo: func() error {
-			if same {
-				return renameFn(dst, src)
-			}
-			return moveNoReplace(dst, src)
-		},
-	}
 }
 
 // editorFn / xdgOpenFn — швы для теста: открытие файла клавишей F.
@@ -1231,8 +1204,8 @@ func (m *model) pasteBuffer() {
 		return
 	}
 	dir := m.dir
-	m.runOp("paste", func(prog progFn) func(*model) {
-		r := pasteFirst(dir, prog)
+	m.runOp("paste", func(j *job) func(*model) {
+		r := pasteFirst(dir, j)
 		return func(m *model) { m.pasteApplied(dir, r) }
 	})
 }
@@ -1248,9 +1221,12 @@ type pasteRes struct {
 	err     error        // первая ошибка
 }
 
+// transfer — один перенос вставки: что и куда.
+type transfer struct{ src, dst string }
+
 // pasteFirst — первая часть вставки (в горутине): прочитать буфер,
 // вставить всё, что не совпадает по имени; совпавшее ждёт решения.
-func pasteFirst(dir string, prog progFn) pasteRes {
+func pasteFirst(dir string, j *job) pasteRes {
 	srcs, cut, err := PasteBuffer()
 	if errors.Is(err, errClipEmpty) {
 		return pasteRes{empty: true}
@@ -1265,34 +1241,35 @@ func pasteFirst(dir string, prog progFn) pasteRes {
 		}
 	}
 	here := realPath(dir)
+	var todo []transfer
+	taken := map[string]bool{} // места этой вставки: одно имя из двух папок — тоже совпадение
 	for _, src := range srcs {
 		if err := selfPaste(src, here); err != nil {
 			note(err)
 			continue
 		}
 		base := filepath.Base(src)
+		dst := filepath.Join(dir, base)
 		if realPath(filepath.Dir(src)) == here { // та же папка (в том числе через ссылку)
 			if cut {
 				continue // перемещение на себя — ничего
 			}
-			dst := filepath.Join(dir, UniqueName(dir, base))
-			if err := CopyAny(src, dst, prog); err != nil {
-				note(err)
-				continue
-			}
-			r.done = append(r.done, pastedOf(src, dst, false, ""))
-			continue
+			dst = filepath.Join(dir, UniqueName(dir, base))
 		}
-		dst := filepath.Join(dir, base)
-		if exists(dst) {
+		if exists(dst) || taken[dst] {
 			r.collide = append(r.collide, src)
 			continue
 		}
-		if err := pasteOne(src, dst, cut, prog); err != nil {
-			note(err)
-			continue
+		taken[dst] = true
+		todo = append(todo, transfer{src, dst})
+	}
+	planAll(j, todo, cut)
+	for _, t := range todo {
+		p, ok, err := pasteOne(t.src, t.dst, cut, nil, j)
+		note(err)
+		if ok {
+			r.done = append(r.done, p)
 		}
-		r.done = append(r.done, pastedOf(src, dst, cut, ""))
 	}
 	if cut && len(r.collide) == 0 {
 		left, err := syncCut(srcs)
@@ -1300,6 +1277,28 @@ func pasteFirst(dir string, prog progFn) pasteRes {
 		note(err)
 	}
 	return r
+}
+
+// planAll — посчитать заранее всё, что придётся копировать: процент — один
+// на всю вставку. Перенос в пределах диска мгновенный, его не считаем.
+func planAll(j *job, todo []transfer, cut bool) {
+	for _, t := range todo {
+		if !cut || otherDisk(t.src, filepath.Dir(t.dst)) {
+			j.prepare(t.src)
+		}
+	}
+}
+
+// otherDisk — src и папка dir на разных дисках.
+func otherDisk(src, dir string) bool {
+	a, err1 := os.Lstat(src)
+	b, err2 := os.Stat(dir)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	ida, _ := hardLinked(a)
+	idb, _ := hardLinked(b)
+	return ida.dev != idb.dev
 }
 
 // pasteApplied — итог первой части вставки в модели: метка буфера,
@@ -1399,12 +1398,24 @@ func replaceCheck(src, dst string) error {
 }
 
 // pasteOne — вставка одного источника: вырезанное перемещается, копия —
-// CopyAny (файл, ссылка или папка целиком).
-func pasteOne(src, dst string, cut bool, prog progFn) error {
+// CopyAny (файл, ссылка или папка целиком); old — заменённое, если было.
+// ok — на месте dst теперь стоит целая вещь. Бывает ok вместе с ошибкой:
+// копия готова, но оригинал остался (partError) — тогда это запись о
+// копии, а не о переносе.
+func pasteOne(src, dst string, cut bool, old *trashed, j *job) (p pastedFile, ok bool, err error) {
 	if cut {
-		return Move(src, dst, prog)
+		err = Move(src, dst, j)
+	} else {
+		err = CopyAny(src, dst, j)
 	}
-	return CopyAny(src, dst, prog)
+	var part *partError
+	if errors.As(err, &part) {
+		return pastedOf(src, dst, cut && !part.kept, old), true, err
+	}
+	if err != nil {
+		return p, false, err
+	}
+	return pastedOf(src, dst, cut, old), true, nil
 }
 
 // resolveCollide — решение о совпадениях имён этой вставки (в фоне): r —
@@ -1414,44 +1425,45 @@ func pasteOne(src, dst string, cut bool, prog progFn) error {
 func (m *model) resolveCollide(dec string) {
 	srcs, cut, done, dir, all := m.pendingCollide, m.pendingCut, m.pendingDone, m.pendingDir, m.pendingSrcs
 	m.clearPending()
-	m.runOp("paste", func(prog progFn) func(*model) {
+	m.runOp("paste", func(j *job) func(*model) {
 		var fail error
 		note := func(err error) {
 			if err != nil && fail == nil {
 				fail = err
 			}
 		}
+		if dec == "s" {
+			srcs = nil // пропустить: не вставлять
+		}
+		todo := make([]transfer, 0, len(srcs))
 		for _, src := range srcs {
-			base := filepath.Base(src)
-			dst := filepath.Join(dir, base)
-			oldName := ""
-			switch dec {
-			case "s":
-				continue // пропустить: не вставлять
-			case "r":
-				if err := replaceCheck(src, dst); err != nil {
+			todo = append(todo, transfer{src, filepath.Join(dir, filepath.Base(src))})
+		}
+		planAll(j, todo, cut)
+		for _, t := range todo {
+			var old *trashed
+			switch {
+			case dec == "k":
+				t.dst = filepath.Join(dir, UniqueName(dir, filepath.Base(t.src)))
+			case exists(t.dst): // r; места могли и освободить
+				if err := replaceCheck(t.src, t.dst); err != nil {
 					note(err)
 					continue
 				}
-				name, err := trashOne(dst)
+				was, err := trashOne(t.dst)
 				if err != nil {
 					note(err)
 					continue
 				}
-				oldName = name
-			case "k":
-				dst = filepath.Join(dir, UniqueName(dir, base))
+				old = &was
 			}
-			if err := pasteOne(src, dst, cut, prog); err != nil {
-				note(err)
-				if oldName != "" { // старое — обратно на место
-					if tdir, terr := TrashDir(dst); terr == nil {
-						note(RestoreFromTrash(tdir, oldName))
-					}
-				}
-				continue
+			p, ok, err := pasteOne(t.src, t.dst, cut, old, j)
+			note(err)
+			if ok {
+				done = append(done, p)
+			} else if old != nil {
+				note(old.restore()) // старое — обратно на место
 			}
-			done = append(done, pastedOf(src, dst, cut, oldName))
 		}
 		var left []string
 		if cut {
@@ -1482,7 +1494,7 @@ func (m *model) cancelCollide() {
 	if !cut {
 		return
 	}
-	m.runOp("paste", func(progFn) func(*model) {
+	m.runOp("paste", func(*job) func(*model) {
 		left, err := syncCut(all)
 		return func(m *model) {
 			m.setBuf(left, true)
@@ -1499,132 +1511,11 @@ func (m *model) clearPending() {
 	m.pendingDir, m.pendingSrcs = "", nil
 }
 
-// pastedFile — одна вставленная вещь: откуда (src), куда (dst), вырезана
-// ли; oldName — то, что было на месте dst и ушло в корзину (замена).
-// file, size, mtime — снимок вставленного файла: отмена не тронет файл,
-// который успели изменить.
-type pastedFile struct {
-	src, dst string
-	cut      bool
-	oldName  string
-	file     bool
-	size     int64
-	mtime    time.Time
-}
-
-// pastedOf — запись о вставке со снимком вставленного.
-func pastedOf(src, dst string, cut bool, oldName string) pastedFile {
-	p := pastedFile{src: src, dst: dst, cut: cut, oldName: oldName}
-	if st, err := os.Lstat(dst); err == nil && st.Mode().IsRegular() {
-		p.file, p.size, p.mtime = true, st.Size(), st.ModTime()
-	}
-	return p
-}
-
 // pushPasted — запись журнала на всю вставку (если что-то вставлено).
 func (m *model) pushPasted(done []pastedFile) {
 	if len(done) > 0 {
 		m.jr.push(pastedEntry(done))
 	}
-}
-
-// pastedEntry — запись журнала вставки. Проверка: вставленное на месте
-// (файл — как в снимке), вырезанного на старом месте нет, заменённое в
-// корзине. Отмена — с конца: вырезанное едет обратно, копия уходит в
-// корзину (не насовсем), заменённое возвращается из корзины. Поверх
-// ничего не пишется.
-func pastedEntry(items []pastedFile) opEntry {
-	return opEntry{
-		desc: "pasted",
-		check: func() error {
-			for _, it := range items {
-				if it.cut {
-					if err := goneCheck(it.src); err != nil {
-						return err
-					}
-				}
-				if it.file {
-					if err := statCheck(it.dst, it.size, it.mtime); err != nil {
-						return err
-					}
-				} else if _, err := os.Lstat(it.dst); err != nil {
-					return err
-				}
-				if it.oldName != "" {
-					if err := inTrash(it.dst, []string{it.oldName}); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		},
-		undo: func() error {
-			for i := len(items) - 1; i >= 0; i-- {
-				it := items[i]
-				var err error
-				if it.cut {
-					err = moveNoReplace(it.dst, it.src)
-				} else {
-					_, err = trashOne(it.dst)
-				}
-				if err != nil {
-					return err
-				}
-				if it.oldName != "" {
-					tdir, err := TrashDir(it.dst)
-					if err != nil {
-						return err
-					}
-					if err := RestoreFromTrash(tdir, it.oldName); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		},
-	}
-}
-
-// deletedEntry — запись журнала удаления в корзину (X): проверка —
-// оригиналы исчезли, копии в корзине на месте; отмена — вернуть из корзины.
-func deletedEntry(paths, names []string) opEntry {
-	return opEntry{
-		desc: "deleted",
-		check: func() error {
-			for _, p := range paths {
-				if err := goneCheck(p); err != nil {
-					return err
-				}
-			}
-			return inTrash(paths[0], names)
-		},
-		undo: func() error {
-			tdir, err := TrashDir(paths[0])
-			if err != nil {
-				return err
-			}
-			for _, n := range names {
-				if err := RestoreFromTrash(tdir, n); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-	}
-}
-
-// inTrash — все имена лежат в корзине для пути path.
-func inTrash(path string, names []string) error {
-	tdir, err := TrashDir(path)
-	if err != nil {
-		return err
-	}
-	for _, n := range names {
-		if _, err := os.Lstat(filepath.Join(tdir, "files", n)); err != nil {
-			return fmt.Errorf("%s: not in trash", n)
-		}
-	}
-	return nil
 }
 
 // enterGuard — сколько после появления вопроса «delete forever?» Enter не
@@ -1663,12 +1554,13 @@ func (m *model) askTrash() {
 func (m *model) trashConfirmed() {
 	paths := m.pendTrash
 	m.confirm, m.pendTrash = "", nil
-	m.runOp("trash", func(progFn) func(*model) {
-		var done, names, left []string
+	m.runOp("trash", func(*job) func(*model) {
+		var done []trashed
+		var left []string
 		var fail error
 		failed := 0
 		for _, p := range paths {
-			name, err := trashOne(p)
+			t, err := trashOne(p)
 			if err != nil {
 				failed++
 				if fail == nil {
@@ -1679,11 +1571,11 @@ func (m *model) trashConfirmed() {
 				}
 				continue
 			}
-			done, names = append(done, p), append(names, name)
+			done = append(done, t)
 		}
 		return func(m *model) {
 			if len(done) > 0 {
-				m.jr.push(deletedEntry(done, names))
+				m.jr.push(deletedEntry(done))
 			}
 			m.reload() // ушедшее из папки уходит и из выделения
 			if fail == nil {
@@ -1705,7 +1597,7 @@ func (m *model) trashConfirmed() {
 func (m *model) confirmRemove() {
 	paths := m.pendRemove
 	m.confirm, m.pendRemove = "", nil
-	m.runOp("delete", func(progFn) func(*model) {
+	m.runOp("delete", func(*job) func(*model) {
 		var fail error
 		for _, p := range paths {
 			var err error
@@ -1728,8 +1620,8 @@ func (m *model) confirmRemove() {
 }
 
 // undoOp — Ctrl+Z: отменить последнюю операцию журнала (в фоне). Отказ —
-// причина словами, запись остаётся; успех — запись снята, список
-// перечитан. Пока отмена идёт, другие операции не начинаются, поэтому
+// причина словами, запись остаётся (сорвалось посередине — в ней то, что
+// ещё не отменено); успех — запись снята. Список перечитан. Пока отмена идёт, другие операции не начинаются, поэтому
 // последняя запись к её концу та же.
 func (m *model) undoOp() {
 	if m.busy() {
@@ -1740,15 +1632,14 @@ func (m *model) undoOp() {
 		m.err = errNothingToUndo.Error()
 		return
 	}
-	m.runOp("undo", func(progFn) func(*model) {
-		err := undoEntry(e)
+	m.runOp("undo", func(*job) func(*model) {
+		rest, err := undoEntry(e)
 		return func(m *model) {
+			m.jr.undone(rest, err)
+			m.reload()
 			if err != nil {
 				m.err = err.Error()
-				return
 			}
-			m.jr.pop()
-			m.reload()
 		}
 	})
 }

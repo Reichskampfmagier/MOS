@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -104,7 +105,13 @@ func ParseURIs(text []byte) []string {
 		if !localHost(u.Host) {
 			continue // файл на другом компьютере — здесь его нет
 		}
-		out = append(out, u.Path)
+		// «/a/b/..» — это «/a»: так путь и проверяется, и сравнивается дальше.
+		// Корень диска не вставить, повтор — одна и та же вещь.
+		p := filepath.Clean(u.Path)
+		if !filepath.IsAbs(p) || p == "/" || slices.Contains(out, p) {
+			continue
+		}
+		out = append(out, p)
 	}
 	return out
 }

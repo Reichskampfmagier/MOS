@@ -1338,7 +1338,7 @@ func TestBackgroundOp(t *testing.T) {
 	m, _ := fixture(t)
 	m.send = c.send
 	release := make(chan struct{})
-	m.runOp("copying", func(prog progFn) func(*model) {
+	m.runOp("copying", func(j *job) func(*model) {
 		<-release
 		return func(m *model) { m.err = "boom" }
 	})
@@ -1376,10 +1376,11 @@ func TestOpProgressDelay(t *testing.T) {
 	c := &msgCollector{}
 	m, _ := fixture(t)
 	m.send = c.send
-	m.runOp("paste", func(prog progFn) func(*model) {
-		prog(1, 4) // сразу — рано, не шлётся
+	m.runOp("paste", func(j *job) func(*model) {
+		j.total = 4
+		j.add(1) // сразу — рано, не шлётся
 		time.Sleep(progDelay + 50*time.Millisecond)
-		prog(2, 4)
+		j.add(1)
 		return nil
 	})
 	var progs []opProgressMsg
@@ -1410,7 +1411,7 @@ func TestWaitOnQuit(t *testing.T) {
 	m, _ := fixture(t)
 	m.send = c.send
 	release := make(chan struct{})
-	m.runOp("copying", func(prog progFn) func(*model) {
+	m.runOp("copying", func(j *job) func(*model) {
 		<-release
 		return nil
 	})

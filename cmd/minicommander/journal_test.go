@@ -8,9 +8,20 @@ import (
 	"testing"
 )
 
+// undoLast — отменить последнюю запись так, как это делает Ctrl+Z.
+func undoLast(j *journal) error {
+	e, ok := j.peek()
+	if !ok {
+		return errNothingToUndo
+	}
+	rest, err := undoEntry(e)
+	j.undone(rest, err)
+	return err
+}
+
 func TestJournalEmpty(t *testing.T) {
 	var j journal
-	err := j.undoLast()
+	err := undoLast(&j)
 	if err == nil || !strings.Contains(err.Error(), "nothing to undo") {
 		t.Fatalf("empty journal: %v", err)
 	}
@@ -28,12 +39,12 @@ func TestJournalUndo(t *testing.T) {
 	j.push(opEntry{
 		desc:  "deleted a.txt",
 		check: func() error { return goneCheck(f) },
-		undo:  func() error { return os.WriteFile(f, []byte("data"), 0o644) },
+		undo:  func() (*opEntry, error) { return nil, os.WriteFile(f, []byte("data"), 0o644) },
 	})
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)
 	}
-	if err := j.undoLast(); err != nil {
+	if err := undoLast(&j); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(f)
@@ -59,13 +70,13 @@ func TestJournalCheckRefusal(t *testing.T) {
 	j.push(opEntry{
 		desc:  "renamed a.txt",
 		check: func() error { return statCheck(f, st.Size(), st.ModTime()) },
-		undo:  func() error { return nil },
+		undo:  func() (*opEntry, error) { return nil, nil },
 	})
 	// внешнее изменение файла
 	if err := os.WriteFile(f, []byte("changed externally, longer"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = j.undoLast()
+	err = undoLast(&j)
 	if err == nil {
 		t.Fatal("expected refusal after external change")
 	}
@@ -81,18 +92,18 @@ func TestJournalCheckRefusal(t *testing.T) {
 func TestJournalLIFO(t *testing.T) {
 	var j journal
 	var order []string
-	j.push(opEntry{desc: "first", undo: func() error { order = append(order, "first"); return nil }})
-	j.push(opEntry{desc: "second", undo: func() error { order = append(order, "second"); return nil }})
-	if err := j.undoLast(); err != nil {
+	j.push(opEntry{desc: "first", undo: func() (*opEntry, error) { order = append(order, "first"); return nil, nil }})
+	j.push(opEntry{desc: "second", undo: func() (*opEntry, error) { order = append(order, "second"); return nil, nil }})
+	if err := undoLast(&j); err != nil {
 		t.Fatal(err)
 	}
-	if err := j.undoLast(); err != nil {
+	if err := undoLast(&j); err != nil {
 		t.Fatal(err)
 	}
 	if len(order) != 2 || order[0] != "second" || order[1] != "first" {
 		t.Fatalf("order %v", order)
 	}
-	if err := j.undoLast(); err == nil || !errors.Is(err, errNothingToUndo) {
+	if err := undoLast(&j); err == nil || !errors.Is(err, errNothingToUndo) {
 		t.Fatalf("want nothing-to-undo error, got %v", err)
 	}
 }
