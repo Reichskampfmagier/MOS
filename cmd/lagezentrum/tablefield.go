@@ -23,6 +23,8 @@ import (
 // У choice и multi под ячейкой список: набранное его сужает, чего в нём нет —
 // добавит «+ слово». У multi Enter ставит и снимает отметку, список остаётся.
 //
+// Дата вводится по частям, под ней — календарь (datefield.go).
+//
 // Так же вводится имя: новой записи (строка внизу) и переименованной строки.
 // Править можно только в write.
 
@@ -43,6 +45,8 @@ type cellField struct {
 	folder string   // и уже выбранная папка
 	all    []string // из чего выбирать
 	sel    int
+
+	date *dateField // ввод даты; nil — ячейка не с датой
 }
 
 // CellMax — самое длинное значение, которое набирают в ячейке.
@@ -183,6 +187,15 @@ func (m model) editCell(t *table, typed string) (model, tea.Cmd) {
 	case database.Choice, database.Multi:
 		f.pick, f.all = true, t.db.Choices(name, t.notes)
 		f.sel = f.start(v)
+	case database.Date:
+		f.date = newDateField(v, time.Now())
+		for _, r := range typed {
+			if r < '0' || r > '9' {
+				return m, nil // дата — только цифры
+			}
+			f.date.digit(int(r - '0'))
+		}
+		f.text = nil
 	default:
 		if f.was = cellText(kind, v); typed == "" {
 			f.text = []rune(f.was)
@@ -241,6 +254,9 @@ func (m model) saveCell(t *table) (model, tea.Cmd, bool) {
 	case f.ask != "": // отвечает только Enter
 		t.closeCell()
 		return m, nil, true
+	case f.date != nil:
+		m, cmd := m.saveDate(t)
+		return m, cmd, true
 	case f.name == database.FileName:
 		return m.saveName(t, text)
 	case f.pick, string(f.text) == f.was:
@@ -326,6 +342,11 @@ func (m model) deleteRow(t *table) (model, tea.Cmd) {
 // cellKey — клавиша, пока в ячейке что-то вводится.
 func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	f := t.field
+	if f.date != nil {
+		if m, cmd, ok := m.dateKey(t, msg, k); ok { // datefield.go
+			return m, cmd
+		}
+	}
 	switch k {
 	case "esc":
 		m.err = ""
@@ -460,7 +481,15 @@ func (m model) tablePaste(p tablePasteMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	if f := t.field; f != nil {
-		if p.field && f.key == p.key && f.name == p.name {
+		if p.field && f.key == p.key && f.name == p.name && f.date != nil {
+			v, err := f.kind.Read(text)
+			if err != nil {
+				m.err = err.Error()
+				return m, nil
+			}
+			m.err = ""
+			f.date.set(v)
+		} else if p.field && f.key == p.key && f.name == p.name {
 			in := []rune(strings.Join(strings.Fields(text), " "))
 			f.text = slices.Insert(f.text, f.pos, in[:min(len(in), max(CellMax-len(f.text), 0))]...)
 			f.pos = min(f.pos+len(in), len(f.text))
@@ -657,6 +686,10 @@ func (m model) pickBox(st theme.Styles, t *table, l layout) (box []string, x, y,
 func (t *table) cellPlace(l layout) (x, y, w int) {
 	y = tableHead + t.row - t.top
 	for _, s := range t.spans(l.editW) {
+		if s.col == t.col && t.field.date != nil {
+			w := min(max(s.w, t.field.date.width()), l.editW)
+			return max(min(s.x, l.editW-w), 0), y, w
+		}
 		if s.col == t.col {
 			w := max(s.w, min(CellW, l.editW))
 			w = min(max(w, ansi.StringWidth(safeName(string(t.field.text)))+3), l.editW)
@@ -681,6 +714,11 @@ func (m model) cellOverlay(st theme.Styles, t *table, l layout, rows []string) [
 	if t.field.ask == "" || len(t.field.text) > 0 { // пока ответ не ищут, видно имя записи
 		rows = overlay(rows, []string{t.field.line(st, m.now, w)}, x, y, l.editW)
 	}
+	if t.field.date != nil {
+		if box, x, y := t.dateBox(st, l); box != nil {
+			rows = overlay(rows, box, x, y, l.editW)
+		}
+	}
 	if t.field.pick {
 		if box, x, y, _ := m.pickBox(st, t, l); box != nil {
 			rows = overlay(rows, box, x, y, l.editW)
@@ -692,6 +730,9 @@ func (m model) cellOverlay(st theme.Styles, t *table, l layout, rows []string) [
 // line — поле шириной w: набранное и каретка; длинное сдвигается так, чтобы
 // каретка была видна.
 func (f *cellField) line(st theme.Styles, now time.Time, w int) string {
+	if f.date != nil {
+		return f.date.line(st, now, f.picked, w)
+	}
 	bg := lipgloss.NewStyle().Background(st.MarkBg[theme.Inactive])
 	room := max(w-3, 1) // поля по знаку и каретка
 	before, after := safeName(string(f.text[:f.pos])), safeName(string(f.text[f.pos:]))
@@ -711,6 +752,11 @@ func (f *cellField) line(st theme.Styles, now time.Time, w int) string {
 func (m model) clickCell(t *table, ms tea.Mouse) (_ model, _ tea.Cmd, done bool) {
 	l := m.layout()
 	x, y := ms.X-l.editX, ms.Y-1
+	if t.field.date != nil {
+		if m, cmd, ok := m.dateClick(t, l, x, y); ok { // datefield.go
+			return m, cmd, true
+		}
+	}
 	if t.field.pick {
 		if box, bx, by, first := m.pickBox(m.st, t, l); box != nil && x >= bx && x < bx+lipgloss.Width(box[0]) && y >= by && y < by+len(box) {
 			if y > by && y < by+len(box)-1 {
@@ -732,6 +778,8 @@ func (m model) clickCell(t *table, ms tea.Mouse) (_ model, _ tea.Cmd, done bool)
 func (f *cellField) hints() []theme.KeyHint {
 	next := theme.KeyHint{Key: "tab", Do: "next"}
 	switch {
+	case f.date != nil:
+		return append(f.date.hints(), theme.KeyHint{Key: "enter", Do: "save"}, theme.KeyHint{Key: "esc", Do: "cancel"}, next)
 	case f.ask == askWhere:
 		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "create here"}, {Key: "esc", Do: "cancel"}}
 	case f.ask != "":

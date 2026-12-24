@@ -218,8 +218,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.sideInputHover(t, ms)
 		return m, nil
 	}
-	if m.editing() != nil {
-		return m, nil // набирают в ячейке: фокус за мышью не уходит
+	if t := m.editing(); t != nil {
+		m.dateHover(t, ms) // datefield.go
+		return m, nil      // набирают в ячейке: фокус за мышью не уходит
 	}
 	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
 		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil

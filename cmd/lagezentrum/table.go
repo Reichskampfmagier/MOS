@@ -472,6 +472,9 @@ func (m model) tableClick(row, col int) (model, tea.Cmd) {
 func (m model) tableWheel(ms tea.Mouse) model {
 	t := m.shownTable()
 	if t.field != nil {
+		if t.field.date != nil {
+			m.dateWheel(t, ms) // datefield.go
+		}
 		return m
 	}
 	h := max(m.layout().h-tableHead, 1)

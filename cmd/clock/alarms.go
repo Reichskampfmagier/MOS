@@ -36,7 +36,7 @@ func alarmIDs(l []clock.Alarm) []uint32 {
 }
 
 // dayNames — дни недели над табло будильника, с понедельника.
-var dayNames = [7]string{"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}
+var dayNames = theme.DayNames
 
 // alarmEditor — табло будильника: семь дней недели (переключатели), потом
 // часы и минуты. Мигают минуты.

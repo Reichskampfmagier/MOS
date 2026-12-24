@@ -194,20 +194,6 @@ func dots(n int) string {
 	return "••+"
 }
 
-// dayColor — цвет числа дня: сегодня — самый яркий, выходные — тусклее,
-// чужой месяц — совсем тёмный.
-func dayColor(st theme.Styles, day, today time.Time, inMonth bool) color.Color {
-	switch {
-	case !inMonth:
-		return st.Shade(st.Gray[0])
-	case day.Equal(today):
-		return st.Gray[3]
-	case clock.DayIndex(day.Weekday()) >= 5:
-		return st.Gray[1]
-	}
-	return st.Gray[2]
-}
-
 // dotColor — цвет точек дня: сработавшее — красный (мигает), прошедшие
 // дни — тусклые, остальные — серые, чужой месяц — тёмные.
 func dotColor(st theme.Styles, day, today time.Time, inMonth, ringing bool) color.Color {
@@ -255,10 +241,7 @@ func (m model) bigMonthGrid(st theme.Styles, month time.Time, s, rowGap int) (st
 
 	names := []string{st.Dim.Width(WeekColW).Render("wk")}
 	for i, n := range dayNames {
-		name := st.Dim
-		if i >= 5 {
-			name = lipgloss.NewStyle().Foreground(st.Shade(st.Gray[1]))
-		}
+		name := lipgloss.NewStyle().Foreground(st.DayNameColor(i))
 		names = append(names, name.Render(lipgloss.PlaceHorizontal(cw, lipgloss.Center, n)))
 	}
 	rows := []string{strings.Join(names, " ")}
@@ -280,7 +263,7 @@ func (m model) bigMonthGrid(st theme.Styles, month time.Time, s, rowGap int) (st
 			day := week.AddDate(0, 0, i)
 			in := day.Month() == month.Month()
 			text := fmt.Sprintf("%2d", day.Day())
-			b := bigText{scale: s, parts: []bigPart{{text, dayColor(st, day, today, in)}}, bold: day.Equal(today)}
+			b := bigText{scale: s, parts: []bigPart{{text, st.DayColor(day, today, in)}}, bold: day.Equal(today)}
 			pad := lipgloss.NewStyle()
 			if m.picked(day) {
 				b.bg, b.parts[0].c = m.pickedColors(st)
@@ -301,10 +284,7 @@ func (m model) bigMonthGrid(st theme.Styles, month time.Time, s, rowGap int) (st
 func (m model) monthGrid(st theme.Styles, month time.Time) string {
 	names := []string{st.Dim.Width(WeekColW).Render("wk")}
 	for i, n := range dayNames {
-		name := st.Dim
-		if i >= 5 {
-			name = lipgloss.NewStyle().Foreground(st.Shade(st.Gray[1]))
-		}
+		name := lipgloss.NewStyle().Foreground(st.DayNameColor(i))
 		names = append(names, name.Render(" "+n+" "))
 	}
 	rows := []string{strings.Join(names, " ")}
@@ -318,7 +298,7 @@ func (m model) monthGrid(st theme.Styles, month time.Time) string {
 		for i := range 7 {
 			day := week.AddDate(0, 0, i)
 			in := day.Month() == month.Month()
-			num := lipgloss.NewStyle().Foreground(dayColor(st, day, today, in)).Bold(day.Equal(today))
+			num := lipgloss.NewStyle().Foreground(st.DayColor(day, today, in)).Bold(day.Equal(today))
 			d := lipgloss.NewStyle().Foreground(dotColor(st, day, today, in, ringing[day]))
 			if m.picked(day) {
 				bg, fg := m.pickedColors(st)

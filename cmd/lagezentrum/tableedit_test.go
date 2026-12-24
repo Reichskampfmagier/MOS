@@ -182,9 +182,9 @@ func TestTableEditCells(t *testing.T) {
 		want(row, "куплено", "true", "")
 		m = tkeys(t, m, "enter")
 		want(row, "куплено", "false", "")
-		m = tkeys(t, on(t, m, row, "прочитано"), "'24.12 enter")
+		m = tkeys(t, on(t, m, row, "прочитано"), "'24.12. backspace backspace backspace backspace enter") // год стёрт
 		want(row, "прочитано", "--12-24", "")
-		m = tkeys(t, m, "enter '.1990 enter") // в поле — 24.12
+		m = tkeys(t, m, "enter end '1990 enter")
 		want(row, "прочитано", "1990-12-24", "")
 	}
 	// В заметке не тронуто остальное, и комментарий на месте.
