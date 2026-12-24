@@ -7,13 +7,15 @@ import (
 )
 
 // sortEntries — сортировка списка: папки всегда первыми, файлы после;
-// внутри групп — по key (name, size, mtime); asc — по возрастанию.
+// внутри групп — по key (name, size, mtime, btime); asc — по возрастанию.
+// По времени удаления (dtime, корзина) папки и файлы вместе: сверху то,
+// что удалили последним, чем бы оно ни было.
 // Порядок внутри групп детерминирован (имя — тай-брейк).
 func sortEntries(in []entry, key string, asc bool) []entry {
 	out := make([]entry, len(in))
 	copy(out, in)
 	slices.SortStableFunc(out, func(a, b entry) int {
-		if a.dir != b.dir {
+		if a.dir != b.dir && key != "dtime" {
 			if a.dir {
 				return -1
 			}
@@ -27,8 +29,10 @@ func sortEntries(in []entry, key string, asc bool) []entry {
 			c = a.mtime.Compare(b.mtime)
 		case "btime":
 			c = a.btime.Compare(b.btime)
+		case "dtime":
+			c = a.deleted.Compare(b.deleted)
 		default: // name
-			c = cmpString(a.name, b.name)
+			c = cmpString(a.label(), b.label())
 		}
 		if !asc {
 			c = -c
@@ -36,7 +40,10 @@ func sortEntries(in []entry, key string, asc bool) []entry {
 		if c != 0 {
 			return c
 		}
-		return cmpString(a.name, b.name) // тай-брейк по имени
+		if c = cmpString(a.label(), b.label()); c != 0 {
+			return c // тай-брейк по имени
+		}
+		return cmpString(a.name, b.name) // в корзине бывает два прежних имени
 	})
 	return out
 }

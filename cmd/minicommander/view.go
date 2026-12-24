@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,8 @@ func hints() []theme.KeyHint {
 		{Key: "ctrl+space", Do: "add"},
 		{Key: "shift+space", Do: "range"},
 		{Key: "ctrl+a", Do: "all"},
-		{Key: "x", Do: "trash"},
+		{Key: "x", Do: "to trash"},
+		{Key: "t", Do: "open trash"},
 		{Key: "n", Do: "rename"},
 		{Key: "f", Do: "open"},
 		{Key: "ctrl+c", Do: "copy"},
@@ -48,26 +50,40 @@ func hints() []theme.KeyHint {
 	}
 }
 
-// menuHints — подсказки при открытом меню S/V.
-func (m model) menuHints() []theme.KeyHint {
-	var keys, names []string
-	switch m.menu {
-	case menuSort:
-		keys, names = []string{"n", "s", "c", "m"}, []string{"name", "size", "created", "modified"}
-	case menuColumns:
-		keys, names = []string{"s", "c", "m"}, []string{"size", "created", "modified"}
-	case menuCollide:
-		keys, names = []string{"r", "s", "k"}, []string{"replace", "skip", "keep both"}
-	case menuCopyText:
-		keys, names = []string{"n", "p"}, []string{"name", "path"}
+// binHints — подсказки в корзине (T).
+func binHints() []theme.KeyHint {
+	return []theme.KeyHint{
+		{Key: "f", Do: "restore"},
+		{Key: "x", Do: "delete"},
+		{Key: "t", Do: "back"},
+		{Key: "↑↓", Do: "move"},
+		{Key: "ctrl+↑↓", Do: "5 rows"},
+		{Key: "shift+↑↓", Do: "top/end"},
+		{Key: "←", Do: "up"},
+		{Key: "→", Do: "open"},
+		{Key: "q", Do: "quit"},
+		{Key: "s", Do: "sort"},
+		{Key: "v", Do: "columns"},
+		{Key: "ctrl+f", Do: "find"},
+		{Key: "space", Do: "select"},
+		{Key: "ctrl+space", Do: "add"},
+		{Key: "shift+space", Do: "range"},
+		{Key: "ctrl+a", Do: "all"},
+		{Key: "ctrl+c", Do: "copy"},
+		{Key: "alt+c", Do: "copy name"},
+		{Key: "ctrl+z", Do: "undo"},
 	}
+}
+
+// menuHints — подсказки при открытом меню: буквы его вариантов.
+func (m model) menuHints() []theme.KeyHint {
 	esc := "close"
 	if m.menu == menuCollide {
 		esc = "cancel" // совпавшие не вставляются
 	}
 	h := []theme.KeyHint{{Key: "esc", Do: esc}, {Key: "space", Do: "pick"}} // Enter — то же, что пробел
-	for i := range keys {
-		h = append(h, theme.KeyHint{Key: keys[i], Do: names[i]})
+	for _, it := range m.menuItems() {
+		h = append(h, theme.KeyHint{Key: it.key, Do: it.name})
 	}
 	return h
 }
@@ -201,6 +217,8 @@ func (m model) hintKeys() []theme.KeyHint {
 		return []theme.KeyHint{{Key: "↓", Do: "files"}, {Key: "esc", Do: "clear"}}
 	case m.menu != menuNone:
 		return m.menuHints()
+	case m.bin != nil:
+		return binHints()
 	}
 	return hints()
 }
@@ -287,13 +305,25 @@ func (m model) topLine(st theme.Styles, w int) string {
 		left = st.Dim.Render("find") + " " + safeRunes(m.filterText[:m.filterPos]) + caret + safeRunes(m.filterText[m.filterPos:])
 	case m.filter != "":
 		left = st.Dim.Render("find") + " " + safeRunes(m.filterText)
+	case m.bin != nil:
+		left = safe(displayPath(m.binPath()))
 	default:
 		left = safe(displayPath(m.dir))
 	}
 	// Справа — индикатор сортировки и, через черту, позиция. В очень узком
 	// терминале индикатор уступает место пути: позиция важнее.
-	right := m.sortIndicator(st) + " " + st.FrameLine(1) + " " + pos
+	// В корзине левее индикатора — оранжевое «trash»; оно уступает последним.
+	sep := " " + st.FrameLine(1) + " "
+	right := m.sortIndicator(st) + sep + pos
+	short := pos
+	if m.bin != nil {
+		mark := st.SortKey.Render("trash") + sep
+		right, short = mark+right, mark+pos
+	}
 	if w-7-ansi.StringWidth(right) < 6 {
+		right = short
+	}
+	if w-7-ansi.StringWidth(right) < 1 {
 		right = pos
 	}
 	rw := ansi.StringWidth(right)
@@ -309,9 +339,10 @@ func (m model) topLine(st theme.Styles, w int) string {
 // направления (sortArrow: в kitty — картинкой). Ключ имени — «A-z», размера и
 // дат — как в меню S (size, created, modified). Оранжевый — роль SortKey.
 func (m model) sortIndicator(st theme.Styles) string {
-	key := map[string]string{"name": "A-z", "btime": "created", "mtime": "modified"}[m.sortKey]
+	by, _ := m.sorting()
+	key := map[string]string{"name": "A-z", "btime": "created", "mtime": "modified", "dtime": "deleted"}[by]
 	if key == "" {
-		key = m.sortKey
+		key = by
 	}
 	return st.SortKey.Render(key+" ") + m.sortArrow(st)
 }
@@ -349,17 +380,20 @@ func (m model) body(st theme.Styles, w int) []string {
 	return rows
 }
 
-// collideHead — что совпало: «x.txt exists» или «3 exist»; ушли из папки
-// вставки — и где это.
+// collideHead — что совпало: «x.txt exists» или «3 exist»; место не в
+// открытой папке (ушли из неё или вещь возвращается из корзины) — и где
+// это, если оно одно на всех.
 func (m model) collideHead(w int) string {
-	where := ""
-	if m.pend.dir != m.dir {
-		where = " in " + safe(displayPath(m.pend.dir))
+	all, where := m.pend.collide, ""
+	dir := filepath.Dir(all[0].dst)
+	other := func(t transfer) bool { return filepath.Dir(t.dst) != dir }
+	if dir != m.dir && !slices.ContainsFunc(all, other) {
+		where = " in " + safe(displayPath(dir))
 	}
-	if n := len(m.pend.collide); n != 1 {
-		return fmt.Sprintf("%d exist", n) + where
+	if len(all) != 1 {
+		return fmt.Sprintf("%d exist", len(all)) + where
 	}
-	return ansi.Truncate(safe(filepath.Base(m.pend.collide[0])), max(w-9, 1), "…") + " exists" + where
+	return ansi.Truncate(safe(filepath.Base(all[0].dst)), max(w-9, 1), "…") + " exists" + where
 }
 
 // menuBody — варианты открытого меню (вместо списка): буква и имя;
@@ -387,12 +421,17 @@ type menuOption struct {
 func (m model) menuItems() []menuOption {
 	switch m.menu {
 	case menuSort:
-		return []menuOption{
-			{key: "n", name: "name", on: m.sortKey == "name"},
-			{key: "s", name: "size", on: m.sortKey == "size"},
-			{key: "c", name: "created", on: m.sortKey == "btime"},
-			{key: "m", name: "modified", on: m.sortKey == "mtime"},
+		by, _ := m.sorting()
+		items := []menuOption{
+			{key: "n", name: "name", on: by == "name"},
+			{key: "s", name: "size", on: by == "size"},
+			{key: "c", name: "created", on: by == "btime"},
+			{key: "m", name: "modified", on: by == "mtime"},
 		}
+		if m.binRoot() {
+			items = append(items, menuOption{key: "d", name: "deleted", on: by == "dtime"})
+		}
+		return items
 	case menuColumns:
 		shown := m.shownCols() // колонка сортировки видна всегда — и в меню включена
 		return []menuOption{
@@ -571,9 +610,9 @@ const indent = " "
 // обрезается.
 func fitName(e entry, n int) string {
 	if !e.dir {
-		return ansi.Truncate(safe(e.name), max(n, 1), "…")
+		return ansi.Truncate(safe(e.label()), max(n, 1), "…")
 	}
-	return ansi.Truncate(safe(e.name), max(n-1, 1), "…") + "/"
+	return ansi.Truncate(safe(e.label()), max(n-1, 1), "…") + "/"
 }
 
 // fitField — текст поля до и после каретки в ширину n (без каретки):
@@ -599,23 +638,36 @@ func fitField(before, after string, n int) (string, string) {
 // по всей view, чтобы колонки стояли столбиком.
 type colWidths struct {
 	size, created, modified int
+	from, deleted           int
 	show                    cols
 }
 
 // minName — уже этого имя ради колонок не сжимается: лишние колонки
-// уходят, сначала даты, потом размер.
-const minName = 12
+// уходят, сначала даты, потом размер. minFrom — то же для папки, откуда
+// удалено: она обрезается слева, конец пути важнее.
+const (
+	minName = 12
+	minFrom = 10
+)
 
 // colWidths — ширины видимых колонок (shownCols) в окне шириной w. Не
 // меньше знака «—», которым показано отсутствие значения.
 func (m model) colWidths(w int) colWidths {
 	c := m.shownCols()
-	cw := colWidths{size: 1, created: 1, modified: 1, show: c}
+	cw := colWidths{size: 1, created: 1, modified: 1, from: 1, deleted: 1, show: c}
 	if !c.any() {
 		return cw
 	}
 	now := timeNow()
+	name := 0 // самое длинное имя: место, лишнее ему, достаётся пути
 	for _, e := range m.view {
+		if c.from {
+			cw.from = max(cw.from, ansi.StringWidth(safe(e.from)))
+			name = max(name, ansi.StringWidth(safe(e.label()))+1)
+		}
+		if c.deleted {
+			cw.deleted = max(cw.deleted, ansi.StringWidth(fmtDate(e.deleted, now)))
+		}
 		if c.size && !e.dir && e.size >= 0 {
 			cw.size = max(cw.size, ansi.StringWidth(fmtSize(e.size)))
 		}
@@ -637,13 +689,25 @@ func (m model) colWidths(w int) colWidths {
 		if cw.show.modified {
 			n -= cw.modified + len(colSep)
 		}
+		if cw.show.deleted {
+			n -= cw.deleted + len(colSep)
+		}
+		if cw.show.from {
+			n -= cw.from + len(colSep)
+		}
 		return n
 	}
-	for _, on := range []*bool{&cw.show.created, &cw.show.modified, &cw.show.size} {
+	from := cw.from
+	cw.from = min(from, minFrom)
+	for _, on := range []*bool{&cw.show.created, &cw.show.modified, &cw.show.size, &cw.show.from, &cw.show.deleted} {
 		if room() >= minName {
 			break
 		}
 		*on = false
+	}
+	if cw.show.from { // имени и пути вместе — всё, что осталось, поровну
+		both := room() + cw.from
+		cw.from = min(from, max(both-max(name, minName), both/2))
 	}
 	return cw
 }
@@ -661,6 +725,16 @@ const colSep = "  "
 func (m model) columnLine(e entry, w int, cw colWidths) (name, cols string) {
 	c := cw.show
 	var b strings.Builder
+	if c.from { // путь — с левого края: так видно, что из одной папки
+		from := safe(e.from)
+		if from == "" {
+			from = "—"
+		}
+		if n := ansi.StringWidth(from) - cw.from; n > 0 {
+			from = ansi.TruncateLeft(from, n+1, "…")
+		}
+		b.WriteString(colSep + from + strings.Repeat(" ", max(cw.from-ansi.StringWidth(from), 0)))
+	}
 	if c.size {
 		size := "—"
 		if !e.dir && e.size >= 0 {
@@ -676,6 +750,9 @@ func (m model) columnLine(e entry, w int, cw colWidths) (name, cols string) {
 	}
 	if c.modified {
 		col(fmtDate(e.mtime, timeNow()), cw.modified)
+	}
+	if c.deleted {
+		col(fmtDate(e.deleted, timeNow()), cw.deleted)
 	}
 	cols = b.String()
 	nameW := max(w-len(indent)-ansi.StringWidth(cols), 1)

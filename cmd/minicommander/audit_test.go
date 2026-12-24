@@ -41,6 +41,15 @@ func lineWith(lines []string, text string) int {
 	return slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, text) })
 }
 
+// toOther — вставка paths в другую папку, где эти имена уже есть.
+func toOther(paths []string) []transfer {
+	var out []transfer
+	for _, p := range paths {
+		out = append(out, transfer{src: p, dst: filepath.Join("/другая/папка", filepath.Base(p))})
+	}
+	return out
+}
+
 // many — модель в папке с n файлами file00…
 func many(t *testing.T, n int) (model, string) {
 	t.Helper()
@@ -107,10 +116,9 @@ func TestScreenFitsWidth(t *testing.T) {
 			m.confirm, m.ask = "cancel?", askCancel
 		},
 		"имя":  func(m *model) { m.cursor = 2; m.startRename() },
-		"ждёт": func(m *model) { m.filterInput = true; m.pend.collide = m.selPaths() },
+		"ждёт": func(m *model) { m.filterInput = true; m.pend.collide = toOther(m.selPaths()) },
 		"меню": func(m *model) {
-			m.pend.collide = m.selPaths()[:1]
-			m.pend.dir = "/другая/папка"
+			m.pend.collide = toOther(m.selPaths()[:1])
 			m.menu = menuCollide
 		},
 	}

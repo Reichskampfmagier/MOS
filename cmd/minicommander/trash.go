@@ -43,6 +43,14 @@ const maxName = 255
 // Файла уже нет — по папке, где он был.
 func TrashDir(path string) (string, error) {
 	path = realEntry(path)
+	if !exists(path) {
+		path = filepath.Dir(path)
+	}
+	return trashOf(path)
+}
+
+// trashOf — корзина диска, на котором лежит path: настоящий путь, и он есть.
+func trashOf(path string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -52,9 +60,7 @@ func TrashDir(path string) (string, error) {
 	}
 	var st unix.Stat_t
 	if err := unix.Lstat(path, &st); err != nil {
-		if err := unix.Stat(filepath.Dir(path), &st); err != nil {
-			return "", err
-		}
+		return "", &os.PathError{Op: "lstat", Path: path, Err: err}
 	}
 	data := dataHome(home)
 	dev, err := devOf(data)
@@ -202,6 +208,34 @@ func prepareTrash(tdir string) error {
 	}
 	return nil
 }
+
+// checkTrash — корзине можно верить: на другом диске она и обе её папки —
+// свои. Чего-то из них ещё нет — тоже годится: там пусто.
+func checkTrash(tdir string) error {
+	if _, ok := diskTrash(tdir); !ok {
+		return nil
+	}
+	for _, d := range []string{tdir, filepath.Join(tdir, "files"), filepath.Join(tdir, "info")} {
+		if err := checkOwnDir(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPlace — вещь из корзины на другом диске возвращается на тот же
+// диск: ссылка на пути к orig могла бы увести её, например, в настройки
+// этого компьютера, а корзину могли собрать на чужом.
+func checkPlace(tdir, orig string) error {
+	root, ok := diskTrash(tdir)
+	if ok && !within(realPath(nearest(filepath.Dir(orig))), realPath(root)) {
+		return fmt.Errorf("its place is on another disk: %s", filepath.Base(orig))
+	}
+	return nil
+}
+
+// infoPath — файл сведений о вещи name.
+func infoPath(tdir, name string) string { return filepath.Join(tdir, "info", name+infoExt) }
 
 // trashed — вещь, которую мы убрали в корзину: где она там лежит, откуда
 // и какой она была. По info видно, что под этим именем в корзине всё ещё
@@ -360,15 +394,14 @@ func escapeTrashPath(p string) string {
 // RestoreFromTrash — вернуть из корзины файл или папку на исходное место.
 // Там что-то уже есть — отказ: поверх ничего не пишется.
 func RestoreFromTrash(trashDir, name string) error {
-	if _, ok := diskTrash(trashDir); ok {
-		for _, d := range []string{trashDir, filepath.Join(trashDir, "files"), filepath.Join(trashDir, "info")} {
-			if err := checkOwnDir(d); err != nil {
-				return err
-			}
-		}
+	if err := checkTrash(trashDir); err != nil {
+		return err
 	}
 	orig, err := TrashInfo(trashDir, name)
 	if err != nil {
+		return err
+	}
+	if err := checkPlace(trashDir, orig); err != nil {
 		return err
 	}
 	src := filepath.Join(trashDir, "files", name)
@@ -384,20 +417,24 @@ func RestoreFromTrash(trashDir, name string) error {
 	if err := Move(src, orig, nil); err != nil {
 		return err
 	}
-	os.Remove(filepath.Join(trashDir, "info", name+infoExt))
+	os.Remove(infoPath(trashDir, name))
 	return nil
 }
 
-// TrashInfo — абсолютный путь оригинала для файла в корзине: строка Path=
-// группы [Trash Info], раскодированная. Относительный путь — от корня диска
-// (diskTrash; у домашней корзины — от папки, где она лежит), выйти выше
-// него нельзя. Корзина на диске не вернёт файл за пределы этого диска: её
-// могли собрать на чужом компьютере.
+// TrashInfo — абсолютный путь оригинала для файла в корзине (readInfo).
 func TrashInfo(trashDir, name string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(trashDir, "info", name+infoExt))
+	orig, _, err := readInfo(trashDir, name)
+	return orig, err
+}
+
+// readInfo — сведения о файле в корзине: путь оригинала и когда удалён
+// (DeletionDate; нет её — нуль, это не ошибка).
+func readInfo(trashDir, name string) (orig string, when time.Time, err error) {
+	data, err := os.ReadFile(infoPath(trashDir, name))
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
+	fields := map[string]string{}
 	group := false
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -405,30 +442,45 @@ func TrashInfo(trashDir, name string) (string, error) {
 			group = line == "[Trash Info]"
 			continue
 		}
-		v, ok := strings.CutPrefix(line, "Path=")
-		if !ok || !group {
-			continue
-		}
-		p, err := url.PathUnescape(v)
-		if err != nil || p == "" {
-			return "", fmt.Errorf("bad Path in trashinfo: %s", name)
-		}
-		root, disk := diskTrash(trashDir)
-		if !disk {
-			root = filepath.Dir(trashDir)
-		}
-		if filepath.IsAbs(p) {
-			p = filepath.Clean(p)
-			if disk && !within(p, root) {
-				return "", fmt.Errorf("its place is on another disk: %s", name)
+		if k, v, ok := strings.Cut(line, "="); ok && group {
+			if _, seen := fields[k]; !seen { // повторов быть не должно; верим первому
+				fields[k] = v
 			}
-			return p, nil
 		}
-		rel := filepath.Clean(p)
-		if rel == ".." || strings.HasPrefix(rel, "../") {
-			return "", fmt.Errorf("bad Path in trashinfo: %s", name)
-		}
-		return filepath.Join(root, rel), nil
 	}
-	return "", errors.New("no Path= in trashinfo")
+	when = parseDeleted(fields["DeletionDate"])
+	path, ok := fields["Path"]
+	if !ok {
+		return "", when, errors.New("no Path= in trashinfo")
+	}
+	orig, err = infoOrig(trashDir, name, path)
+	return orig, when, err
+}
+
+// infoOrig — путь оригинала из строки Path= (path — как записано),
+// раскодированный. Относительный путь — от корня диска
+// (diskTrash; у домашней корзины — от папки, где она лежит), выйти выше
+// него нельзя. Корзина на диске не вернёт файл за пределы этого диска: её
+// могли собрать на чужом компьютере.
+func infoOrig(trashDir, name, path string) (string, error) {
+	p, err := url.PathUnescape(path)
+	if err != nil || p == "" {
+		return "", fmt.Errorf("bad Path in trashinfo: %s", name)
+	}
+	root, disk := diskTrash(trashDir)
+	if !disk {
+		root = filepath.Dir(trashDir)
+	}
+	if filepath.IsAbs(p) {
+		p = filepath.Clean(p)
+		if disk && !within(p, root) {
+			return "", fmt.Errorf("its place is on another disk: %s", name)
+		}
+		return p, nil
+	}
+	rel := filepath.Clean(p)
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("bad Path in trashinfo: %s", name)
+	}
+	return filepath.Join(root, rel), nil
 }

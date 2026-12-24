@@ -37,7 +37,8 @@ func (m model) syncPics() tea.Cmd {
 // sortArrow — стрелка направления: картинкой, если она уже у терминала,
 // иначе жирным знаком.
 func (m model) sortArrow(st theme.Styles) string {
-	down := !m.sortAsc
+	_, asc := m.sorting()
+	down := !asc
 	if m.cw > 0 && m.pics != nil && m.pics.Sent(m.sortPicKey(down)) {
 		return theme.PlaceholderRow(m.pics.ID(m.sortPicKey(down)), 0, 1)
 	}

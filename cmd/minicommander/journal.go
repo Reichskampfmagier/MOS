@@ -83,6 +83,39 @@ type pastedFile struct {
 	size     int64
 	mtime    time.Time
 	gone     bool // вставленное уже отменено, осталось вернуть old
+
+	// Вернулось из корзины (F там): src — место в ней, info — сведения о
+	// вещи, снятые с неё (пусто — лежала внутри удалённой папки).
+	back bool
+	info []byte
+}
+
+// binInfo — где лежали сведения о вернувшемся из корзины.
+func (p pastedFile) binInfo() string {
+	return infoPath(filepath.Dir(filepath.Dir(p.src)), filepath.Base(p.src))
+}
+
+// unmove — переехавшее едет обратно. В корзину — как при удалении: сначала
+// сведения, потом сама вещь.
+func (p pastedFile) unmove(j *job) error {
+	if p.info == nil {
+		return Move(p.dst, p.src, j)
+	}
+	if err := prepareTrash(filepath.Dir(filepath.Dir(p.src))); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p.binInfo(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(p.info)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = Move(p.dst, p.src, j)
+	}
+	if err != nil && !exists(p.src) {
+		os.Remove(p.binInfo())
+	}
+	return err
 }
 
 // pastedOf — запись о вставке со снимком вставленного.
@@ -101,6 +134,11 @@ func (p pastedFile) check() error {
 		if p.cut {
 			if err := goneCheck(p.src); err != nil {
 				return err
+			}
+			if p.info != nil {
+				if err := goneCheck(p.binInfo()); err != nil {
+					return err
+				}
 			}
 		}
 		if p.file {
@@ -123,7 +161,7 @@ func (p *pastedFile) undo(j *job) error {
 	if !p.gone {
 		var err error
 		if p.cut {
-			err = Move(p.dst, p.src, j)
+			err = p.unmove(j)
 		} else {
 			_, err = trashOne(p.dst)
 		}
@@ -138,10 +176,15 @@ func (p *pastedFile) undo(j *job) error {
 	return nil
 }
 
-// pastedEntry — запись журнала вставки. Отмена — с конца.
+// pastedEntry — запись журнала вставки или возвращения из корзины. Отмена
+// — с конца.
 func pastedEntry(items []pastedFile) opEntry {
+	desc := "pasted"
+	if items[0].back {
+		desc = "restored"
+	}
 	return opEntry{
-		desc: "pasted",
+		desc: desc,
 		check: func() error {
 			// Одна вставка могла положить на одно место две вещи подряд:
 			// первую тогда сменила вторая, и лежит она в корзине.

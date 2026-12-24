@@ -18,6 +18,21 @@ type entry struct {
 	size  int64
 	mtime time.Time
 	btime time.Time // создан; нуль — файловая система не знает
+	link  bool      // ссылка на папку
+
+	// Только в корзине (readBin): прежнее имя, если оно известно, папка,
+	// откуда удалили, и когда.
+	title, from string
+	deleted     time.Time
+}
+
+// label — имя для показа, поиска и сортировки: в корзине вещь может лежать
+// под другим именем, чем была.
+func (e entry) label() string {
+	if e.title != "" {
+		return e.title
+	}
+	return e.name
 }
 
 // readEntries — список папки: папки всегда первыми, файлы после; внутри
@@ -34,7 +49,7 @@ func readEntries(dir string) ([]entry, error) {
 		e := entry{name: d.Name(), dir: d.IsDir(), size: -1}
 		if !e.dir && d.Type()&os.ModeSymlink != 0 {
 			if st, err := os.Stat(filepath.Join(dir, e.name)); err == nil && st.IsDir() {
-				e.dir = true
+				e.dir, e.link = true, true
 				e.size = -1
 			}
 		}

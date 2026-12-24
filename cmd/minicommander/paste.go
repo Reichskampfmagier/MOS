@@ -140,17 +140,19 @@ func (m *model) pasteBuffer() {
 			<-ready
 		}
 		r := pasteFirst(dir, j)
-		return func(m *model) { m.pasteApplied(dir, gen, touch, r) }
+		return func(m *model) { m.pasteApplied(gen, touch, r) }
 	})
 }
 
-// pending — вставка, которая ждёт решения о совпадениях имён.
+// pending — вставка или возвращение из корзины, которые ждут решения о
+// совпадениях имён.
 type pending struct {
-	collide []string     // источники, ждущие решения
-	cut     bool         // эта вставка — вырезанная
-	done    []pastedFile // уже вставленное
-	dir     string       // папка вставки (где нажали Ctrl+V)
+	what    string       // copy, move, restore
+	collide []transfer   // ждут решения
+	cut     bool         // перенос, а не копия
+	done    []pastedFile // уже на месте
 	srcs    []string     // всё, что было в буфере
+	bin     string       // корзина, из которой возвращаем; пусто — вставка
 	fails   fails        // что уже не вышло
 	touch   int          // сколько раз человек что-то нажал к началу вставки
 }
@@ -161,7 +163,7 @@ type pasteRes struct {
 	srcs    []string     // что было в буфере
 	cut     bool         // вырезано
 	done    []pastedFile // вставлено
-	collide []string     // ждут решения о совпадении имён
+	collide []transfer   // ждут решения о совпадении имён
 	left    []string     // вырезанное, что осталось в буфере (решать нечего)
 	fails   fails
 }
@@ -172,10 +174,16 @@ type transfer struct {
 	src, dst        string
 	replace, number bool
 	old             *trashed
+	mkdir           bool // папки для dst могло не стать — создать (корзина)
 }
 
 // ready — подготовить место назначения перед самым переносом.
 func (t *transfer) ready() error {
+	if t.mkdir {
+		if err := os.MkdirAll(filepath.Dir(t.dst), 0o700); err != nil {
+			return err
+		}
+	}
 	switch {
 	case t.number:
 		t.dst = filepath.Join(filepath.Dir(t.dst), UniqueName(filepath.Dir(t.dst), filepath.Base(t.dst)))
@@ -207,7 +215,6 @@ func pasteFirst(dir string, j *job) pasteRes {
 	j.name(pasteName(cut))
 	here := realPath(dir)
 	var todo []transfer
-	taken := map[string]bool{} // места этой вставки: одно имя из двух папок — тоже совпадение
 	for _, src := range srcs {
 		if err := selfPaste(src, here); err != nil {
 			r.fails.add(err)
@@ -221,13 +228,9 @@ func pasteFirst(dir string, j *job) pasteRes {
 			}
 			dst = filepath.Join(dir, UniqueName(dir, base))
 		}
-		if exists(dst) || taken[dst] {
-			r.collide = append(r.collide, src)
-			continue
-		}
-		taken[dst] = true
 		todo = append(todo, transfer{src: src, dst: dst})
 	}
+	todo, r.collide = splitTaken(todo) // одно имя из двух папок — тоже совпадение
 	r.done = pasteAll(todo, cut, j, &r.fails)
 	if j.canceled() != nil {
 		r.collide = nil // отменили всю вставку — и вопрос о совпавших
@@ -339,7 +342,7 @@ func (m *model) opBuf(gen int, paths []string, cut bool) {
 // pasteApplied — итог первой части вставки в модели: метка буфера,
 // список, ошибка; есть совпадения — вставка ждёт решения (askCollide),
 // иначе запись журнала.
-func (m *model) pasteApplied(dir string, gen, touch int, r pasteRes) {
+func (m *model) pasteApplied(gen, touch int, r pasteRes) {
 	if r.empty { // вставлять нечего — не ошибка
 		m.opBuf(gen, nil, false)
 		return
@@ -359,7 +362,7 @@ func (m *model) pasteApplied(dir string, gen, touch int, r pasteRes) {
 		m.pushPasted(r.done)
 		return
 	}
-	m.pend = pending{collide: r.collide, cut: r.cut, done: r.done, dir: dir, srcs: r.srcs, fails: r.fails, touch: touch}
+	m.pend = pending{what: pasteName(r.cut), collide: r.collide, cut: r.cut, done: r.done, srcs: r.srcs, fails: r.fails, touch: touch}
 }
 
 // askCollide — вставка ждёт решения о совпадениях: меню открывается, как
@@ -378,18 +381,29 @@ func (m *model) askCollide() {
 
 // resolveCollide — решение о совпадениях имён этой вставки (в фоне): r —
 // заменить (существующее уходит в корзину), s — пропустить, k — оставить
-// оба (вставка получает номер). Журнал — одна запись на всю вставку.
+// оба (вставка получает номер). Журнал — одна запись на всю вставку. То
+// же — для возвращения из корзины.
 func (m *model) resolveCollide(dec string) {
 	p, gen := m.pend, m.bufGen
 	m.pend = pending{}
-	m.runOp(pasteName(p.cut), func(j *job) func(*model) {
+	m.runOp(p.what, func(j *job) func(*model) {
 		var todo []transfer
 		if dec != "s" {
-			for _, src := range p.collide {
-				todo = append(todo, transfer{src: src, dst: filepath.Join(p.dir, filepath.Base(src)), replace: dec == "r", number: dec == "k"})
+			for _, t := range p.collide {
+				t.replace, t.number = dec == "r", dec == "k"
+				todo = append(todo, t)
 			}
 		}
-		done := append(p.done, pasteAll(todo, p.cut, j, &p.fails)...)
+		more := pasteAll(todo, p.cut, j, &p.fails)
+		if p.bin != "" {
+			done := append(p.done, settle(p.bin, more)...)
+			return func(m *model) {
+				m.pushPasted(done)
+				m.reload()
+				m.report(p.fails.text())
+			}
+		}
+		done := append(p.done, more...)
 		left := p.srcs
 		if p.cut {
 			var err error
@@ -405,7 +419,7 @@ func (m *model) resolveCollide(dec string) {
 	})
 }
 
-// cancelCollide — Esc в меню совпадения: совпавшие не вставляются, то,
+// cancelCollide — Esc в меню совпадения: совпавшие остаются где были, то,
 // что уже вставлено этой вставкой, остаётся (и отменяется Ctrl+Z);
 // невставленное вырезанное остаётся в буфере.
 func (m *model) cancelCollide() { m.resolveCollide("s") }

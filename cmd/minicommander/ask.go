@@ -20,6 +20,7 @@ const (
 	askRemove         // «delete forever?»: корзина не взяла — удалить насовсем
 	askWait           // «wait?»: выйти, когда кончится операция
 	askCancel         // «cancel?»: отменить операцию
+	askPurge          // «delete forever?» в корзине
 	askSkip           // «skip?»: отмена (Ctrl+Z) не выходит — забыть эту запись
 )
 
@@ -27,7 +28,7 @@ const (
 // не меняет.
 func askKey(a askKind) string {
 	switch a {
-	case askTrash, askRemove:
+	case askTrash, askRemove, askPurge:
 		return "x"
 	case askWait:
 		return "q"
@@ -73,6 +74,8 @@ func (m *model) questionKey(k, prevErr string) {
 		m.trash(paths)
 	case askRemove:
 		m.remove(paths)
+	case askPurge:
+		m.purge(paths)
 	case askWait:
 		m.leave = leave
 	case askCancel:
@@ -84,7 +87,8 @@ func (m *model) questionKey(k, prevErr string) {
 	}
 }
 
-// askToTrash — X: вопрос «trash?»; выделенное уходит в корзину после Enter.
+// askToTrash — X: вопрос «trash?»; выделенное уходит в корзину после
+// Enter. В самой корзине — «delete forever?»: удалить насовсем.
 // Без выделения ничего не происходит: строка под курсором не удаляется.
 // Выделенное может быть скрыто поиском, поэтому число видно сразу.
 func (m *model) askToTrash() {
@@ -95,9 +99,21 @@ func (m *model) askToTrash() {
 	if len(paths) == 0 {
 		return
 	}
+	if m.bin != nil {
+		m.askForever(askPurge, paths)
+		return
+	}
 	m.confirm, m.ask, m.askPaths = "trash?", askTrash, paths
 	if len(paths) > 1 {
 		m.confirm = fmt.Sprintf("trash %d?", len(paths))
+	}
+}
+
+// askForever — вопрос «delete forever?» о paths.
+func (m *model) askForever(ask askKind, paths []string) {
+	m.confirm, m.ask, m.askPaths = "delete forever?", ask, paths
+	if len(paths) > 1 {
+		m.confirm = fmt.Sprintf("delete %d forever?", len(paths))
 	}
 }
 
@@ -111,7 +127,7 @@ func (m *model) askToCancel() {
 // questionRow — строка списка, у которой стоит вопрос: он про одну вещь,
 // и её видно. Иначе −1 — вопрос стоит под списком и называет вещь сам.
 func (m model) questionRow() int {
-	if (m.ask != askTrash && m.ask != askRemove) || len(m.askPaths) != 1 || m.menu != menuNone {
+	if len(m.askPaths) != 1 || m.menu != menuNone { // askPaths есть только у вопросов об удалении
 		return -1
 	}
 	lo, hi := m.window()
@@ -128,8 +144,14 @@ func (m model) questionText() string {
 	if len(m.askPaths) != 1 {
 		return m.confirm
 	}
-	name := safe(filepath.Base(m.askPaths[0]))
-	if m.ask == askRemove {
+	name := filepath.Base(m.askPaths[0])
+	for _, e := range m.entries {
+		if filepath.Join(m.dir, e.name) == m.askPaths[0] {
+			name = e.label()
+		}
+	}
+	name = safe(name)
+	if m.ask != askTrash {
 		return "delete " + name + " forever?"
 	}
 	return "trash " + name + "?"
@@ -175,10 +197,7 @@ func (m *model) trash(paths []string) {
 				m.report(fmt.Sprintf("%d not trashed: %s", f.n, say(f.first)))
 			}
 			if len(left) > 0 && m.touch == touch && m.free() {
-				m.confirm, m.ask, m.askPaths = "delete forever?", askRemove, left
-				if len(left) > 1 {
-					m.confirm = fmt.Sprintf("delete %d forever?", len(left))
-				}
+				m.askForever(askRemove, left)
 				m.deaf = time.Now().Add(enterGuard)
 			}
 		}

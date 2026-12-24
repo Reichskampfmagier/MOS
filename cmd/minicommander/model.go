@@ -33,13 +33,18 @@ const (
 )
 
 // cols — какие колонки видны (V).
-type cols struct{ size, created, modified bool }
+type cols struct {
+	size, created, modified bool
+	from, deleted           bool // корзина: откуда и когда удалено — видны там всегда
+}
 
 // shownCols — колонки, которые видны на деле: выбранные в V и та, по
 // которой идёт сортировка (размер или дата) — она видна всегда.
 func (m model) shownCols() cols {
 	c := m.cols
-	switch m.sortKey {
+	c.from, c.deleted = m.binRoot(), m.binRoot()
+	key, _ := m.sorting()
+	switch key {
 	case "size":
 		c.size = true
 	case "mtime":
@@ -51,18 +56,19 @@ func (m model) shownCols() cols {
 }
 
 // any — видна ли хоть одна колонка.
-func (c cols) any() bool { return c.size || c.created || c.modified }
+func (c cols) any() bool { return c != cols{} }
 
 type model struct {
 	st      theme.Styles
 	entries []entry
-	cursor  int    // −1 — список пуст или не читается
-	start   int    // первая видимая строка (окно прокрутки)
-	dir     string // текущая папка, абсолютный путь
-	outPath string // файл, куда Enter пишет путь
-	rows    int    // видимых строк списка (layout)
-	width   int    // ширина терминала
-	height  int    // высота терминала; 0 — неизвестна
+	cursor  int      // −1 — список пуст или не читается
+	start   int      // первая видимая строка (окно прокрутки)
+	dir     string   // текущая папка, абсолютный путь
+	bin     *binView // открыта корзина (T, bin.go); nil — обычная папка
+	outPath string   // файл, куда Enter пишет путь
+	rows    int      // видимых строк списка (layout)
+	width   int      // ширина терминала
+	height  int      // высота терминала; 0 — неизвестна
 
 	// Мышь (mouse.go): где окно на экране и прошлый клик левой — для
 	// двойного клика. frame nil — место окна неизвестно, клики не работают.
@@ -92,7 +98,7 @@ type model struct {
 	// Вид (этап 2).
 	menu        menuKind        // открытое меню (S/V), иначе menuNone
 	menuSel     int             // выбранная строка меню
-	sortKey     string          // сортировка внутри групп: name, size, btime (создан), mtime (изменён)
+	sortKey     string          // сортировка внутри групп: name, size, btime (создан), mtime (изменён), в корзине и dtime (удалён)
 	sortAsc     bool            // порядок: возрастание
 	cols        cols            // видимые колонки (V)
 	filterText  []rune          // текст поиска (Ctrl+F); остаётся, пока поиск не снят
@@ -186,13 +192,14 @@ func (m *model) applyFilter() {
 	if m.filter != "" {
 		out := make([]entry, 0, len(src))
 		for _, e := range src {
-			if strings.Contains(strings.ToLower(e.name), m.filter) {
+			if strings.Contains(strings.ToLower(e.label()), m.filter) {
 				out = append(out, e)
 			}
 		}
 		src = out
 	}
-	m.view = sortEntries(src, m.sortKey, m.sortAsc)
+	key, asc := m.sorting()
+	m.view = sortEntries(src, key, asc)
 	m.cursor, m.start = -1, 0
 	if len(m.view) > 0 {
 		m.cursor = 0
@@ -244,8 +251,13 @@ func (m *model) read(land string) {
 	m.readSeq++
 	m.reading, m.readAgain = false, false
 	dir, seq := m.dir, m.readSeq
+	list := readDirFn
+	if m.bin != nil {
+		tdir := m.bin.dir
+		list = func(dir string) ([]entry, error) { return readBin(tdir, dir) }
+	}
 	if m.send == nil {
-		entries, err := readDirFn(dir)
+		entries, err := list(dir)
 		m.listed(entries, err, land)
 		return
 	}
@@ -255,7 +267,7 @@ func (m *model) read(land string) {
 	}
 	ch := make(chan listing, 1)
 	go func() {
-		entries, err := readDirFn(dir)
+		entries, err := list(dir)
 		ch <- listing{entries, err}
 	}()
 	wait := time.NewTimer(readWait)
@@ -341,12 +353,13 @@ func (m *model) pruneSel() {
 // gotoDir переходит в папку: курсор — на landedOn (если она есть в
 // списке), иначе на строку, где он стоял, когда из этой папки в последний
 // раз уходили (память, как у yazi), иначе на первую. Наблюдение inotify
-// пересоздаётся под новую папку.
-func (m *model) gotoDir(dir, landedOn string) {
+// пересоздаётся под новую папку. bin — корзина, в которой эта папка; nil —
+// обычная.
+func (m *model) gotoDir(dir, landedOn string, bin *binView) {
 	if name := m.cursorName(); name != "" {
 		m.memo[m.dir] = name // запомнить, где стоял курсор
 	}
-	m.dir = filepath.Clean(dir)
+	m.dir, m.bin = filepath.Clean(dir), bin
 	if landedOn == "" {
 		landedOn = m.memo[m.dir]
 	}
@@ -397,17 +410,17 @@ func (m *model) enterDir() {
 		return
 	}
 	name := m.view[m.cursor].name
-	m.gotoDir(filepath.Join(m.dir, name), "")
+	m.gotoDir(filepath.Join(m.dir, name), "", m.bin)
 }
 
 // upDir — ←: на уровень вверх, курсор встаёт на папку, из которой
-// вышли. В корне — ничего.
+// вышли. В корне — ничего, в корне корзины — тоже: выше неё чужие папки.
 func (m *model) upDir() {
 	parent := filepath.Dir(m.dir)
-	if parent == m.dir {
+	if parent == m.dir || m.binRoot() {
 		return
 	}
-	m.gotoDir(parent, filepath.Base(m.dir))
+	m.gotoDir(parent, filepath.Base(m.dir), m.bin)
 }
 
 // jumpRows — на сколько строк перематывает Ctrl+↑/↓.
@@ -478,9 +491,10 @@ func (m model) quitCmd() tea.Cmd {
 // остался бы на месте.
 func (m *model) finish() {
 	dir := m.dir
-	for !exists(dir) && filepath.Dir(dir) != dir {
-		dir = filepath.Dir(dir)
+	if m.bin != nil { // в корзину не переходим — в папку, откуда её открыли
+		dir = m.bin.back
 	}
+	dir = nearest(dir)
 	if m.outPath != "" {
 		if err := os.WriteFile(m.outPath, []byte(dir+"\n"), 0o644); err != nil {
 			m.err = "can't pass folder: " + say(err)
@@ -618,6 +632,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		if m.menu != menuNone {
 			return m.menuKey(k)
 		}
+		if m.bin != nil && slices.Contains(binOff, k) {
+			return m, nil
+		}
 		switch k {
 		case "esc", "q":
 			switch {
@@ -626,6 +643,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			case k == "esc" && m.filter != "":
 				m.clearSearch() // Esc сначала снимает поиск, потом закрывает
 				m.refilter()
+			case k == "esc" && m.bin != nil:
+				m.closeBin()
 			default:
 				m.leaveOrAsk(leaveQuit)
 			}
@@ -679,7 +698,13 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.askToCancel()
 		case "n": // переименование (R по правилам — сброс)
 			m.startRename()
+		case "t":
+			m.toggleBin()
 		case "f":
+			if m.bin != nil {
+				m.restore()
+				return m, nil
+			}
 			return m, m.openTarget()
 		case "alt+c":
 			m.openMenu(menuCopyText)
@@ -796,6 +821,11 @@ func (m model) menuKey(k string) (model, tea.Cmd) {
 			key = "btime"
 		case "m":
 			key = "mtime"
+		case "d":
+			if !m.binRoot() {
+				return m, nil
+			}
+			key = "dtime"
 		default:
 			return m, nil
 		}
@@ -849,6 +879,8 @@ func sortKeyOf(letter string) string {
 		return "btime"
 	case "m":
 		return "mtime"
+	case "d":
+		return "dtime"
 	}
 	return "name"
 }
@@ -856,6 +888,15 @@ func sortKeyOf(letter string) string {
 // sortDefaultAsc — порядок сортировки по умолчанию: имя — по алфавиту,
 // размер и дата — сначала больше и новее (по убыванию). Shift — обратный.
 func sortDefaultAsc(key string) bool { return key == "name" }
+
+// sorting — действующая сортировка. Внутри папки корзины времени удаления у
+// строк нет: там по имени, пока выбрано оно.
+func (m model) sorting() (key string, asc bool) {
+	if m.sortKey == "dtime" && !m.binRoot() {
+		return "name", true
+	}
+	return m.sortKey, m.sortAsc
+}
 
 // setSort — задать сортировку и перестроить вид; курсор — на том же файле.
 func (m *model) setSort(key string, asc bool) {
