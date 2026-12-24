@@ -84,7 +84,8 @@ func fmtDate(t, now time.Time) string {
 
 // fmtSize — размер для колонки, округлённый: до килобайта — байты
 // («512»), дальше — K, M, G, T по 1024; меньше 10 — с одним знаком
-// после точки («1.5K»), иначе целое («34M»).
+// после точки («1.5K»), иначе целое («34M»). Единица выбирается уже после
+// округления: не «1024K», а «1.0M», не «10.0K», а «10K».
 func fmtSize(n int64) string {
 	if n < 1024 {
 		return fmt.Sprintf("%d", n)
@@ -92,8 +93,8 @@ func fmtSize(n int64) string {
 	v := float64(n)
 	for _, u := range []string{"K", "M", "G", "T", "P"} {
 		v /= 1024
-		if v < 1024 || u == "P" {
-			if v < 10 {
+		if v < 1023.5 || u == "P" {
+			if v < 9.95 {
 				return fmt.Sprintf("%.1f%s", v, u)
 			}
 			return fmt.Sprintf("%.0f%s", v, u)

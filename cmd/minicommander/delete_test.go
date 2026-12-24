@@ -56,7 +56,7 @@ func TestSelectionStaysInDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sub, "same.txt"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.load()
+	m.read("")
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // same.txt (папка sub — первая)
 	if !m.selected("same.txt") {
 		t.Fatalf("sel %v", m.sel)
@@ -112,8 +112,8 @@ func TestTrashPartial(t *testing.T) {
 	if !strings.Contains(m.err, "not trashed") {
 		t.Fatalf("err %q", m.err)
 	}
-	if m.confirm != "" || m.pendRemove != nil {
-		t.Fatalf("вопрос без повода: %q %v", m.confirm, m.pendRemove)
+	if m.confirm != "" || m.askPaths != nil {
+		t.Fatalf("вопрос без повода: %q %v", m.confirm, m.askPaths)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "b.txt")); err == nil {
 		t.Fatal("b.txt не ушёл в корзину")
@@ -140,7 +140,7 @@ func TestTrashMountRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeMounts(t, real)
-	m.load()
+	m.read("")
 	// Выделены disk и f.txt — у каждого случая своё (словарь общий у копий модели).
 	both := func() model {
 		mm := m
@@ -171,8 +171,8 @@ func TestTrashMountRefused(t *testing.T) {
 		t.Setenv("HOME", "/nonexistent-home-for-ex-test")
 		m := press(both(), keyPress('x'), keyPress(tea.KeyEnter))
 		want := []string{filepath.Join(dir, "f.txt")}
-		if m.confirm != "delete forever?" || len(m.pendRemove) != 1 || m.pendRemove[0] != want[0] {
-			t.Fatalf("confirm %q pendRemove %v, want только f.txt", m.confirm, m.pendRemove)
+		if m.confirm != "delete forever?" || len(m.askPaths) != 1 || m.askPaths[0] != want[0] {
+			t.Fatalf("confirm %q askPaths %v, want только f.txt", m.confirm, m.askPaths)
 		}
 	})
 }

@@ -19,7 +19,7 @@ const doubleClick = 400 * time.Millisecond
 const wheelRows = 1
 
 // mouse — событие мыши.
-func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+func (m model) mouse(msg tea.MouseMsg) (model, tea.Cmd) {
 	if m.help { // сетка подсказок — клик её снимает (и только)
 		if _, ok := msg.(tea.MouseClickMsg); ok {
 			m.help = false
@@ -32,6 +32,7 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	ms := msg.Mouse()
 	switch msg.(type) {
 	case tea.MouseWheelMsg:
+		m.touch++
 		switch ms.Button {
 		case tea.MouseWheelUp:
 			m.move(-wheelRows)
@@ -39,7 +40,8 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.move(+wheelRows)
 		}
 	case tea.MouseClickMsg:
-		m.err = "" // клик — тоже следующее действие: ошибку прошлого видели
+		m.touch++
+		m.seen() // клик — тоже следующее действие: ошибку прошлого видели
 		row, ok := m.frame.Row(ms.Y)
 		if !ok || row > m.frameRows() {
 			return m, nil // мимо окна
@@ -69,15 +71,8 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// frameRows — номер последней строки окна над отступом снизу: верхняя
-// линия (0), строки содержимого, прогресс и линия подсказок.
-func (m model) frameRows() int {
-	n := len(m.body(m.st, blockW)) + 1
-	if m.prog.active {
-		n++
-	}
-	return n
-}
+// frameRows — номер последней строки окна над отступом снизу.
+func (m model) frameRows() int { return len(m.frameLines(m.blockWidth())) - 1 }
 
 // entryAt — запись списка на строке окна row (0 — верхняя линия): строки
 // идут сразу под ней, над ними может стоять «↑ N more». false — на этой
@@ -85,7 +80,7 @@ func (m model) frameRows() int {
 func (m model) entryAt(row int) (int, bool) {
 	lo, hi := m.window()
 	k := row - 1
-	if lo > 0 {
+	if lo > 0 && m.pointers() {
 		k-- // «↑ N more»
 	}
 	if k < 0 || lo+k >= hi {

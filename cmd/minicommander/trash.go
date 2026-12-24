@@ -172,10 +172,10 @@ func checkOwnDir(p string) error {
 		return err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return fmt.Errorf("%s: not a directory", p)
+		return fmt.Errorf("not a directory: %s", p)
 	}
 	if st.Uid != uint32(os.Getuid()) {
-		return fmt.Errorf("%s: owned by another user", p)
+		return fmt.Errorf("owned by another user: %s", p)
 	}
 	return nil
 }
@@ -216,14 +216,14 @@ type trashed struct {
 func (t trashed) check() error {
 	st, err := os.Lstat(filepath.Join(t.dir, "files", t.name))
 	if err != nil {
-		return fmt.Errorf("%s: not in trash", filepath.Base(t.orig))
+		return fmt.Errorf("not in trash: %s", filepath.Base(t.orig))
 	}
 	orig, err := TrashInfo(t.dir, t.name)
 	if err != nil {
 		return err
 	}
 	if orig != t.orig || !os.SameFile(st, t.info) {
-		return fmt.Errorf("%s: not in trash, another file has its name there", filepath.Base(t.orig))
+		return fmt.Errorf("another file has its name in trash: %s", filepath.Base(t.orig))
 	}
 	return nil
 }
@@ -250,14 +250,14 @@ func trashOne(path string) (trashed, error) {
 	// Смонтированный диск в корзину не переносится: rename его не возьмёт,
 	// а запасной путь «копия + удаление» стёр бы сам диск.
 	if hasMount(abs) {
-		return trashed{}, fmt.Errorf("%s: %w", filepath.Base(abs), errMount)
+		return trashed{}, fmt.Errorf("%w: %s", errMount, filepath.Base(abs))
 	}
 	tdir, err := TrashDir(abs)
 	if err != nil {
 		return trashed{}, err
 	}
 	if within(tdir, abs) { // папка, в которой лежит сама корзина
-		return trashed{}, fmt.Errorf("%s: %w", filepath.Base(abs), errTrashInside)
+		return trashed{}, fmt.Errorf("%w: %s", errTrashInside, filepath.Base(abs))
 	}
 	if err := prepareTrash(tdir); err != nil {
 		return trashed{}, err
@@ -376,7 +376,7 @@ func RestoreFromTrash(trashDir, name string) error {
 		return err
 	}
 	if exists(orig) {
-		return fmt.Errorf("%s: %w", filepath.Base(orig), fs.ErrExist)
+		return fmt.Errorf("%w: %s", fs.ErrExist, filepath.Base(orig))
 	}
 	if err := os.MkdirAll(filepath.Dir(orig), 0o700); err != nil {
 		return err
@@ -411,7 +411,7 @@ func TrashInfo(trashDir, name string) (string, error) {
 		}
 		p, err := url.PathUnescape(v)
 		if err != nil || p == "" {
-			return "", fmt.Errorf("%s: bad Path in trashinfo", name)
+			return "", fmt.Errorf("bad Path in trashinfo: %s", name)
 		}
 		root, disk := diskTrash(trashDir)
 		if !disk {
@@ -420,13 +420,13 @@ func TrashInfo(trashDir, name string) (string, error) {
 		if filepath.IsAbs(p) {
 			p = filepath.Clean(p)
 			if disk && !within(p, root) {
-				return "", fmt.Errorf("%s: its place is on another disk", name)
+				return "", fmt.Errorf("its place is on another disk: %s", name)
 			}
 			return p, nil
 		}
 		rel := filepath.Clean(p)
 		if rel == ".." || strings.HasPrefix(rel, "../") {
-			return "", fmt.Errorf("%s: bad Path in trashinfo", name)
+			return "", fmt.Errorf("bad Path in trashinfo: %s", name)
 		}
 		return filepath.Join(root, rel), nil
 	}

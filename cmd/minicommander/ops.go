@@ -11,9 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RemoveAll — удалить файл или папку (насовсем; для корзины есть trash.go).
-func RemoveAll(path string) error { return os.RemoveAll(path) }
-
 // errMount — путь сам смонтированный диск или держит такой внутри.
 var errMount = errors.New("mounted drive inside")
 

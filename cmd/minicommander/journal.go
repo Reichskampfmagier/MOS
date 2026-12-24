@@ -19,7 +19,7 @@ var errNothingToUndo = errors.New("nothing to undo")
 type opEntry struct {
 	desc  string
 	check func() error
-	undo  func() (rest *opEntry, err error)
+	undo  func(j *job) (rest *opEntry, err error)
 }
 
 // journal — стек операций для Ctrl+Z. Живёт в модели, только в памяти:
@@ -59,13 +59,13 @@ func (j *journal) undone(rest *opEntry, err error) {
 
 // undoEntry — проверить и отменить запись (журнал не трогает: так это
 // можно делать в фоне, а снять запись — потом, в модели).
-func undoEntry(e opEntry) (rest *opEntry, err error) {
+func undoEntry(e opEntry, j *job) (rest *opEntry, err error) {
 	if e.check != nil {
 		if err := e.check(); err != nil {
 			return nil, fmt.Errorf("cannot undo %q: %w", e.desc, err)
 		}
 	}
-	if rest, err = e.undo(); err != nil {
+	if rest, err = e.undo(j); err != nil {
 		return rest, fmt.Errorf("undo %q: %w", e.desc, err)
 	}
 	return nil, nil
@@ -119,11 +119,11 @@ func (p pastedFile) check() error {
 
 // undo — вырезанное едет обратно, копия уходит в корзину (не насовсем),
 // заменённое возвращается из корзины. Поверх ничего не пишется.
-func (p *pastedFile) undo() error {
+func (p *pastedFile) undo(j *job) error {
 	if !p.gone {
 		var err error
 		if p.cut {
-			err = Move(p.dst, p.src, nil)
+			err = Move(p.dst, p.src, j)
 		} else {
 			_, err = trashOne(p.dst)
 		}
@@ -163,10 +163,14 @@ func pastedEntry(items []pastedFile) opEntry {
 			}
 			return nil
 		},
-		undo: func() (*opEntry, error) {
+		undo: func(j *job) (*opEntry, error) {
 			for i := len(items) - 1; i >= 0; i-- {
 				it := items[i]
-				if err := it.undo(); err != nil {
+				if err := j.canceled(); err != nil {
+					rest := pastedEntry(items[:i+1])
+					return &rest, err
+				}
+				if err := it.undo(j); err != nil {
 					rest := pastedEntry(append(items[:i:i], it))
 					return &rest, err
 				}
@@ -192,8 +196,12 @@ func deletedEntry(items []trashed) opEntry {
 			}
 			return nil
 		},
-		undo: func() (*opEntry, error) {
+		undo: func(j *job) (*opEntry, error) {
 			for i, t := range items {
+				if err := j.canceled(); err != nil {
+					rest := deletedEntry(items[i:])
+					return &rest, err
+				}
 				if err := t.restore(); err != nil {
 					rest := deletedEntry(items[i:])
 					return &rest, err
@@ -219,7 +227,7 @@ func renamedEntry(src, dst string, same bool) opEntry {
 			_, err := os.Lstat(dst)
 			return err
 		},
-		undo: func() (*opEntry, error) {
+		undo: func(j *job) (*opEntry, error) {
 			if same {
 				return nil, os.Rename(dst, src)
 			}
@@ -235,10 +243,10 @@ func statCheck(path string, size int64, mtime time.Time) error {
 		return err
 	}
 	if st.Size() != size {
-		return fmt.Errorf("%s: size changed", filepath.Base(path))
+		return fmt.Errorf("size changed: %s", filepath.Base(path))
 	}
 	if !st.ModTime().Equal(mtime) {
-		return fmt.Errorf("%s: modified time changed", filepath.Base(path))
+		return fmt.Errorf("modified time changed: %s", filepath.Base(path))
 	}
 	return nil
 }
@@ -247,7 +255,7 @@ func statCheck(path string, size int64, mtime time.Time) error {
 func goneCheck(path string) error {
 	_, err := os.Lstat(path)
 	if err == nil {
-		return fmt.Errorf("%s: unexpectedly exists", filepath.Base(path))
+		return fmt.Errorf("already exists: %s", filepath.Base(path))
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err

@@ -352,22 +352,12 @@ func TestPasteInBackground(t *testing.T) {
 	c := &msgCollector{}
 	m.send = c.send
 	m = press(m, ctrl('v'))
-	if m.opsRunning != 1 {
-		t.Fatalf("opsRunning %d", m.opsRunning)
+	if m.op == nil {
+		t.Fatal("вставка не в фоне")
 	}
 	m = press(m, keyPress(tea.KeyLeft)) // ушли вверх, пока идёт вставка
-	var done tea.Msg
-	for _, msg := range c.wait(1) {
-		if _, ok := msg.(opDoneMsg); ok {
-			done = msg
-		}
-	}
-	if done == nil {
-		t.Fatal("итога нет")
-	}
-	mm, _ := m.Update(done)
-	m = mm.(model)
-	if readStr(filepath.Join(dir, "b", "f.txt")) != "f" || m.opsRunning != 0 || len(m.jr.entries) != 1 {
-		t.Fatalf("после итога: ops %d журнал %d", m.opsRunning, len(m.jr.entries))
+	m = step(m, c.op(t))
+	if readStr(filepath.Join(dir, "b", "f.txt")) != "f" || m.op != nil || len(m.jr.entries) != 1 {
+		t.Fatalf("после итога: op %v журнал %d", m.op, len(m.jr.entries))
 	}
 }

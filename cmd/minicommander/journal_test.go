@@ -14,7 +14,7 @@ func undoLast(j *journal) error {
 	if !ok {
 		return errNothingToUndo
 	}
-	rest, err := undoEntry(e)
+	rest, err := undoEntry(e, nil)
 	j.undone(rest, err)
 	return err
 }
@@ -39,7 +39,7 @@ func TestJournalUndo(t *testing.T) {
 	j.push(opEntry{
 		desc:  "deleted a.txt",
 		check: func() error { return goneCheck(f) },
-		undo:  func() (*opEntry, error) { return nil, os.WriteFile(f, []byte("data"), 0o644) },
+		undo:  func(*job) (*opEntry, error) { return nil, os.WriteFile(f, []byte("data"), 0o644) },
 	})
 	if err := os.Remove(f); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestJournalCheckRefusal(t *testing.T) {
 	j.push(opEntry{
 		desc:  "renamed a.txt",
 		check: func() error { return statCheck(f, st.Size(), st.ModTime()) },
-		undo:  func() (*opEntry, error) { return nil, nil },
+		undo:  func(*job) (*opEntry, error) { return nil, nil },
 	})
 	// внешнее изменение файла
 	if err := os.WriteFile(f, []byte("changed externally, longer"), 0o644); err != nil {
@@ -92,8 +92,8 @@ func TestJournalCheckRefusal(t *testing.T) {
 func TestJournalLIFO(t *testing.T) {
 	var j journal
 	var order []string
-	j.push(opEntry{desc: "first", undo: func() (*opEntry, error) { order = append(order, "first"); return nil, nil }})
-	j.push(opEntry{desc: "second", undo: func() (*opEntry, error) { order = append(order, "second"); return nil, nil }})
+	j.push(opEntry{desc: "first", undo: func(*job) (*opEntry, error) { order = append(order, "first"); return nil, nil }})
+	j.push(opEntry{desc: "second", undo: func(*job) (*opEntry, error) { order = append(order, "second"); return nil, nil }})
 	if err := undoLast(&j); err != nil {
 		t.Fatal(err)
 	}

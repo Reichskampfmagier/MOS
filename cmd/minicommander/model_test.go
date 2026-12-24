@@ -4,13 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 )
@@ -45,17 +48,17 @@ func fixture(t *testing.T) (model, string) {
 	}
 	out := filepath.Join(t.TempDir(), "out")
 	m := newModel(theme.New(), dir, out)
-	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18}) // rows=15
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18}) // rows=16
 	return mm.(model), out
 }
 
 // visible — список, который сейчас видно (отфильтрован + отсортирован).
 func visible(m model) []entry { return m.view }
 
-// Число строк окна: min(maxRows, высота−3), на низком терминале — сколько влезет.
+// Число строк списка: min(maxRows, высота − верхняя линия − подсказки).
 func TestWindowSize(t *testing.T) {
 	m, _ := fixture(t)
-	for _, tc := range []struct{ h, rows int }{{30, maxRows}, {20, 17}, {18, 15}, {8, 5}, {3, 1}, {1, 1}} {
+	for _, tc := range []struct{ h, rows int }{{30, maxRows}, {24, maxRows}, {20, 18}, {18, 16}, {8, 6}, {3, 1}, {1, 1}} {
 		mm, _ := m.Update(tea.WindowSizeMsg{Height: tc.h})
 		if got := mm.(model).rows; got != tc.rows {
 			t.Fatalf("height %d: rows %d, want %d", tc.h, got, tc.rows)
@@ -75,7 +78,7 @@ func TestScrollWindow(t *testing.T) {
 		}
 	}
 	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
-	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 17})
 	m = mm.(model)
 
 	for i := 0; i < 14; i++ { // до последнего видимого
@@ -132,7 +135,7 @@ func TestPageKeys(t *testing.T) {
 		}
 	}
 	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
-	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 17})
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyPgDown))
 	if m.cursor != 15 {
@@ -574,8 +577,8 @@ func TestBufferCopyPaste(t *testing.T) {
 	if m.quit {
 		t.Fatal("ctrl+c вышел — должен копировать")
 	}
-	if m.bufCount != 1 || m.bufCut {
-		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
+	if len(m.bufList) != 1 || m.bufCut {
+		t.Fatalf("buf %d cut %v", len(m.bufList), m.bufCut)
 	}
 	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
 	if m.dir != sub {
@@ -607,8 +610,8 @@ func TestBufferCutPaste(t *testing.T) {
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // курсор на x.txt, выделить
 	m = press(m, ctrl('x'))
-	if !m.bufCut || m.bufCount != 1 {
-		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
+	if !m.bufCut || len(m.bufList) != 1 {
+		t.Fatalf("buf %d cut %v", len(m.bufList), m.bufCut)
 	}
 	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
 	m = press(m, ctrl('v'))
@@ -619,8 +622,8 @@ func TestBufferCutPaste(t *testing.T) {
 	if err != nil || string(data) != "data" {
 		t.Fatalf("paste: %q err %v", data, err)
 	}
-	if m.bufCount != 0 {
-		t.Fatalf("buf после вырезания %d", m.bufCount)
+	if len(m.bufList) != 0 {
+		t.Fatalf("buf после вырезания %d", len(m.bufList))
 	}
 }
 
@@ -630,15 +633,15 @@ func TestCopyWithoutSelectionNoop(t *testing.T) {
 	fakeClip(t)
 	m, _ := fixture(t)
 	m = press(m, ctrl('c'))
-	if m.bufCount != 0 || m.bufCut {
-		t.Fatalf("buf %d cut %v — без выделения копирование не должно происходить", m.bufCount, m.bufCut)
+	if len(m.bufList) != 0 || m.bufCut {
+		t.Fatalf("buf %d cut %v — без выделения копирование не должно происходить", len(m.bufList), m.bufCut)
 	}
 	if m.err != "" {
 		t.Fatalf("ошибка без выделения: %s", m.err)
 	}
 	m = press(m, ctrl('x'))
-	if m.bufCount != 0 || m.bufCut {
-		t.Fatalf("buf %d cut %v — без выделения вырезание не должно происходить", m.bufCount, m.bufCut)
+	if len(m.bufList) != 0 || m.bufCut {
+		t.Fatalf("buf %d cut %v — без выделения вырезание не должно происходить", len(m.bufList), m.bufCut)
 	}
 	if m.err != "" {
 		t.Fatalf("ошибка без выделения: %s", m.err)
@@ -662,8 +665,8 @@ func TestCutPasteUndo(t *testing.T) {
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // x.txt, выделить
 	m = press(m, ctrl('x'))
-	if !m.bufCut || m.bufCount != 1 {
-		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
+	if !m.bufCut || len(m.bufList) != 1 {
+		t.Fatalf("buf %d cut %v", len(m.bufList), m.bufCut)
 	}
 	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
 	m = press(m, ctrl('v'))
@@ -734,8 +737,8 @@ func collideSetup(t *testing.T) model {
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // x.txt (sub — первая строка), выделить
 	m = press(m, ctrl('c'))
-	if m.bufCount != 1 {
-		t.Fatalf("buf %d", m.bufCount)
+	if len(m.bufList) != 1 {
+		t.Fatalf("buf %d", len(m.bufList))
 	}
 	return m
 }
@@ -805,8 +808,8 @@ func TestCollideCancel(t *testing.T) {
 	if m.menu != menuNone {
 		t.Fatalf("menu %d после esc", m.menu)
 	}
-	if len(m.pendingCollide) != 0 {
-		t.Fatalf("pending %v", m.pendingCollide)
+	if len(m.pend.collide) != 0 {
+		t.Fatalf("pending %v", m.pend.collide)
 	}
 	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-b" {
 		t.Fatalf("отмена вставила: %q err %v", data, err)
@@ -980,7 +983,7 @@ func TestTrashNoAccess(t *testing.T) {
 	if m.confirm != "delete forever?" || !strings.Contains(m.err, "not trashed") {
 		t.Fatalf("после раннего Enter: вопрос %q, причина %q", m.confirm, m.err)
 	}
-	m.askedAt = time.Now().Add(-time.Second) // прошло время — Enter осознанный
+	m.deaf = time.Time{} // прошло время — Enter осознанный
 	m = press(m, keyPress(tea.KeyEnter))
 	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
 		t.Fatal("файл не удалён насовсем после enter")
@@ -1176,7 +1179,7 @@ func TestRenameCollision(t *testing.T) {
 	}
 	m = press(m, keyPress(tea.KeyEnter))
 	// Имя занято: отказ словами, поле открыто, ни один файл не тронут.
-	if !m.renameInput || m.err != "Zebra.txt exists" {
+	if !m.renameInput || m.err != "already exists: Zebra.txt" {
 		t.Fatalf("поле %v, err %q", m.renameInput, m.err)
 	}
 	if data, err := os.ReadFile(filepath.Join(m.dir, "Zebra.txt")); err != nil || string(data) != "x" {
@@ -1236,22 +1239,27 @@ func TestAltCMenu(t *testing.T) {
 	}
 }
 
-// F на текстовом файле: $EDITOR через editorFn (seam).
-func TestFOpenText(t *testing.T) {
-	orig := editorFn
-	t.Cleanup(func() { editorFn = orig })
-	var gotName string
-	var gotArgs []string
-	editorFn = func(name string, args ...string) error {
-		gotName, gotArgs = name, args
+// fakeEditor — вместо запуска редактора запоминает, что запустили бы.
+func fakeEditor(t *testing.T) *[]string {
+	orig := execFn
+	t.Cleanup(func() { execFn = orig })
+	var got []string
+	execFn = func(cmd *exec.Cmd, done tea.ExecCallback) tea.Cmd {
+		got = cmd.Args
 		return nil
 	}
+	return &got
+}
+
+// F на текстовом файле: $EDITOR в этом терминале.
+func TestFOpenText(t *testing.T) {
+	got := fakeEditor(t)
 	t.Setenv("EDITOR", "stub-editor")
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt — текст
 	m = press(m, keyPress('f'))
-	if gotName != "stub-editor" || len(gotArgs) != 1 || gotArgs[0] != filepath.Join(m.dir, "Zebra.txt") {
-		t.Fatalf("редактор %q args %v", gotName, gotArgs)
+	if want := []string{"stub-editor", filepath.Join(m.dir, "Zebra.txt")}; !slices.Equal(*got, want) {
+		t.Fatalf("редактор %q, want %q", *got, want)
 	}
 }
 
@@ -1331,118 +1339,128 @@ func (c *msgCollector) wait(n int) []tea.Msg {
 	return c.msgs
 }
 
-// Фоновая операция: runOp считает операции, горутина шлёт итог; итог
-// применяется в Update. Пока идёт — новые файловые действия «busy».
+// op — итог фоновой операции, когда она кончится.
+func (c *msgCollector) op(t *testing.T) opDoneMsg {
+	t.Helper()
+	for range 400 {
+		c.mu.Lock()
+		for i, msg := range c.msgs {
+			if d, ok := msg.(opDoneMsg); ok {
+				c.msgs = slices.Delete(c.msgs, i, i+1)
+				c.mu.Unlock()
+				return d
+			}
+		}
+		c.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("итога операции нет")
+	return opDoneMsg{}
+}
+
+// step — одно сообщение в модель.
+func step(m model, msg tea.Msg) model {
+	mm, _ := m.Update(msg)
+	return mm.(model)
+}
+
+// Фоновая операция: горутина шлёт итог, он применяется в Update. Пока
+// идёт — новые файловые действия «busy».
 func TestBackgroundOp(t *testing.T) {
 	c := &msgCollector{}
 	m, _ := fixture(t)
 	m.send = c.send
 	release := make(chan struct{})
-	m.runOp("copying", func(j *job) func(*model) {
+	m.runOp("copy", func(j *job) func(*model) {
 		<-release
-		return func(m *model) { m.err = "boom" }
+		return func(m *model) { m.report("boom") }
 	})
-	if m.opsRunning != 1 {
-		t.Fatalf("opsRunning %d", m.opsRunning)
+	if m.op == nil {
+		t.Fatal("операция не идёт")
 	}
 	m = press(m, keyPress(' '), keyPress('x'))
 	if m.confirm != "" || m.err != "busy" {
 		t.Fatalf("во время операции: confirm %q err %q", m.confirm, m.err)
 	}
 	close(release)
-	var d opDoneMsg
-	for _, msg := range c.wait(1) {
-		if dm, ok := msg.(opDoneMsg); ok {
-			d = dm
-		}
+	m = step(m, c.op(t))
+	if m.op != nil || m.err != "boom" {
+		t.Fatalf("после итога: op %v err %q", m.op, m.err)
 	}
-	if d.apply == nil || d.desc != "copying" {
-		t.Fatalf("итог %+v", d)
+	// Причина из фона не пропадает от клавиши, нажатой в тот же миг.
+	if m = press(m, keyPress(tea.KeyDown)); m.err != "boom" {
+		t.Fatalf("клавиша сняла свежую ошибку: %q", m.err)
 	}
-	mm, _ := m.Update(d)
-	m = mm.(model)
-	if m.opsRunning != 0 || m.err != "boom" || m.prog.active {
-		t.Fatalf("после opDone: opsRunning %d err %q prog %v", m.opsRunning, m.err, m.prog.active)
-	}
-	// Опоздавший ход кончившейся операции строку не показывает.
-	mm, _ = m.Update(opProgressMsg{desc: "copying", done: 1, total: 2})
-	if mm.(model).prog.active {
-		t.Fatal("строка прогресса после конца операции")
+	m.errUntil = time.Time{}
+	if m = press(m, keyPress(tea.KeyDown)); m.err != "" {
+		t.Fatalf("ошибка не снята: %q", m.err)
 	}
 }
 
-// Ход операции: не раньше progDelay, потом — с процентами.
-func TestOpProgressDelay(t *testing.T) {
-	c := &msgCollector{}
-	m, _ := fixture(t)
-	m.send = c.send
-	m.runOp("paste", func(j *job) func(*model) {
-		j.total = 4
-		j.add(1) // сразу — рано, не шлётся
-		time.Sleep(progDelay + 50*time.Millisecond)
-		j.add(1)
-		return nil
-	})
-	var progs []opProgressMsg
-	for _, msg := range c.wait(3) {
-		if p, ok := msg.(opProgressMsg); ok {
-			progs = append(progs, p)
-		}
-	}
-	for _, p := range progs {
-		if p.done == 1 {
-			t.Fatalf("ранний ход отправлен: %+v", progs)
-		}
-	}
-	if len(progs) == 0 || progs[len(progs)-1].done != 2 {
-		t.Fatalf("ход %+v", progs)
-	}
-	if got := (opProg{desc: "paste", done: 2, total: 4}).text(); got != "paste 50%" {
-		t.Fatalf("text %q", got)
-	}
-	if got := (opProg{desc: "delete"}).text(); got != "delete…" {
-		t.Fatalf("text %q", got)
-	}
-}
-
-// Esc во время операции — вопрос «wait?»; Enter — выход после последней.
-func TestWaitOnQuit(t *testing.T) {
+// Строка операции: не раньше progDelay; процент — от всего.
+func TestOpLine(t *testing.T) {
 	c := &msgCollector{}
 	m, _ := fixture(t)
 	m.send = c.send
 	release := make(chan struct{})
-	m.runOp("copying", func(j *job) func(*model) {
+	ready := make(chan struct{})
+	m.runOp("copy", func(j *job) func(*model) {
+		j.total = 400
+		j.add(172)
+		close(ready)
 		<-release
 		return nil
 	})
-	m = press(m, keyPress(tea.KeyEsc))
-	if m.confirm != "wait?" {
-		t.Fatalf("confirm %q", m.confirm)
+	<-ready
+	if strings.Contains(viewAt(t, m, 80, 24), "in process") {
+		t.Fatal("строка операции появилась сразу")
 	}
-	if m.quit {
-		t.Fatal("выйден во время операции")
+	m = step(m, pulseMsg(m.op.start.Add(progDelay)))
+	if v := ansi.Strip(viewAt(t, m, 80, 24)); !strings.Contains(v, "◌ operations in process: copy 43%") || !strings.Contains(v, "c cancel") {
+		t.Fatalf("нет строки операции:\n%s", v)
 	}
-	m = press(m, keyPress(tea.KeyEnter))
-	if m.quit {
-		t.Fatal("выйден до конца операции")
-	}
-	if !m.pendingQuit {
-		t.Fatal("pendingQuit не поставлен")
+	// Мигает: в разные полсекунды — разный цвет.
+	at := time.UnixMilli(1_800_000_000_000)
+	m.op.start = at.Add(-time.Minute)
+	on, off := step(m, pulseMsg(at)), step(m, pulseMsg(at.Add(theme.ProgressHalf)))
+	if on.opLine(80) == off.opLine(80) || ansi.Strip(on.opLine(80)) != ansi.Strip(off.opLine(80)) {
+		t.Fatal("строка операции не мигает")
 	}
 	close(release)
-	var done tea.Msg
-	for _, msg := range c.wait(1) {
-		if _, ok := msg.(opDoneMsg); ok {
-			done = msg
-		}
+	m = step(m, c.op(t))
+	if strings.Contains(viewAt(t, m, 80, 24), "in process") {
+		t.Fatal("строка осталась после конца операции")
 	}
-	mm, _ := m.Update(done)
-	m = mm.(model)
-	if !m.quit {
-		t.Fatal("не вышел после последней операции")
-	}
-	if m.opsRunning != 0 {
-		t.Fatalf("opsRunning %d", m.opsRunning)
+}
+
+// Esc, Q и Enter во время операции — вопрос «wait?»; Enter — выход после
+// её конца, Enter — ещё и с переходом в папку.
+func TestWaitOnQuit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  tea.KeyPressMsg
+		cd   bool
+	}{{"esc", keyPress(tea.KeyEsc), false}, {"q", keyPress('q'), false}, {"enter", keyPress(tea.KeyEnter), true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &msgCollector{}
+			m, out := fixture(t)
+			m.send = c.send
+			release := make(chan struct{})
+			m.runOp("copy", func(j *job) func(*model) { <-release; return nil })
+			m = press(m, tc.key)
+			if m.confirm != "wait?" || m.quit {
+				t.Fatalf("confirm %q quit %v", m.confirm, m.quit)
+			}
+			m = press(m, keyPress(tea.KeyEnter))
+			if m.quit || m.leave == stay {
+				t.Fatalf("до конца операции: quit %v leave %d", m.quit, m.leave)
+			}
+			close(release)
+			m = step(m, c.op(t))
+			if !m.quit || exists(out) != tc.cd {
+				t.Fatalf("quit %v, папка передана %v", m.quit, exists(out))
+			}
+		})
 	}
 }
 
@@ -1490,8 +1508,8 @@ func TestCollideMenuKeys(t *testing.T) {
 	// Esc — отмена: ничего не вставлено
 	m = open(t)
 	m = press(m, keyPress(tea.KeyEsc))
-	if m.menu != menuNone || read(m) != "from-b" || len(m.pendingCollide) != 0 {
-		t.Fatalf("esc: menu %d x.txt %q pending %v", m.menu, read(m), m.pendingCollide)
+	if m.menu != menuNone || read(m) != "from-b" || len(m.pend.collide) != 0 {
+		t.Fatalf("esc: menu %d x.txt %q pending %v", m.menu, read(m), m.pend.collide)
 	}
 }
 
@@ -1505,8 +1523,8 @@ func TestActionsNeedSelection(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.dir, "Zebra.txt")); err != nil {
 		t.Fatalf("X без выделения удалил файл: %v", err)
 	}
-	if m.bufCount != 0 || m.confirm != "" {
-		t.Fatalf("без выделения: buf %d confirm %q", m.bufCount, m.confirm)
+	if len(m.bufList) != 0 || m.confirm != "" {
+		t.Fatalf("без выделения: buf %d confirm %q", len(m.bufList), m.confirm)
 	}
 }
 

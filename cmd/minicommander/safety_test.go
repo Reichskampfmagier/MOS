@@ -133,12 +133,13 @@ func TestLeftoverUndo(t *testing.T) {
 	}
 	real := renameFn
 	renameFn = func(string, string) error { return unix.EXDEV }
-	p, ok, err := pasteOne(src, dst, true, &old, once(func() { os.WriteFile(src, []byte("изменено, длиннее"), 0o644) }))
+	var f fails
+	done := pasteAll([]transfer{{src: src, dst: dst, old: &old}}, true, once(func() { os.WriteFile(src, []byte("изменено, длиннее"), 0o644) }), &f)
 	renameFn = real
-	if !ok || err == nil || p.cut {
-		t.Fatalf("ok %v err %v %+v", ok, err, p)
+	if len(done) != 1 || f.n != 1 || done[0].cut {
+		t.Fatalf("%+v %+v", done, f)
 	}
-	if _, err := undoEntry(pastedEntry([]pastedFile{p})); err != nil {
+	if _, err := undoEntry(pastedEntry(done), nil); err != nil {
 		t.Fatal(err)
 	}
 	if readStr(dst) != "старое" || readStr(src) != "изменено, длиннее" {
@@ -278,7 +279,7 @@ func TestUndoForeignTrash(t *testing.T) {
 	in := filepath.Join(got.dir, "files", got.name)
 	os.WriteFile(in+".new", []byte("чужой"), 0o644) // новый файл — другой номер на диске
 	os.Rename(in+".new", in)
-	if _, err := undoEntry(deletedEntry([]trashed{got})); err == nil || exists(f) || readStr(in) != "чужой" {
+	if _, err := undoEntry(deletedEntry([]trashed{got}), nil); err == nil || exists(f) || readStr(in) != "чужой" {
 		t.Fatalf("err %v, вернулся %v", err, exists(f))
 	}
 }
@@ -379,8 +380,8 @@ func TestPasteTotalProgress(t *testing.T) {
 		}
 		last = done
 	}}
-	if r := pasteFirst(filepath.Join(dir, "b"), j); r.err != nil || last != 400 {
-		t.Fatalf("err %v, готово %d", r.err, last)
+	if r := pasteFirst(filepath.Join(dir, "b"), j); r.fails.n != 0 || last != 400 {
+		t.Fatalf("%v, готово %d", r.fails, last)
 	}
 }
 

@@ -18,8 +18,7 @@ import (
 )
 
 // maxRows — максимум строк списка: 20 имён и две строки указателей
-// «↑ N more» / «↓ N more»; на низком терминале меньше
-// (WindowSizeMsg: min(maxRows, высота−3) — рамка 2 строки, подсказки 1).
+// «↑ N more» / «↓ N more»; на низком терминале меньше (layout).
 const maxRows = 22
 
 // menuKind — какое меню открыто (S/V заменяют область списка).
@@ -61,8 +60,9 @@ type model struct {
 	start   int    // первая видимая строка (окно прокрутки)
 	dir     string // текущая папка, абсолютный путь
 	outPath string // файл, куда Enter пишет путь
-	rows    int    // видимых строк списка
+	rows    int    // видимых строк списка (layout)
 	width   int    // ширина терминала
+	height  int    // высота терминала; 0 — неизвестна
 
 	// Мышь (mouse.go): где окно на экране и прошлый клик левой — для
 	// двойного клика. frame nil — место окна неизвестно, клики не работают.
@@ -72,9 +72,12 @@ type model struct {
 	releases     bool // терминал сообщает об отпускании клавиш
 	help         bool // h зажата — сетка подсказок вместо содержимого
 	quit         bool
-	noAccess     bool   // папка не читается — «no access» вместо списка
-	gone         bool   // папки больше нет (удалили или переименовали) — «folder gone»
-	err          string // ошибка последнего действия; снимается следующей клавишей или кликом
+	noAccess     bool      // папка не читается — «no access» вместо списка
+	gone         bool      // папки больше нет (удалили или переименовали) — «folder gone»
+	err          string    // ошибка последнего действия; снимается следующей клавишей или кликом
+	errUntil     time.Time // раньше этого ошибку клавиша не снимает: пришла из фона
+	touch        int       // сколько раз человек что-то нажал: вопрос из фона не перебивает занятого
+	deaf         time.Time // до этого Enter не считается (enterGuard)
 
 	// Картинки kitty: стрелка сортировки (sortpic.go). cw, ch — размер
 	// клетки в пикселях; 0 — картинок нет, стрелка — знаком.
@@ -99,35 +102,35 @@ type model struct {
 	renameInput bool            // переименование сейчас вводится (N, в верхней линии)
 	renameText  []rune          // вводимое новое имя (предзаполнено старым)
 	renamePos   int             // каретка переименования: индекс следующего знака (←/→)
-	renameOld   string          // старое имя переименоываемого файла
+	renameOld   string          // старое имя переименовываемого файла
 	sel         map[string]bool // выделенные имена (Space и модификаторы)
 	anchor      string          // имя последней выделенной строки ("" нет): для shift+space
 
 	view []entry // то, что видно: отфильтровано + отсортировано (навигация по нему)
 
-	// Буфер обмена (этап 3): Ctrl+C/X кладёт файлы, Ctrl+V вставляет.
-	bufCount       int             // файлов в буфере (0 — пусто); метка внизу окна
-	bufCut         bool            // буфер — вырезанное (перемещение при вставке)
-	bufPaths       map[string]bool // что в буфере (полные пути): фон строк — зелёный у копии, красный у вырезанного
-	pendingCollide []string        // источники, ждущие решения о совпадении имён
-	pendingCut     bool            // эта вставка — вырезанная
-	pendingDone    []pastedFile    // уже вставленное этой вставкой (до решения о совпадениях)
-	pendingDir     string          // папка этой вставки (куда нажали Ctrl+V)
-	pendingSrcs    []string        // всё, что было в буфере этой вставки
+	// Буфер обмена: Ctrl+C/X кладёт файлы, Ctrl+V вставляет (paste.go).
+	bufList   []string        // что в буфере (пусто — ничего нашего); метка внизу окна
+	bufCut    bool            // буфер — вырезанное (перемещение при вставке)
+	bufPaths  map[string]bool // то же для поиска: фон строк — зелёный у копии, красный у вырезанного
+	bufGen    int             // номер смены метки: запоздавший итог узнаёт, что метка уже другая
+	clipDirty bool            // буфер сменился, пока шла операция: проверить после неё
+	pend      pending         // вставка, которая ждёт решения о совпадениях имён
 
-	// Операции и отмена (этап 3).
-	jr          journal   // журнал операций для Ctrl+Z (только в памяти)
-	confirm     string    // вопрос у строки («trash?», «delete forever?», «wait?»), пусто — вопроса нет
-	pendTrash   []string  // пути, ждущие подтверждения «trash?»
-	pendRemove  []string  // пути, ждущие подтверждения «delete forever?»
-	askedAt     time.Time // когда задан вопрос «delete forever?» (защита от двойного Enter)
-	opsRunning  int       // сколько фоновых операций идёт сейчас
-	prog        opProg    // прогресс-строка (нижняя линия во время операции)
-	pendingQuit bool      // выйти, когда закончатся все фоновые операции
+	// Операции и вопросы (run.go, ask.go).
+	jr       journal     // журнал операций для Ctrl+Z (только в памяти)
+	op       *operation  // идущая операция; nil — не идёт
+	bg       *background // фоновая работа, которую нельзя бросить при выходе
+	leave    leaving     // выйти, когда операция кончится
+	confirm  string      // текст вопроса («trash?», «wait?»), пусто — вопроса нет
+	ask      askKind     // о чём он
+	askPaths []string    // о каких файлах
+	askLeave leaving     // «wait?»: как выйти
+	askRow   int         // строка списка, у которой стоит вопрос; −1 — под списком
 
-	// Открытие (этап 3): F — внешний редактор/просмотр.
-	release func() error // снять интерфейс на время внешней программы (main.go: p.ReleaseTerminal)
-	restore func() error // вернуть интерфейс после внешней программы
+	// Чтение папки (read).
+	readSeq   int  // номер последнего чтения: итог прежнего не нужен
+	reading   bool // папка читается дольше readWait
+	readAgain bool // пока читали, папка изменилась
 
 	// Каретка полей ввода (фильтр, переименование): мигает, пока поле
 	// открыто; ритм — от момента выбора поля (picked), как в остальных
@@ -141,128 +144,35 @@ type model struct {
 	started bool          // наблюдение запущено (при первом WindowSizeMsg)
 }
 
-// dirChangedMsg — inotify сообщил об изменении в папке.
-type dirChangedMsg struct{}
+// dirChangedMsg — папка изменилась; lost — изменился сам путь к ней
+// (удалена, переименована, диск извлечён): наблюдение нужно новое.
+type dirChangedMsg struct{ lost bool }
 
-// pulseMsg — тик мигания каретки: перерисовка каждый theme.PulseFrame.
+// pulseMsg — тик мигания: каретка поля и строка операции.
 type pulseMsg time.Time
-
-// opProgressMsg — ход фоновой операции; opDoneMsg — её итог.
-type opProgressMsg struct {
-	desc        string
-	done, total int64
-}
-
-// opDoneMsg — итог фоновой операции: apply применяет его к модели (в
-// Update — модель меняется только там, не из горутины).
-type opDoneMsg struct {
-	desc  string
-	apply func(*model)
-}
-
-// progDelay — раньше этого строка прогресса не появляется: короткая
-// операция не дёргает высоту окна. progEvery — чаще не перерисовываем.
-const (
-	progDelay = 300 * time.Millisecond
-	progEvery = 100 * time.Millisecond
-)
-
-// opProg — состояние прогресс-строки (нижняя линия, пока идёт операция).
-type opProg struct {
-	active      bool
-	desc        string
-	done, total int64
-}
-
-// text — подпись прогресс-строки: проценты, если total известен, иначе
-// байты; хода нет вовсе — просто «идёт».
-func (p opProg) text() string {
-	switch {
-	case p.total > 0:
-		return fmt.Sprintf("%s %d%%", p.desc, p.done*100/p.total)
-	case p.done > 0:
-		return fmt.Sprintf("%s %s", p.desc, formatBytes(p.done))
-	}
-	return p.desc + "…"
-}
-
-// formatBytes — число байт по-человечески: B/KiB/MiB/GiB, один знак после запятой.
-func formatBytes(n int64) string {
-	const k = 1024
-	switch {
-	case n < k:
-		return fmt.Sprintf("%d B", n)
-	case n < k*k:
-		return fmt.Sprintf("%.1f KiB", float64(n)/k)
-	case n < k*k*k:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(k*k))
-	default:
-		return fmt.Sprintf("%.1f GiB", float64(n)/(k*k*k))
-	}
-}
-
-// runOp — файловая операция в фоне: fn работает в горутине и возвращает
-// функцию, которая применит итог к модели (opDoneMsg → Update). Окно
-// тем временем отвечает. Строка прогресса — не раньше progDelay и не
-// чаще progEvery. Без программы (тесты, send nil) — сразу, на месте.
-func (m *model) runOp(desc string, fn func(*job) func(*model)) {
-	if m.send == nil {
-		if apply := fn(&job{}); apply != nil {
-			apply(m)
-		}
-		return
-	}
-	m.opsRunning++
-	send := m.send
-	start := time.Now()
-	var last time.Time
-	prog := func(done, total int64) { // зовётся только из горутины операции
-		now := time.Now()
-		if now.Sub(start) < progDelay || now.Sub(last) < progEvery {
-			return
-		}
-		last = now
-		send(opProgressMsg{desc: desc, done: done, total: total})
-	}
-	// Операция без хода (удаление, отмена) тоже покажет, что идёт.
-	shown := time.AfterFunc(progDelay, func() { send(opProgressMsg{desc: desc}) })
-	go func() {
-		apply := fn(&job{report: prog})
-		shown.Stop()
-		send(opDoneMsg{desc: desc, apply: apply})
-	}()
-}
-
-// busy — идёт файловая операция: новую не начинаем (словами — почему).
-func (m *model) busy() bool {
-	if m.opsRunning > 0 {
-		m.err = "busy"
-		return true
-	}
-	return false
-}
 
 func newModel(st theme.Styles, dir, outPath string) model {
 	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows,
 		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: "", now: time.Now(),
-		pics: theme.NewPics(sortPicID), memo: map[string]string{}}
-	m.load()
+		pics: theme.NewPics(sortPicID), memo: map[string]string{}, bg: &background{}, askRow: -1}
+	m.read("")
 	return m
 }
 
-// pulse — тик мигания каретки: кадры theme.PulseFrame, фаза считается
-// от часов (как во всех утилитах).
-func pulse() tea.Cmd {
-	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) })
-}
-
-// beginPulse — тик мигания каретки: если тик уже назначен, новый не нужен.
-func (m *model) beginPulse() tea.Cmd {
-	if m.ticking {
+// pulse — тик мигания: кадры theme.PulseFrame у каретки, opFrame у
+// операции; фаза считается от часов (как во всех утилитах). Мигать нечему
+// или тик уже назначен — nil.
+func (m *model) pulse() tea.Cmd {
+	field := m.filterInput || m.renameInput
+	if m.ticking || (!field && m.op == nil) {
 		return nil
 	}
 	m.ticking = true
-	return pulse()
+	step := opFrame
+	if field {
+		step = theme.PulseFrame
+	}
+	return tea.Every(step, func(t time.Time) tea.Msg { return pulseMsg(t) })
 }
 
 // selected — выделена ли запись с этим именем.
@@ -289,22 +199,123 @@ func (m *model) applyFilter() {
 	}
 }
 
-// load читает текущую папку. Не читается — «no access», список пуст.
-// Ошибку последнего действия (m.err) не трогает: перечитывание по inotify
-// не должно стирать её раньше, чем её увидят. Из выделения уходят имена,
+// refilter — applyFilter, но курсор остаётся на своём файле: после смены
+// сортировки и снятия поиска.
+func (m *model) refilter() {
+	name, row := m.cursorName(), m.cursor
+	m.applyFilter()
+	m.place(name, row)
+	m.scroll()
+}
+
+// cursorName — имя под курсором; курсора нет — пусто.
+func (m model) cursorName() string {
+	if m.cursor < 0 || m.cursor >= len(m.view) {
+		return ""
+	}
+	return m.view[m.cursor].name
+}
+
+// place — курсор на файл name; нет его — на строку row.
+func (m *model) place(name string, row int) {
+	if len(m.view) == 0 {
+		return
+	}
+	m.cursor = clamp(row, 0, len(m.view)-1)
+	for i, e := range m.view {
+		if e.name == name {
+			m.cursor = i
+			return
+		}
+	}
+}
+
+// readWait — дольше этого чтение папки окно не держит: сетевой или спящий
+// диск дочитывается в фоне («loading…»).
+const readWait = 80 * time.Millisecond
+
+// readDirFn — шов для тестов: медленный диск.
+var readDirFn = readEntries
+
+// read — прочитать текущую папку. Курсор встаёт на land, если такое имя
+// есть; пусто или нет его — остаётся на своём файле, а без файла — на
+// своей строке. Без программы (тесты, запуск) — сразу.
+func (m *model) read(land string) {
+	m.readSeq++
+	m.reading, m.readAgain = false, false
+	dir, seq := m.dir, m.readSeq
+	if m.send == nil {
+		entries, err := readDirFn(dir)
+		m.listed(entries, err, land)
+		return
+	}
+	type listing struct {
+		entries []entry
+		err     error
+	}
+	ch := make(chan listing, 1)
+	go func() {
+		entries, err := readDirFn(dir)
+		ch <- listing{entries, err}
+	}()
+	wait := time.NewTimer(readWait)
+	defer wait.Stop()
+	select {
+	case l := <-ch:
+		m.listed(l.entries, l.err, land)
+	case <-wait.C:
+		m.reading = true
+		send := m.send
+		go func() {
+			l := <-ch
+			send(applyMsg(func(m *model) {
+				if m.readSeq != seq {
+					return // читают уже другую папку или эту же заново
+				}
+				again := m.readAgain
+				m.reading, m.readAgain = false, false
+				m.listed(l.entries, l.err, land)
+				if again {
+					m.read("")
+				}
+			}))
+		}()
+	}
+}
+
+// reload — перечитать папку, сохранив курсор на той же записи и окно на
+// том же месте. Папка ещё читается — прочитать ещё раз после.
+func (m *model) reload() {
+	if m.reading {
+		m.readAgain = true
+		return
+	}
+	m.read("")
+}
+
+// listed — папка прочитана: список, курсор и окно прокрутки. Не
+// читается — «no access», нет её — «folder gone», список пуст. Ошибку
+// последнего действия (m.err) не трогает: перечитывание по inotify не
+// должно стирать её раньше, чем её увидят. Из выделения уходят имена,
 // которых в папке больше нет.
-func (m *model) load() {
-	entries, err := readEntries(m.dir)
+func (m *model) listed(entries []entry, err error, land string) {
 	m.gone = errors.Is(err, fs.ErrNotExist)
+	m.noAccess = err != nil && !m.gone
 	if err != nil {
-		m.noAccess, m.entries, m.view, m.cursor, m.start = !m.gone, nil, nil, -1, 0
+		m.entries, m.view, m.cursor, m.start = nil, nil, -1, 0
 		m.sel, m.anchor = map[string]bool{}, ""
 		return
 	}
-	m.noAccess = false
+	if land == "" {
+		land = m.cursorName()
+	}
+	row, start := m.cursor, m.start
 	m.entries = entries
 	m.pruneSel()
-	m.applyFilter() // view = отфильтровано + отсортировано; курсор на первую
+	m.applyFilter()
+	m.place(land, row)
+	m.start = start
+	m.scroll()
 }
 
 // pruneSel — убрать из выделения имена, которых нет в списке папки
@@ -332,8 +343,8 @@ func (m *model) pruneSel() {
 // раз уходили (память, как у yazi), иначе на первую. Наблюдение inotify
 // пересоздаётся под новую папку.
 func (m *model) gotoDir(dir, landedOn string) {
-	if m.cursor >= 0 && m.cursor < len(m.view) {
-		m.memo[m.dir] = m.view[m.cursor].name // запомнить, где стоял курсор
+	if name := m.cursorName(); name != "" {
+		m.memo[m.dir] = name // запомнить, где стоял курсор
 	}
 	m.dir = filepath.Clean(dir)
 	if landedOn == "" {
@@ -341,18 +352,12 @@ func (m *model) gotoDir(dir, landedOn string) {
 	}
 	m.clearSearch() // поиск — внутри папки: в другой папке он снят
 	// Выделение — тоже внутри папки: оно хранит только имена, и в другой
-	// папке те же имена значили бы чужие файлы.
+	// папке те же имена значили бы чужие файлы. Прежний список — тоже:
+	// пока новая папка читается, действовать не над чем.
 	m.sel, m.anchor = map[string]bool{}, ""
-	m.load()
-	if landedOn != "" {
-		for i, e := range m.view {
-			if e.name == landedOn {
-				m.cursor = i
-				break
-			}
-		}
-	}
-	m.scroll()
+	m.entries, m.view, m.cursor, m.start = nil, nil, -1, 0
+	m.noAccess, m.gone = false, false
+	m.read(landedOn)
 	m.rewatch()
 }
 
@@ -374,13 +379,9 @@ func (m *model) rewatch() {
 	m.watch = w
 }
 
-// onInotify — callback inotify: сообщает модели об изменении (через
-// канал горутине программы). Вызывается из горутки watcher'а.
-func (m *model) onInotify(name string) {
-	if m.send != nil {
-		m.send(dirChangedMsg{})
-	}
-}
+// onInotify — папка изменилась: сообщить модели. Зовётся из горутины
+// наблюдателя.
+func (m *model) onInotify(lost bool) { m.send(dirChangedMsg{lost: lost}) }
 
 // stopWatch — остановить наблюдение при выходе.
 func (m *model) stopWatch() {
@@ -431,13 +432,16 @@ func (m *model) end()  { m.move(+len(m.view)) }
 
 // size — сколько строк списка показать: когда список длиннее окна, две
 // строки отдаётся указателям «↑ N more» / «↓ N more» сверху и снизу
-// (как в clock).
+// (как в clock). В совсем низком окне указателей нет: строки нужнее.
 func (m model) size() int {
-	if len(m.view) > m.rows {
-		return max(m.rows-2, 1)
+	if m.pointers() {
+		return m.rows - 2
 	}
 	return m.rows
 }
+
+// pointers — есть ли у списка указатели скрытых строк.
+func (m model) pointers() bool { return len(m.view) > m.rows && m.rows >= 3 }
 
 // scroll — окно следует за курсором минимально: сдвигается только когда
 // курсор ушёл за край.
@@ -479,7 +483,7 @@ func (m *model) finish() {
 	}
 	if m.outPath != "" {
 		if err := os.WriteFile(m.outPath, []byte(dir+"\n"), 0o644); err != nil {
-			m.err = "can't pass folder: " + err.Error()
+			m.err = "can't pass folder: " + say(err)
 			return
 		}
 	}
@@ -490,13 +494,46 @@ func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
 
 func (m model) Init() tea.Cmd { return nil }
 
+// Update — событие, а после него общее для всех событий: меню
+// совпадений, которое ждало своей минуты, размеры окна, тик мигания.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	next.askCollide()
+	next.layout()
+	return next, tea.Batch(cmd, next.pulse())
+}
+
+// layout — сколько строк остаётся списку и где стоит вопрос. Терминалу
+// тесно — сначала сжимается отступ под окном (theme.GapIn), потом список:
+// верх окна не должен уходить за край.
+func (m *model) layout() {
+	room := func(lines int) {
+		m.rows = maxRows
+		if m.height > 0 {
+			m.rows = clamp(m.height-lines, 1, maxRows)
+		}
+		m.scroll()
+	}
+	lines := 2 // верхняя линия и подсказки
+	if m.opShown() {
+		lines++
+	}
+	message := m.err != "" || m.pasteWaits()
+	if message {
+		lines++
+	}
+	room(lines)
+	m.askRow = m.questionRow()
+	if m.questionBelow() && !message {
+		room(lines + 1)
+	}
+}
+
+func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.rows = min(maxRows, max(1, msg.Height-3))
+		m.width, m.height = msg.Width, msg.Height
 		m.frame.Resize(msg.Height)
-		m.scroll()
 		if !m.started {
 			m.started = true
 			m.rewatch() // наблюдение запускается при первом кадре (program уже работает)
@@ -513,33 +550,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.releases = msg.SupportsEventTypes()
 
 	case pulseMsg:
-		m.now = time.Time(msg)
-		if !m.filterInput && !m.renameInput {
-			m.ticking = false // поля нет — карточке мигать нечем
-			return m, nil
-		}
-		return m, pulse()
+		m.now, m.ticking = time.Time(msg), false // следующий назначит Update
 
-	case dirChangedMsg: // inotify: папка изменилась — перечитать список
+	case dirChangedMsg:
 		m.reload() // курсор на той же записи, окно не прыгает
-
-	case opProgressMsg: // ход фоновой операции — прогресс-строка
-		if m.opsRunning > 0 { // опоздавший ход уже кончившейся — не показывать
-			m.prog = opProg{active: true, desc: msg.desc, done: msg.done, total: msg.total}
+		if msg.lost {
+			m.rewatch()
 		}
 
-	case opDoneMsg: // итог фоновой операции: счётчик, итог, выход по pendingQuit
-		if m.opsRunning > 0 {
-			m.opsRunning--
-		}
-		if m.opsRunning == 0 {
-			m.prog = opProg{}
-		}
-		if msg.apply != nil {
-			msg.apply(&m)
-		}
-		if m.pendingQuit && m.opsRunning <= 0 {
-			m.quit = true
+	case applyMsg:
+		msg(&m)
+
+	case clipChangedMsg:
+		m.checkBuf()
+
+	case opDoneMsg:
+		if m.opDone(msg); m.quit {
 			return m, m.quitCmd()
 		}
 
@@ -550,11 +576,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case m.filterInput:
 			m.filterText, m.filterPos = insertText(m.filterText, m.filterPos, msg.Content)
-			if f := strings.ToLower(string(m.filterText)); f != m.filter {
-				m.filter = f
-				m.applyFilter()
-				m.scroll()
-			}
+			m.search()
 		case m.renameInput:
 			m.renameText, m.renamePos = insertText(m.renameText, m.renamePos, msg.Content)
 		}
@@ -565,8 +587,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
+		if m.deafTo(msg) {
+			return m, nil
+		}
+		m.touch++
 		prevErr := m.err
-		m.err = "" // ошибку прошлого действия видели — следующая клавиша её снимает
+		m.seen()
 		// Фильтр вводится: буквы — просто буквы, а не команды.
 		if m.filterInput {
 			return m.filterKey(msg)
@@ -584,28 +610,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.help && k != "h" {
 			m.help = false
 		}
-		// Вопрос у строки («trash?», «delete forever?», «wait?»): Enter
-		// подтверждает, повторное нажатие клавиши действия ничего не
-		// меняет, любая другая клавиша снимает вопрос (общее правило
-		// подтверждения).
 		if m.confirm != "" {
-			switch {
-			case k == "enter" && m.confirm == "wait?":
-				m.confirm = ""
-				m.pendingQuit = true // выход после последней операции
-			case k == "enter" && m.pendTrash != nil:
-				m.trashConfirmed()
-			case k == "enter" && m.pendRemove != nil:
-				if time.Since(m.askedAt) < enterGuard {
-					m.err = prevErr // Enter из той же серии, что и «trash?», — не ответ
-					return m, nil
-				}
-				m.confirmRemove()
-			case k == "x":
-				m.err = prevErr // повторный X — вопрос и его причина остаются как были
-			default:
-				m.confirm, m.pendTrash, m.pendRemove = "", nil, nil
-			}
+			m.questionKey(k, prevErr)
 			return m, nil
 		}
 		// Открытое меню S/V: буква варианта срабатывает сразу.
@@ -614,21 +620,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch k {
 		case "esc", "q":
-			if k == "esc" && m.filter != "" {
+			switch {
+			case k == "esc" && m.leave != stay:
+				m.leave = stay // передумали выходить после операции
+			case k == "esc" && m.filter != "":
 				m.clearSearch() // Esc сначала снимает поиск, потом закрывает
-				m.applyFilter()
-				m.scroll()
-				return m, nil
+				m.refilter()
+			default:
+				m.leaveOrAsk(leaveQuit)
 			}
-			if m.opsRunning > 0 {
-				m.confirm = "wait?" // выход — после конца операций
-				return m, nil
-			}
-			m.quit = true
-			return m, m.quitCmd()
 		case "up":
 			if m.cursor <= 0 && m.filter != "" {
-				return m, m.focusSearch() // с верхней строки — обратно в поиск
+				m.focusSearch() // с верхней строки — обратно в поиск
+				return m, nil
 			}
 			m.move(-1)
 		case "down":
@@ -654,9 +658,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "right":
 			m.enterDir()
 		case "enter":
-			if m.finish(); m.quit {
-				return m, m.quitCmd()
-			}
+			m.leaveOrAsk(leaveCd)
 		case "h":
 			m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
 		case "s":
@@ -664,7 +666,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "v":
 			m.openMenu(menuColumns)
 		case "ctrl+f":
-			return m, m.focusSearch()
+			m.focusSearch()
 		case "ctrl+c":
 			m.copyToBuffer(false)
 		case "ctrl+x":
@@ -672,13 +674,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+v":
 			m.pasteBuffer()
 		case "x":
-			m.askTrash()
+			m.askToTrash()
+		case "c":
+			m.askToCancel()
 		case "n": // переименование (R по правилам — сброс)
-			if m.startRename() {
-				return m, m.beginPulse()
-			}
+			m.startRename()
 		case "f":
-			m.openTarget()
+			return m, m.openTarget()
 		case "alt+c":
 			m.openMenu(menuCopyText)
 		case "ctrl+z":
@@ -689,9 +691,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toggleSelect(m.cursor)
 		case "shift+space", "alt+space":
 			m.rangeSelect(m.cursor)
+		case "ctrl+a":
+			m.selectAll()
+		}
+		if m.quit {
+			return m, m.quitCmd()
 		}
 	}
 	return m, nil
+}
+
+// deafTo — это Enter (или пробел в меню), нажатый сразу после того, как
+// вопрос появился или исчез сам: он из прошлой серии нажатий.
+func (m model) deafTo(msg tea.KeyPressMsg) bool {
+	if !time.Now().Before(m.deaf) {
+		return false
+	}
+	k := theme.Key(msg)
+	return k == "enter" || (k == "space" && m.menu != menuNone)
 }
 
 // fieldLimit — длиннее поле ввода не бывает (знаков).
@@ -726,7 +743,7 @@ func (m *model) openMenu(k menuKind) {
 // Esc закрывает.
 // Меню совпадения вставки: выбор (r/s/k) решает за все совпадения этой
 // вставки и закрывает меню; Esc отменяет вставку совпавших.
-func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
+func (m model) menuKey(k string) (model, tea.Cmd) {
 	switch k {
 	case "up":
 		m.menuSel = max(m.menuSel-1, 0)
@@ -741,16 +758,18 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 				k = items[m.menuSel].key // подсвеченный вариант — как его буква
 			}
 		}
-		switch {
-		case m.menu == menuCollide && (k == "r" || k == "s" || k == "k"):
+		switch menu := m.menu; {
+		case menu == menuCollide && (k == "r" || k == "s" || k == "k"):
+			m.menu = menuNone
 			m.resolveCollide(k)
+		case menu == menuCopyText && (k == "n" || k == "p"):
 			m.menu = menuNone
-		case m.menu == menuCopyText && (k == "n" || k == "p"):
 			m.copyTextChoice(k)
-			m.menu = menuNone
 		case k == "esc":
-			m.cancelCollide()
 			m.menu = menuNone
+			if menu == menuCollide {
+				m.cancelCollide()
+			}
 		}
 		return m, nil
 	}
@@ -838,11 +857,10 @@ func sortKeyOf(letter string) string {
 // размер и дата — сначала больше и новее (по убыванию). Shift — обратный.
 func sortDefaultAsc(key string) bool { return key == "name" }
 
-// setSort — задать сортировку и перестроить вид.
+// setSort — задать сортировку и перестроить вид; курсор — на том же файле.
 func (m *model) setSort(key string, asc bool) {
 	m.sortKey, m.sortAsc = key, asc
-	m.applyFilter()
-	m.scroll()
+	m.refilter()
 }
 
 // filterKey — клавиша в поле поиска. Список фильтруется сразу по ходу
@@ -850,15 +868,11 @@ func (m *model) setSort(key string, asc bool) {
 // знак перед кареткой, Ctrl/Alt+Backspace — всё. ↓ или Enter — вниз, к
 // файлам: текст поиска остаётся в поле, список остаётся отфильтрованным.
 // Esc снимает поиск.
-func (m model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	text, pos, ok := theme.EditCaret(msg, m.filterText, m.filterPos, 256)
+func (m model) filterKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
+	text, pos, ok := theme.EditCaret(msg, m.filterText, m.filterPos, fieldLimit)
 	m.filterText, m.filterPos = text, pos
 	if ok {
-		if f := strings.ToLower(string(m.filterText)); f != m.filter {
-			m.filter = f
-			m.applyFilter() // курсор — на первую найденную строку
-			m.scroll()
-		}
+		m.search()
 		return m, nil // текст поля изменён; команды не выполняем
 	}
 	switch theme.Key(msg) {
@@ -869,25 +883,33 @@ func (m model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "esc":
 		m.clearSearch()
+		m.refilter()
+	}
+	return m, nil
+}
+
+// search — текст поиска изменился: список — по нему, курсор — на первую
+// найденную строку.
+func (m *model) search() {
+	if f := strings.ToLower(string(m.filterText)); f != m.filter {
+		m.filter = f
 		m.applyFilter()
 		m.scroll()
 	}
-	return m, nil
 }
 
 // focusSearch — фокус в поле поиска (Ctrl+F или ↑ с верхней строки):
 // прежний текст остаётся, каретка — в конце; каретка мигает с момента
 // выбора поля.
-func (m *model) focusSearch() tea.Cmd {
+func (m *model) focusSearch() {
 	m.filterInput = true
 	m.filterPos = len(m.filterText)
 	m.now = time.Now()
 	m.picked = m.now
-	return m.beginPulse()
 }
 
 // clearSearch — снять поиск: поле закрыто, текст стёрт. Список
-// перестраивает вызывающий (applyFilter).
+// перестраивает вызывающий (refilter).
 func (m *model) clearSearch() {
 	m.filterInput, m.filterText, m.filterPos, m.filter = false, m.filterText[:0], 0, ""
 }
@@ -895,25 +917,24 @@ func (m *model) clearSearch() {
 // startRename — N: имя файла под курсором становится полем ввода
 // (предзаполнено старым именем); каретка мигает (m.picked). Курсора
 // нет — ничего.
-func (m *model) startRename() bool {
-	if m.busy() || m.cursor < 0 || m.cursor >= len(m.view) {
-		return false
+func (m *model) startRename() {
+	if m.cursorName() == "" || m.busy() {
+		return
 	}
 	m.renameInput = true
-	m.renameOld = m.view[m.cursor].name
+	m.renameOld = m.cursorName()
 	m.renameText = []rune(m.renameOld)
 	m.renamePos = len(m.renameText) // каретка — на месте следующего знака
 	m.now = time.Now()              // ритм каретки — с момента выбора поля
 	m.picked = m.now
-	return true
 }
 
 // renameKey — клавиша при вводе нового имени: буквы — просто буквы,
 // ←/→ двигают каретку, Backspace стирает знак перед кареткой,
 // Ctrl/Alt+Backspace — всё; Enter применяет, Esc отменяет. Пустое имя
 // отменяет ввод как Esc.
-func (m model) renameKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	text, pos, ok := theme.EditCaret(msg, m.renameText, m.renamePos, 256)
+func (m model) renameKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
+	text, pos, ok := theme.EditCaret(msg, m.renameText, m.renamePos, fieldLimit)
 	m.renameText, m.renamePos = text, pos
 	if ok {
 		return m, nil // текст поля изменён; команды не выполняем
@@ -954,15 +975,28 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
 }
 
-// applyRename — Enter на поле переименования. Пустое или то же имя —
-// отмена, как Esc. Негодное имя или имя, занятое другим файлом, — отказ
-// словами, поле остаётся открытым: можно поправить. Смена только регистра
-// там, где это один файл (FAT), — переименование. Поверх ничего не
-// пишется. В журнал — «renamed»; курсор — на переименованном.
+// hasName — в папке dir есть запись ровно с таким именем (на FAT
+// «a.txt» находится и по имени «A.txt», а запись там одна).
+func hasName(dir, name string) bool {
+	d, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	names, _ := d.Readdirnames(-1)
+	return slices.Contains(names, name)
+}
+
+// applyRename — Enter на поле переименования. Пустое или неизменённое
+// имя — отмена, как Esc: имя с битыми буквами в поле выглядит иначе, чем
+// на диске, и просто Enter не должен его менять. Негодное имя или
+// имя, занятое другой записью (в том числе жёсткой ссылкой на этот же
+// файл), — отказ словами, поле остаётся открытым: можно поправить. Смена
+// только регистра там, где это одна запись (FAT), — переименование. Поверх
+// ничего не пишется. В журнал — «renamed»; курсор — на переименованном.
 func (m *model) applyRename() {
-	newName := string(m.renameText)
-	old := m.renameOld
-	if newName == "" || newName == old {
+	newName, old := string(m.renameText), m.renameOld
+	if newName == "" || newName == string([]rune(old)) {
 		m.closeRename()
 		return
 	}
@@ -970,10 +1004,14 @@ func (m *model) applyRename() {
 		m.err = err.Error()
 		return
 	}
+	if !utf8.ValidString(old) && strings.ContainsRune(newName, utf8.RuneError) {
+		m.err = "broken letters in name: retype it"
+		return
+	}
 	src, dst := filepath.Join(m.dir, old), filepath.Join(m.dir, newName)
-	same := sameFile(src, dst)
+	same := sameFile(src, dst) && !hasName(m.dir, newName)
 	if exists(dst) && !same {
-		m.err = newName + " exists"
+		m.err = "already exists: " + newName
 		return
 	}
 	m.closeRename()
@@ -984,28 +1022,18 @@ func (m *model) applyRename() {
 		err = renameFn(src, dst)
 	}
 	if err != nil {
-		m.err = err.Error()
+		m.err = say(err)
 		return
 	}
 	m.jr.push(renamedEntry(src, dst, same))
-	m.load()
-	for i, e := range m.view {
-		if e.name == newName {
-			m.cursor = i
-			break
-		}
-	}
-	m.scroll()
+	m.read(newName)
 }
 
-// editorFn / xdgOpenFn — швы для теста: открытие файла клавишей F.
-// По умолчанию — настоящий запуск ($EDITOR в этом терминале; xdg-open).
+// Швы для теста: открытие файла клавишей F. По умолчанию — настоящий
+// запуск: редактор — в этом терминале (окно на это время убирается),
+// остальное — через xdg-open.
 var (
-	editorFn = func(name string, args ...string) error {
-		cmd := exec.Command(name, args...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return cmd.Run()
-	}
+	execFn    = tea.ExecProcess
 	xdgOpenFn = func(path string) error {
 		bin, err := exec.LookPath("xdg-open")
 		if err != nil {
@@ -1023,70 +1051,42 @@ var (
 // openTarget — F: открыть строку под курсором. Папка — войти (как →);
 // текстовый файл — $EDITOR в этом терминале ($EDITOR пуст — xdg-open);
 // остальное — xdg-open. Курсора нет — ничего.
-func (m *model) openTarget() {
-	if m.cursor < 0 || m.cursor >= len(m.view) {
-		return
+func (m *model) openTarget() tea.Cmd {
+	if m.cursorName() == "" {
+		return nil
 	}
 	e := m.view[m.cursor]
 	if e.dir {
 		m.enterDir()
-		return
+		return nil
 	}
 	path := filepath.Join(m.dir, e.name)
 	// Канал, сокет, устройство: открыть их нечем, а чтение канала ждало
 	// бы писателя вечно.
 	if st, err := os.Stat(path); err != nil {
-		m.err = err.Error()
-		return
+		m.err = say(err)
+		return nil
 	} else if !st.Mode().IsRegular() {
-		m.err = e.name + ": not a regular file"
-		return
+		m.err = "not a regular file: " + e.name
+		return nil
 	}
 	if ed := strings.Fields(os.Getenv("EDITOR")); IsTextFile(path) && len(ed) > 0 {
-		// $EDITOR бывает с аргументами: «code --wait», «nvim -p».
-		if err := m.runEditor(ed, path); err != nil {
-			m.err = err.Error()
-		}
-		return
+		// $EDITOR бывает с аргументами: «code --wait», «nvim -p». Фоновая
+		// операция, пока открыт редактор, продолжается.
+		cmd := exec.Command(ed[0], append(ed[1:len(ed):len(ed)], path)...)
+		return execFn(cmd, func(err error) tea.Msg {
+			return applyMsg(func(m *model) {
+				m.reload()
+				if err != nil {
+					m.report(ed[0] + ": " + say(err))
+				}
+			})
+		})
 	}
 	if err := xdgOpenFn(path); err != nil {
-		m.err = err.Error()
+		m.err = say(err)
 	}
-}
-
-// runEditor — запустить $EDITOR над файлом: снять интерфейс (терминал
-// принадлежит редактору), дождаться конца, вернуть интерфейс.
-func (m *model) runEditor(ed []string, path string) error {
-	if m.release != nil {
-		if err := m.release(); err != nil {
-			return err
-		}
-	}
-	err := editorFn(ed[0], append(ed[1:len(ed):len(ed)], path)...)
-	if m.restore != nil {
-		m.restore()
-	}
-	return err
-}
-
-// copyTextChoice — меню Alt+C: n — имена, p — пути (по одному на
-// строку) в обычный текстовый буфер.
-func (m *model) copyTextChoice(choice string) {
-	paths := m.targetPaths()
-	if len(paths) == 0 {
-		return
-	}
-	parts := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if choice == "n" {
-			parts = append(parts, filepath.Base(p))
-		} else {
-			parts = append(parts, p)
-		}
-	}
-	if err := CopyTextBuffer(strings.Join(parts, "\n")); err != nil {
-		m.err = err.Error()
-	}
+	return nil
 }
 
 // toggleSelect — переключить выделение строки под курсором.
@@ -1134,6 +1134,13 @@ func (m *model) rangeSelect(i int) {
 	m.anchor = m.view[i].name
 }
 
+// selectAll — Ctrl+A: выделить всё, что видно (при поиске — найденное).
+func (m *model) selectAll() {
+	for _, e := range m.view {
+		m.sel[e.name] = true
+	}
+}
+
 // selPaths — пути выделенных файлов (сортировкой — предсказуемый
 // порядок); выделения нет — nil.
 func (m model) selPaths() []string {
@@ -1159,509 +1166,4 @@ func (m model) targetPaths() []string {
 		return []string{filepath.Join(m.dir, m.view[m.cursor].name)}
 	}
 	return nil
-}
-
-// copyToBuffer — положить выделенное в буфер обмена Wayland. Без активного
-// выделения копирование и вырезание не происходят: буфер не трогаем.
-func (m *model) copyToBuffer(cut bool) {
-	paths := m.selPaths()
-	if len(paths) == 0 {
-		return
-	}
-	if err := CopyBuffer(paths, cut); err != nil {
-		m.err = err.Error()
-		return
-	}
-	m.setBuf(paths, cut)
-}
-
-// setBuf — что теперь в буфере: метка внизу и фон строк.
-func (m *model) setBuf(paths []string, cut bool) {
-	m.bufCount, m.bufCut = len(paths), cut && len(paths) > 0
-	m.bufPaths = make(map[string]bool, len(paths))
-	for _, p := range paths {
-		m.bufPaths[filepath.Clean(p)] = true
-	}
-}
-
-// inBuf — строка e текущей папки лежит в буфере.
-func (m model) inBuf(e entry) bool {
-	return m.bufPaths[filepath.Join(m.dir, e.name)]
-}
-
-// pasteBuffer — Ctrl+V: вставить буфер в текущую папку (в фоне). Копия
-// внутри той же папки — сразу keep both (нумерация); цель занята — меню
-// совпадения (решение r/s/k действует на все совпадения этой вставки);
-// вырезание — перемещение (на другой диск — копия, потом удаление). Вся
-// вставка — одна запись журнала «pasted», вместе с решениями меню
-// совпадения: Ctrl+Z отменяет её целиком. Папка вставки — та, где нажали
-// Ctrl+V, даже если пока шла вставка, ушли в другую.
-//
-// Вырезанное после вставки остаётся в буфере, только пока не переехало:
-// переехало всё — буфер пуст, и вторая вставка тихо ничего не делает.
-func (m *model) pasteBuffer() {
-	if m.busy() {
-		return
-	}
-	dir := m.dir
-	m.runOp("paste", func(j *job) func(*model) {
-		r := pasteFirst(dir, j)
-		return func(m *model) { m.pasteApplied(dir, r) }
-	})
-}
-
-// pasteRes — итог первой части вставки (до меню совпадения).
-type pasteRes struct {
-	empty   bool         // в буфере нечего вставлять
-	srcs    []string     // что было в буфере
-	cut     bool         // вырезано
-	done    []pastedFile // вставлено
-	collide []string     // ждут решения о совпадении имён
-	left    []string     // вырезанное, что осталось в буфере (решать нечего)
-	err     error        // первая ошибка
-}
-
-// transfer — один перенос вставки: что и куда.
-type transfer struct{ src, dst string }
-
-// pasteFirst — первая часть вставки (в горутине): прочитать буфер,
-// вставить всё, что не совпадает по имени; совпавшее ждёт решения.
-func pasteFirst(dir string, j *job) pasteRes {
-	srcs, cut, err := PasteBuffer()
-	if errors.Is(err, errClipEmpty) {
-		return pasteRes{empty: true}
-	}
-	if err != nil {
-		return pasteRes{err: err}
-	}
-	r := pasteRes{srcs: srcs, cut: cut}
-	note := func(err error) {
-		if err != nil && r.err == nil {
-			r.err = err
-		}
-	}
-	here := realPath(dir)
-	var todo []transfer
-	taken := map[string]bool{} // места этой вставки: одно имя из двух папок — тоже совпадение
-	for _, src := range srcs {
-		if err := selfPaste(src, here); err != nil {
-			note(err)
-			continue
-		}
-		base := filepath.Base(src)
-		dst := filepath.Join(dir, base)
-		if realPath(filepath.Dir(src)) == here { // та же папка (в том числе через ссылку)
-			if cut {
-				continue // перемещение на себя — ничего
-			}
-			dst = filepath.Join(dir, UniqueName(dir, base))
-		}
-		if exists(dst) || taken[dst] {
-			r.collide = append(r.collide, src)
-			continue
-		}
-		taken[dst] = true
-		todo = append(todo, transfer{src, dst})
-	}
-	planAll(j, todo, cut)
-	for _, t := range todo {
-		p, ok, err := pasteOne(t.src, t.dst, cut, nil, j)
-		note(err)
-		if ok {
-			r.done = append(r.done, p)
-		}
-	}
-	if cut && len(r.collide) == 0 {
-		left, err := syncCut(srcs)
-		r.left = left
-		note(err)
-	}
-	return r
-}
-
-// planAll — посчитать заранее всё, что придётся копировать: процент — один
-// на всю вставку. Перенос в пределах диска мгновенный, его не считаем.
-func planAll(j *job, todo []transfer, cut bool) {
-	for _, t := range todo {
-		if !cut || otherDisk(t.src, filepath.Dir(t.dst)) {
-			j.prepare(t.src)
-		}
-	}
-}
-
-// otherDisk — src и папка dir на разных дисках.
-func otherDisk(src, dir string) bool {
-	a, err1 := os.Lstat(src)
-	b, err2 := os.Stat(dir)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	ida, _ := hardLinked(a)
-	idb, _ := hardLinked(b)
-	return ida.dev != idb.dev
-}
-
-// pasteApplied — итог первой части вставки в модели: метка буфера,
-// список, ошибка; есть совпадения — меню, иначе запись журнала.
-func (m *model) pasteApplied(dir string, r pasteRes) {
-	if r.empty {
-		m.setBuf(nil, false)
-		return // вставлять нечего — не ошибка
-	}
-	if r.srcs == nil {
-		m.err = r.err.Error() // буфер не прочитался
-		return
-	}
-	m.setBuf(r.srcs, r.cut)
-	if r.cut && len(r.collide) == 0 {
-		m.setBuf(r.left, true)
-	}
-	m.reload()
-	if r.err != nil {
-		m.err = r.err.Error()
-	}
-	if len(r.collide) > 0 {
-		m.pendingCollide, m.pendingCut, m.pendingDone = r.collide, r.cut, r.done
-		m.pendingDir, m.pendingSrcs = dir, r.srcs
-		m.openMenu(menuCollide)
-		return
-	}
-	m.pushPasted(r.done)
-}
-
-// syncCut — после вставки вырезанного в буфере остаётся то, что ещё на
-// старом месте (не переехало: совпало и пропущено, ошибка). Не
-// изменилось — буфер не трогаем; переехало всё — буфер пуст. Ответ —
-// сколько осталось.
-func syncCut(srcs []string) ([]string, error) {
-	var left []string
-	for _, s := range srcs {
-		if exists(s) {
-			left = append(left, s)
-		}
-	}
-	switch {
-	case len(left) == len(srcs):
-		return left, nil
-	case len(left) == 0:
-		return nil, ClearBuffer()
-	}
-	return left, CopyBuffer(left, true)
-}
-
-// errIntoItself — папку вставляют в неё саму или в её подпапку.
-var errIntoItself = errors.New("can't paste a folder into itself")
-
-// errReplaceSource — замена убрала бы в корзину сам источник (или папку,
-// где он лежит).
-var errReplaceSource = errors.New("can't replace the source itself")
-
-// realPath — путь без ссылок (как его видит ядро); не вышло — как есть.
-func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return filepath.Clean(p)
-}
-
-// within — p — это dir или лежит внутри dir.
-func within(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, dir+"/") || dir == "/"
-}
-
-// selfPaste — src — папка, а here (настоящий путь) — она сама или внутри
-// неё: копия ходила бы по кругу, перенос невозможен. Источника нет —
-// эта ошибка.
-func selfPaste(src, here string) error {
-	st, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	if st.IsDir() && within(here, realPath(src)) {
-		return fmt.Errorf("%s: %w", filepath.Base(src), errIntoItself)
-	}
-	return nil
-}
-
-// replaceCheck — замена dst источником src не уберёт в корзину сам
-// источник: dst — не он же и не папка, внутри которой он лежит.
-func replaceCheck(src, dst string) error {
-	if within(realPath(src), realPath(dst)) {
-		return fmt.Errorf("%s: %w", filepath.Base(src), errReplaceSource)
-	}
-	s, err1 := os.Stat(src)
-	d, err2 := os.Stat(dst)
-	if err1 == nil && err2 == nil && os.SameFile(s, d) {
-		return fmt.Errorf("%s: %w", filepath.Base(src), errReplaceSource)
-	}
-	return nil
-}
-
-// pasteOne — вставка одного источника: вырезанное перемещается, копия —
-// CopyAny (файл, ссылка или папка целиком); old — заменённое, если было.
-// ok — на месте dst теперь стоит целая вещь. Бывает ok вместе с ошибкой:
-// копия готова, но оригинал остался (partError) — тогда это запись о
-// копии, а не о переносе.
-func pasteOne(src, dst string, cut bool, old *trashed, j *job) (p pastedFile, ok bool, err error) {
-	if cut {
-		err = Move(src, dst, j)
-	} else {
-		err = CopyAny(src, dst, j)
-	}
-	var part *partError
-	if errors.As(err, &part) {
-		return pastedOf(src, dst, cut && !part.kept, old), true, err
-	}
-	if err != nil {
-		return p, false, err
-	}
-	return pastedOf(src, dst, cut, old), true, nil
-}
-
-// resolveCollide — решение о совпадениях имён этой вставки (в фоне): r —
-// заменить (существующее уходит в корзину), s — пропустить, k — оставить
-// оба (вставка получает номер). Вставка не вышла — заменённое
-// возвращается из корзины на место. Журнал — одна запись на всю вставку.
-func (m *model) resolveCollide(dec string) {
-	srcs, cut, done, dir, all := m.pendingCollide, m.pendingCut, m.pendingDone, m.pendingDir, m.pendingSrcs
-	m.clearPending()
-	m.runOp("paste", func(j *job) func(*model) {
-		var fail error
-		note := func(err error) {
-			if err != nil && fail == nil {
-				fail = err
-			}
-		}
-		if dec == "s" {
-			srcs = nil // пропустить: не вставлять
-		}
-		todo := make([]transfer, 0, len(srcs))
-		for _, src := range srcs {
-			todo = append(todo, transfer{src, filepath.Join(dir, filepath.Base(src))})
-		}
-		planAll(j, todo, cut)
-		for _, t := range todo {
-			var old *trashed
-			switch {
-			case dec == "k":
-				t.dst = filepath.Join(dir, UniqueName(dir, filepath.Base(t.src)))
-			case exists(t.dst): // r; места могли и освободить
-				if err := replaceCheck(t.src, t.dst); err != nil {
-					note(err)
-					continue
-				}
-				was, err := trashOne(t.dst)
-				if err != nil {
-					note(err)
-					continue
-				}
-				old = &was
-			}
-			p, ok, err := pasteOne(t.src, t.dst, cut, old, j)
-			note(err)
-			if ok {
-				done = append(done, p)
-			} else if old != nil {
-				note(old.restore()) // старое — обратно на место
-			}
-		}
-		var left []string
-		if cut {
-			l, err := syncCut(all)
-			left = l
-			note(err)
-		}
-		return func(m *model) {
-			m.pushPasted(done)
-			if cut {
-				m.setBuf(left, true)
-			}
-			m.reload()
-			if fail != nil {
-				m.err = fail.Error()
-			}
-		}
-	})
-}
-
-// cancelCollide — Esc в меню совпадения: совпавшие не вставляются, то,
-// что уже вставлено этой вставкой, остаётся (и отменяется Ctrl+Z);
-// невставленное вырезанное остаётся в буфере.
-func (m *model) cancelCollide() {
-	done, cut, all := m.pendingDone, m.pendingCut, m.pendingSrcs
-	m.clearPending()
-	m.pushPasted(done)
-	if !cut {
-		return
-	}
-	m.runOp("paste", func(*job) func(*model) {
-		left, err := syncCut(all)
-		return func(m *model) {
-			m.setBuf(left, true)
-			if err != nil {
-				m.err = err.Error()
-			}
-		}
-	})
-}
-
-// clearPending — вставка больше не ждёт решения о совпадениях.
-func (m *model) clearPending() {
-	m.pendingCollide, m.pendingCut, m.pendingDone = nil, false, nil
-	m.pendingDir, m.pendingSrcs = "", nil
-}
-
-// pushPasted — запись журнала на всю вставку (если что-то вставлено).
-func (m *model) pushPasted(done []pastedFile) {
-	if len(done) > 0 {
-		m.jr.push(pastedEntry(done))
-	}
-}
-
-// enterGuard — сколько после появления вопроса «delete forever?» Enter не
-// считается ответом: он задаётся сразу за Enter на «trash?», и второй
-// Enter той же привычной серии не должен удалить насовсем.
-const enterGuard = 500 * time.Millisecond
-
-// trashQuestion — вопрос X: сколько уйдёт в корзину (выделенное может
-// быть скрыто поиском, поэтому число видно сразу).
-func trashQuestion(n int) string {
-	if n == 1 {
-		return "trash?"
-	}
-	return fmt.Sprintf("trash %d?", n)
-}
-
-// askTrash — X: вопрос «trash?» у строки; выделенное уходит в корзину
-// после Enter. Без выделения ничего не происходит: строка под курсором не
-// удаляется.
-func (m *model) askTrash() {
-	if m.busy() {
-		return
-	}
-	paths := m.selPaths()
-	if len(paths) == 0 {
-		return
-	}
-	m.confirm, m.pendTrash = trashQuestion(len(paths)), paths
-}
-
-// trashConfirmed — Enter на «trash?»: каждый путь — в корзину отдельно
-// (в фоне). Ушедшее в корзину — в журнал (Ctrl+Z вернёт), даже если с
-// другими путями не вышло. Не вышло — причина видна, и только для тех
-// путей, что ещё на месте и не держат смонтированный диск, — отдельный
-// вопрос «delete forever?» (удаление насовсем).
-func (m *model) trashConfirmed() {
-	paths := m.pendTrash
-	m.confirm, m.pendTrash = "", nil
-	m.runOp("trash", func(*job) func(*model) {
-		var done []trashed
-		var left []string
-		var fail error
-		failed := 0
-		for _, p := range paths {
-			t, err := trashOne(p)
-			if err != nil {
-				failed++
-				if fail == nil {
-					fail = err
-				}
-				if _, serr := os.Lstat(p); serr == nil && !hasMount(p) {
-					left = append(left, p)
-				}
-				continue
-			}
-			done = append(done, t)
-		}
-		return func(m *model) {
-			if len(done) > 0 {
-				m.jr.push(deletedEntry(done))
-			}
-			m.reload() // ушедшее из папки уходит и из выделения
-			if fail == nil {
-				return
-			}
-			m.err = "not trashed: " + fail.Error()
-			if failed > 1 {
-				m.err = fmt.Sprintf("%d not trashed: %s", failed, fail)
-			}
-			if len(left) > 0 {
-				m.confirm, m.pendRemove, m.askedAt = "delete forever?", left, time.Now()
-			}
-		}
-	})
-}
-
-// confirmRemove — Enter на вопросе «delete forever?»: удалить насовсем
-// (в фоне; RemoveAll необратим, в журнал не попадает).
-func (m *model) confirmRemove() {
-	paths := m.pendRemove
-	m.confirm, m.pendRemove = "", nil
-	m.runOp("delete", func(*job) func(*model) {
-		var fail error
-		for _, p := range paths {
-			var err error
-			if hasMount(p) { // диск могли смонтировать, пока висел вопрос
-				err = fmt.Errorf("%s: %w", filepath.Base(p), errMount)
-			} else {
-				err = RemoveAll(p)
-			}
-			if err != nil && fail == nil {
-				fail = err
-			}
-		}
-		return func(m *model) {
-			m.reload() // удалённое уходит и из выделения
-			if fail != nil {
-				m.err = fail.Error()
-			}
-		}
-	})
-}
-
-// undoOp — Ctrl+Z: отменить последнюю операцию журнала (в фоне). Отказ —
-// причина словами, запись остаётся (сорвалось посередине — в ней то, что
-// ещё не отменено); успех — запись снята. Список перечитан. Пока отмена идёт, другие операции не начинаются, поэтому
-// последняя запись к её концу та же.
-func (m *model) undoOp() {
-	if m.busy() {
-		return
-	}
-	e, ok := m.jr.peek()
-	if !ok {
-		m.err = errNothingToUndo.Error()
-		return
-	}
-	m.runOp("undo", func(*job) func(*model) {
-		rest, err := undoEntry(e)
-		return func(m *model) {
-			m.jr.undone(rest, err)
-			m.reload()
-			if err != nil {
-				m.err = err.Error()
-			}
-		}
-	})
-}
-
-// reload — перечитать папку, сохранив курсор на той же записи и окно на
-// том же месте (если записи больше нет — курсор на той же строке).
-func (m *model) reload() {
-	keep, row, start := "", m.cursor, m.start
-	if m.cursor >= 0 && m.cursor < len(m.view) {
-		keep = m.view[m.cursor].name
-	}
-	m.load()
-	if len(m.view) == 0 {
-		return
-	}
-	m.cursor = clamp(row, 0, len(m.view)-1)
-	for i, e := range m.view {
-		if e.name == keep {
-			m.cursor = i
-			break
-		}
-	}
-	m.start = start
-	m.scroll()
 }

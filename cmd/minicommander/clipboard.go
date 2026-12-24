@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -26,60 +29,132 @@ const (
 // отвечает, не должен вешать проводник.
 const clipTimeout = 3 * time.Second
 
+// errClipSlow — wl-copy или wl-paste не ответили за clipTimeout. Это не
+// «буфер пуст»: что в нём, неизвестно.
+var errClipSlow = errors.New("clipboard does not answer")
+
 // errNoWayland — буфера Wayland нет (консоль, SSH).
 var errNoWayland = errors.New("no Wayland clipboard")
 
-// wlCommand — wl-copy или wl-paste с таймаутом; Wayland нет — errNoWayland.
-func wlCommand(name string, args ...string) (*exec.Cmd, context.CancelFunc, error) {
+// wlBin — путь к программе name (wl-copy, wl-paste); Wayland нет —
+// errNoWayland.
+func wlBin(name string) (string, error) {
 	if os.Getenv("WAYLAND_DISPLAY") == "" {
-		return nil, nil, errNoWayland
+		return "", errNoWayland
 	}
 	bin, err := exec.LookPath(name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("no %s: %w", name, err)
+		return "", fmt.Errorf("no %s: %w", name, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), clipTimeout)
-	return exec.CommandContext(ctx, bin, args...), cancel, nil
+	return bin, nil
 }
 
-// wlCopyFn / wlPasteFn / wlClearFn — Seam для тестов: по умолчанию
-// вызывают внешние wl-copy и wl-paste; тесты подменяют памятью.
+// wlRun — wl-copy или wl-paste с таймаутом: in — на вход, ответ — её вывод
+// (если out). Не ответила вовремя — errClipSlow.
+func wlRun(in []byte, out bool, name string, args ...string) ([]byte, error) {
+	bin, err := wlBin(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clipTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if in != nil {
+		cmd.Stdin = bytes.NewReader(in)
+	}
+	var data []byte
+	if out {
+		data, err = cmd.Output()
+	} else {
+		err = cmd.Run()
+	}
+	switch {
+	case ctx.Err() != nil:
+		return nil, errClipSlow
+	case err != nil:
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return data, nil
+}
+
+// Швы для тестов: по умолчанию — внешние wl-copy и wl-paste; тесты
+// подменяют их памятью.
 var (
+	// wl-copy уходит в фон и отдаёт буфер другим программам сама; нам важно
+	// только, что она приняла данные. Её вывод не читаем: фоновая половина
+	// держала бы трубу, и ожидание не кончилось бы.
 	wlCopyFn = func(mime string, data []byte) error {
-		cmd, cancel, err := wlCommand("wl-copy", "--type", mime)
-		if err != nil {
-			return err
-		}
-		defer cancel()
-		cmd.Stdin = bytes.NewReader(data)
-		// wl-copy форкается в фон и отдаёт буфер композитору; нас
-		// интересует только то, что он принял данные. Его вывод не
-		// читаем: фоновая половина держала бы трубу, и Run ждал бы её.
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("wl-copy: %w", err)
-		}
-		return nil
+		_, err := wlRun(data, false, "wl-copy", "--type", mime)
+		return err
 	}
 	wlPasteFn = func(mime string) ([]byte, error) {
-		cmd, cancel, err := wlCommand("wl-paste", "--no-newline", "--type", mime)
+		return wlRun(nil, true, "wl-paste", "--no-newline", "--type", mime)
+	}
+	wlClearFn = func() error {
+		_, err := wlRun(nil, false, "wl-copy", "--clear")
+		return err
+	}
+	// wlWatchFn — звать cb при каждой смене буфера, кто бы его ни сменил.
+	// stop — больше не следить.
+	wlWatchFn = func(cb func()) (stop func(), err error) {
+		bin, err := wlBin("wl-paste")
 		if err != nil {
 			return nil, err
 		}
-		defer cancel()
-		return cmd.Output()
-	}
-	wlClearFn = func() error {
-		cmd, cancel, err := wlCommand("wl-copy", "--clear")
+		cmd := exec.Command(bin, "--watch", "echo")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM} // не пережить нас
+		out, err := cmd.StdoutPipe()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer cancel()
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("wl-copy: %w", err)
+		if err := cmd.Start(); err != nil {
+			return nil, err
 		}
-		return nil
+		go func() {
+			for lines := bufio.NewScanner(out); lines.Scan(); {
+				cb()
+			}
+			cmd.Wait()
+		}()
+		return func() { cmd.Process.Kill() }, nil
 	}
 )
+
+// clipMu — «прочитать буфер и, если он ещё наш, сменить» — одно действие:
+// между половинами его не должна занять наша же запись.
+var clipMu sync.Mutex
+
+// clipQueue — записи в буфер идут в фоне, но по порядку: последняя
+// нажатая — последняя записанная.
+type clipQueue struct {
+	last  chan struct{} // закроется, когда кончится последняя работа; nil — работы не было
+	watch func()        // остановить слежку за буфером; nil — не следим
+}
+
+// run — выполнить f после всех прежних. Зовётся только из Update.
+func (q *clipQueue) run(f func()) {
+	prev, done := q.last, make(chan struct{})
+	q.last = done
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		f()
+	}()
+}
+
+// stop — перед выходом: дождаться записи (не дольше clipTimeout каждая) и
+// снять слежку.
+func (q *clipQueue) stop() {
+	if q.last != nil {
+		<-q.last
+	}
+	if q.watch != nil {
+		q.watch()
+		q.watch = nil
+	}
+}
 
 // errClipEmpty — в буфере нет путей: вставлять нечего.
 var errClipEmpty = errors.New("clipboard empty")
@@ -178,27 +253,59 @@ func CopyBuffer(paths []string, cut bool) error {
 // PasteBuffer — прочитать буфер: сперва gnome-copied-files (там видно,
 // вырезано или скопировано: Nautilus, вырезая, кладёт и его, и uri-list),
 // потом uri-list (копирование). Пусто → errClipEmpty; нет Wayland или
-// wl-paste — эта ошибка.
+// wl-paste, буфер не отвечает — эта ошибка. wl-paste завершилась с ошибкой —
+// в буфере нет такого вида данных.
 func PasteBuffer() (paths []string, cut bool, err error) {
-	var hard error
-	if data, perr := wlPasteFn(mimeGnome); perr == nil {
-		if paths, cut = ParseGnome(data); len(paths) > 0 {
+	for _, mime := range []string{mimeGnome, mimeURIs} {
+		data, err := wlPasteFn(mime)
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, errNoWayland) || errors.Is(err, errClipSlow) {
+			return nil, false, err
+		}
+		if err != nil {
+			continue
+		}
+		if mime == mimeGnome {
+			paths, cut = ParseGnome(data)
+		} else {
+			paths, cut = ParseURIs(data), false
+		}
+		if len(paths) > 0 {
 			return paths, cut, nil
 		}
-	} else if errors.Is(perr, exec.ErrNotFound) || errors.Is(perr, errNoWayland) {
-		hard = perr
-	}
-	if data, perr := wlPasteFn(mimeURIs); perr == nil {
-		if paths = ParseURIs(data); len(paths) > 0 {
-			return paths, false, nil
-		}
-	} else if errors.Is(perr, exec.ErrNotFound) || errors.Is(perr, errNoWayland) {
-		hard = perr
-	}
-	if hard != nil {
-		return nil, false, hard
 	}
 	return nil, false, errClipEmpty
+}
+
+// bufferIs — в буфере лежит именно это.
+func bufferIs(paths []string, cut bool) bool {
+	got, gotCut, err := PasteBuffer()
+	return err == nil && gotCut == cut && slices.Equal(got, paths)
+}
+
+// syncCut — после вставки вырезанного в буфере остаётся то, что ещё на
+// старом месте (не переехало: совпало и пропущено, ошибка). Не
+// изменилось — буфер не трогаем; переехало всё — буфер пуст. Пока шла
+// вставка, буфер мог занять кто-то другой (скопировали текст) — его не
+// трогаем. Ответ — что осталось в буфере от этой вставки.
+func syncCut(srcs []string) ([]string, error) {
+	var left []string
+	for _, s := range srcs {
+		if exists(s) {
+			left = append(left, s)
+		}
+	}
+	if len(left) == len(srcs) {
+		return left, nil
+	}
+	clipMu.Lock()
+	defer clipMu.Unlock()
+	if !bufferIs(srcs, true) {
+		return nil, nil
+	}
+	if len(left) == 0 {
+		return nil, ClearBuffer()
+	}
+	return left, CopyBuffer(left, true)
 }
 
 // CopyTextBuffer — положить обычный текст в буфер (Alt+C: имя/путь).

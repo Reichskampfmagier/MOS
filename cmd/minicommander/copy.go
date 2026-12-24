@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +22,7 @@ import (
 //     самом конце: оборвалось что угодно — под настоящим именем никогда не
 //     лежит обрывок;
 //   - поверх существующего ничего не пишется, и удаляется только то, что
-//     создала сама эта копия;
+//     создала сама эта копия (в том числе когда её отменили, C);
 //   - при переносе на другой диск оригинал удаляется, когда копия уже
 //     записана на диск, и только то, что скопировано и с тех пор не
 //     изменилось.
@@ -32,6 +33,23 @@ type job struct {
 	total, done int64
 	report      func(done, total int64) // сообщить о ходе; nil — некому
 	plans       map[string]jobPlan      // посчитанное заранее (prepare)
+	ctx         context.Context         // отмена; nil — отменить нельзя
+	op          *operation              // что показывает окно; nil — некому
+}
+
+// canceled — errCanceled, если операцию отменили.
+func (j *job) canceled() error {
+	if j != nil && j.ctx != nil && j.ctx.Err() != nil {
+		return errCanceled
+	}
+	return nil
+}
+
+// name — операция теперь называется так (copy, move…).
+func (j *job) name(what string) {
+	if j != nil && j.op != nil {
+		j.op.name(what)
+	}
 }
 
 // jobPlan — размер одного источника; err — копировать его нельзя.
@@ -47,7 +65,7 @@ func (j *job) prepare(src string) jobPlan {
 		return p
 	}
 	var p jobPlan
-	p.size, p.err = copyPlan(src)
+	p.size, p.err = copyPlan(src, j)
 	if j.plans == nil {
 		j.plans = map[string]jobPlan{}
 	}
@@ -65,6 +83,9 @@ func (j *job) set(done int64) {
 	j.done = done
 	if j.report != nil {
 		j.report(j.done, j.total)
+	}
+	if j.op != nil {
+		j.op.progress(j.done, j.total)
 	}
 }
 
@@ -114,7 +135,7 @@ func copyAny(src, dst string, j *job) (*copier, error) {
 	}
 	end := j.done + plan.size
 	defer func() { j.set(end) }() // не вышло — общий процент всё равно идёт дальше
-	c := &copier{job: j, links: map[fileID]string{}}
+	c := &copier{job: j, src: src, links: map[fileID]string{}}
 	tmp := tempName(dst)
 	err := c.walk(src, tmp)
 	if err == nil {
@@ -140,10 +161,13 @@ func tempName(dst string) string {
 }
 
 // copyPlan — сколько байт копировать; особый файл — отказ errSpecial.
-func copyPlan(src string) (int64, error) {
+func copyPlan(src string, j *job) (int64, error) {
 	var total int64
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := j.canceled(); err != nil {
 			return err
 		}
 		info, err := d.Info()
@@ -155,7 +179,7 @@ func copyPlan(src string) (int64, error) {
 		case m.IsRegular():
 			total += info.Size()
 		default:
-			return fmt.Errorf("%s: %w", p, errSpecial)
+			return fmt.Errorf("%w: %s", errSpecial, filepath.Base(p))
 		}
 		return nil
 	})
@@ -168,6 +192,7 @@ type fileID struct{ dev, ino uint64 }
 // copier — одна копия дерева.
 type copier struct {
 	job     *job
+	src     string            // что копируется
 	made    bool              // под временным именем что-то создано — нами
 	links   map[fileID]string // файл с несколькими именами → его готовая копия
 	items   []copied          // скопированное, в порядке обхода: папка раньше содержимого
@@ -191,6 +216,9 @@ func (c *copier) walk(src, dst string) error {
 	var dirs []dirCopy
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := c.job.canceled(); err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(src, p)
@@ -228,7 +256,7 @@ func (c *copier) walk(src, dst string) error {
 				return err
 			}
 		default:
-			return fmt.Errorf("%s: %w", p, errSpecial) // появился после copyPlan
+			return fmt.Errorf("%w: %s", errSpecial, filepath.Base(p)) // появился после copyPlan
 		}
 		c.items = append(c.items, copied{p, info})
 		return nil
@@ -274,7 +302,7 @@ func (c *copier) file(src, dst string, info fs.FileInfo) error {
 	if st, err := in.Stat(); err != nil {
 		return err
 	} else if !st.Mode().IsRegular() {
-		return fmt.Errorf("%s: %w", src, errSpecial)
+		return fmt.Errorf("%w: %s", errSpecial, filepath.Base(src))
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -360,6 +388,9 @@ func (c *copier) span(in, out *os.File, from, to int64) (int64, error) {
 	}
 	var done int64
 	for done < to-from {
+		if err := c.job.canceled(); err != nil {
+			return done, err
+		}
 		n, err := io.CopyN(out, in, min(copyChunk, to-from-done))
 		done += n
 		c.job.add(n)
@@ -459,36 +490,54 @@ func renameNoReplace(src, dst string) error {
 
 // Move — перемещение; на месте dst что-то есть — отказ «file exists». В
 // пределах диска — новым именем (мгновенно). На другой диск — копия
-// (CopyAny), она записывается на диск, и только потом удаляется оригинал:
-// лишь то, что скопировано и с тех пор не изменилось. Остальное остаётся на
-// старом месте, ошибка — partError с kept.
+// (moveCopy), она записывается на диск, и только потом удаляется оригинал
+// (dropOriginal).
+func Move(src, dst string, j *job) error {
+	c, err := moveCopy(src, dst, j)
+	if err != nil || c == nil {
+		return err
+	}
+	return c.dropOriginal(syncDisk(dst, j))
+}
+
+// moveCopy — первая половина переноса. В пределах диска — это весь
+// перенос, ответ nil. На другой диск — копия на месте, оригинал ещё цел:
+// его удалит dropOriginal, когда копия точно на диске (syncDisk). Половины
+// разделены, чтобы много файлов ждали диск один раз, а не каждый свой.
 //
 // Смонтированный диск так не переносится: «удаление оригинала» стёрло бы
 // его. Оригинал, который нельзя будет удалить (нет прав), — отказ сразу,
 // до копирования.
-func Move(src, dst string, j *job) error {
+func moveCopy(src, dst string, j *job) (*copier, error) {
 	err := renameFn(src, dst)
 	if !errors.Is(err, unix.EXDEV) {
-		return err
+		return nil, err
 	}
 	if hasMount(src) {
-		return fmt.Errorf("%s: %w", filepath.Base(src), errMount)
+		return nil, fmt.Errorf("%w: %s", errMount, filepath.Base(src))
 	}
 	if err := canRemove(src); err != nil {
-		return err
+		return nil, err
 	}
 	c, err := copyAny(src, dst, j)
-	var part *partError
-	if err != nil && !errors.As(err, &part) {
-		return err
+	if c == nil {
+		return nil, err
 	}
-	if err := syncDisk(dst); err != nil {
-		return &partError{what: "original kept, copy not saved: " + err.Error(), path: src, kept: true}
+	return c, nil // про пропущенные ссылки скажет dropOriginal
+}
+
+// dropOriginal — вторая половина переноса на другой диск: удалить
+// оригинал, но лишь то, что скопировано и с тех пор не изменилось.
+// Остальное остаётся на старом месте, ошибка — partError с kept. saved —
+// записалась ли копия на диск (syncDisk): нет — оригинал цел.
+func (c *copier) dropOriginal(saved error) error {
+	if saved != nil {
+		return &partError{what: "original kept, copy not saved, " + reason(saved), path: c.src, kept: true}
 	}
 	left := c.removeOriginal()
 	switch {
-	case part != nil: // непереехавшие ссылки держат и свои папки
-		return &partError{what: "links not moved", path: part.path, kept: true}
+	case len(c.skipped) > 0: // непереехавшие ссылки держат и свои папки
+		return &partError{what: "links not moved", path: c.skipped[0], kept: true}
 	case left != nil:
 		return left
 	}
@@ -522,14 +571,32 @@ func canRemove(p string) error {
 }
 
 // syncDisk — дождаться, пока всё записанное на диск, где лежит p, окажется
-// на нём на самом деле, а не в памяти.
-func syncDisk(p string) error {
+// на нём на самом деле, а не в памяти. Медленная флешка пишет минутами —
+// ожидание можно отменить.
+func syncDisk(p string, j *job) error {
 	d, err := os.Open(filepath.Dir(p))
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	return unix.Syncfs(int(d.Fd()))
+	var stop <-chan struct{}
+	if j != nil && j.ctx != nil {
+		stop = j.ctx.Done()
+	}
+	if j != nil && j.op != nil {
+		j.op.save(true)
+		defer j.op.save(false)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer d.Close()
+		done <- unix.Syncfs(int(d.Fd()))
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-stop:
+		return errCanceled
+	}
 }
 
 // removeOriginal — удалить скопированное, от глубокого к верхнему. Файл,
@@ -571,13 +638,4 @@ func unchanged(was, now fs.FileInfo) bool {
 		return false
 	}
 	return was.IsDir() || was.Size() == now.Size() && was.ModTime().Equal(now.ModTime())
-}
-
-// reason — причина ошибки без пути и названия вызова: «permission denied».
-func reason(err error) string {
-	var no syscall.Errno
-	if errors.As(err, &no) {
-		return no.Error()
-	}
-	return err.Error()
 }

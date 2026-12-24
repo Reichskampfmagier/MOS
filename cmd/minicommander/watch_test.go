@@ -48,7 +48,7 @@ func (c *collector) got(n int, d time.Duration) bool {
 func TestInotifyWatch(t *testing.T) {
 	dir := t.TempDir()
 	c := &collector{done: make(chan struct{}, 1)}
-	w, err := newWatcher(dir, c.add)
+	w, err := newWatcher(dir, func(bool) { c.add("") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestInotifyWatch(t *testing.T) {
 func TestInotifyClose(t *testing.T) {
 	dir := t.TempDir()
 	c := &collector{done: make(chan struct{}, 1)}
-	w, err := newWatcher(dir, c.add)
+	w, err := newWatcher(dir, func(bool) { c.add("") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestInotifyCoalesce(t *testing.T) {
 	dir := t.TempDir()
 	var mu sync.Mutex
 	var calls []time.Time
-	w, err := newWatcher(dir, func(string) {
+	w, err := newWatcher(dir, func(bool) {
 		mu.Lock()
 		calls = append(calls, time.Now())
 		mu.Unlock()

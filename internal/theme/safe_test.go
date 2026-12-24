@@ -10,6 +10,8 @@ func TestSafe(t *testing.T) {
 		"\x1b]52;c;ZXZpbA==\x07": "?]52;c;ZXZpbA==?",
 		"\u009b31mred":           "?31mred",
 		"bad\xff\xfebytes":       "bad??bytes",
+		"photo\u202egpj.exe":     "photo?gpj.exe",
+		"a\u2066b\u2069c\u2028d": "a?b?c?d",
 		"":                       "",
 	} {
 		if got := Safe(in); got != want {

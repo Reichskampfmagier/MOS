@@ -119,7 +119,7 @@ func TestViewTruncIndicators(t *testing.T) {
 	}
 	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 
-	content := viewAt(t, m, 80, 18) // курсор в начале: сверху ничего, снизу 87
+	content := viewAt(t, m, 80, 17) // курсор в начале: сверху ничего, снизу 87
 	if !strings.Contains(content, "↓ 87 more") {
 		t.Fatalf("view without «↓ 87 more»:\n%s", content)
 	}
@@ -128,7 +128,7 @@ func TestViewTruncIndicators(t *testing.T) {
 	}
 
 	m = press(m, keyPress(tea.KeyEnd)) // курсор в конце: сверху 87, снизу ничего
-	content = viewAt(t, m, 80, 18)
+	content = viewAt(t, m, 80, 17)
 	if !strings.Contains(content, "↑ 87 more") {
 		t.Fatalf("view without «↑ 87 more»:\n%s", content)
 	}
@@ -348,28 +348,6 @@ func TestViewBufferMark(t *testing.T) {
 	content = viewAt(t, m, 80, 18)
 	if strings.Contains(content, "cut") || strings.Contains(content, "copied") {
 		t.Fatalf("метка после вырезания:\n%s", content)
-	}
-}
-
-// Прогресс-строка: проценты когда total известен, байты когда нет;
-// после итога строка исчезает.
-func TestProgressLine(t *testing.T) {
-	m, _ := fixture(t)
-	m.prog = opProg{active: true, desc: "copying", done: 42, total: 100}
-	content := viewAt(t, m, 80, 18)
-	if !strings.Contains(content, "copying 42%") {
-		t.Fatalf("прогресса в виде нет:\n%s", content)
-	}
-	m.prog = opProg{active: true, desc: "copying", done: 1234567}
-	content = viewAt(t, m, 80, 18)
-	if !strings.Contains(content, "copying 1.2 MiB") {
-		t.Fatalf("байтовый прогресс нет:\n%s", content)
-	}
-	mm, _ := m.Update(opDoneMsg{desc: "copying"})
-	m = mm.(model)
-	content = viewAt(t, m, 80, 18)
-	if strings.Contains(content, "copying") {
-		t.Fatalf("прогресс остался:\n%s", content)
 	}
 }
 

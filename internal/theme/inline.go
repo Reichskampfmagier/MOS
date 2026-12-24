@@ -20,17 +20,35 @@ const BottomGap = 10
 // прокручивается на весь отступ.
 const gapEnd = "\x1b[2m \x1b[22m"
 
-// Gap — отступ под окном строчной утилиты: дописывается в конец кадра.
+// Gap — отступ под окном строчной утилиты: дописывается в конец кадра,
+// который кончается переводом строки.
 func Gap() string { return strings.Repeat("\n", BottomGap) + gapEnd }
+
+// GapIn — тот же отступ, но не больше, чем осталось места: окно из lines
+// строк стоит в терминале высотой screenH (0 — неизвестна, отступ
+// полный). Кадр выше терминала потерял бы верхние строки. Дописывается
+// сразу за последней строкой окна, без перевода строки после неё.
+func GapIn(screenH, lines int) string {
+	n := BottomGap + 1
+	if screenH > 0 {
+		n = min(n, screenH-lines)
+	}
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("\n", n) + gapEnd
+}
 
 // InlineFrame — где на экране терминала стоит окно строчной утилиты: мышь
 // сообщает строку экрана, а утилите нужна строка своего окна. Окно
 // начинается там, где стоял курсор при запуске (CursorRow); когда кадр
 // дорастает до низа терминала, терминал прокручивается и окно уезжает
-// вверх. Кадр, что выше терминала, Bubble Tea обрезает — он стоит с
-// первой строки. Нулевое значение — место неизвестно: мышь не работает.
+// вверх. У кадра, что выше терминала, Bubble Tea срезает верхние строки
+// (cut): на первой строке экрана тогда не первая строка окна. Нулевое
+// значение — место неизвестно: мышь не работает.
 type InlineFrame struct {
 	top, screenH int
+	cut          int
 	known        bool
 }
 
@@ -40,12 +58,14 @@ func NewInlineFrame(top, screenH int) *InlineFrame {
 	return &InlineFrame{top: top, screenH: screenH, known: screenH > 0}
 }
 
-// Drawn — кадр из lines строк нарисован: если он не влез, окно поднялось.
+// Drawn — кадр из lines строк нарисован: если он не влез, окно поднялось,
+// а если он выше терминала, его верх срезан.
 func (f *InlineFrame) Drawn(lines int) {
 	if f == nil || !f.known {
 		return
 	}
 	f.top = max(min(f.top, f.screenH-lines), 0)
+	f.cut = max(lines-f.screenH, 0)
 }
 
 // Resize — у терминала новая высота.
@@ -63,7 +83,7 @@ func (f *InlineFrame) Row(y int) (int, bool) {
 	if f == nil || !f.known || y < f.top {
 		return 0, false
 	}
-	return y - f.top, true
+	return y - f.top + f.cut, true
 }
 
 // FrameLines — сколько строк в кадре.

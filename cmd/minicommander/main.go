@@ -8,6 +8,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,37 +34,28 @@ func main() {
 	}
 	// tea.NewProgram копирует модель по значению: send надо ставить
 	// замыканием-переходником, иначе внутри программы он останется nil
-	// и inotify-события до модели не дойдут.
-	// release/restore — тот же приём-переходник: программа создаётся
-	// позже, а поля модели копируются по значению.
-	var sendFn func(tea.Msg)
-	var releaseFn, restoreFn func() error
-	m.send = func(msg tea.Msg) {
-		if sendFn != nil {
-			sendFn(msg)
-		}
-	}
-	m.release = func() error {
-		if releaseFn != nil {
-			return releaseFn()
-		}
-		return nil
-	}
-	m.restore = func() error {
-		if restoreFn != nil {
-			return restoreFn()
-		}
-		return nil
-	}
-	p := tea.NewProgram(m)
-	sendFn = p.Send // inotify-горутина шлёт события через программу
-	releaseFn, restoreFn = p.ReleaseTerminal, p.RestoreTerminal
+	// и сообщения из фона до модели не дойдут.
+	var p *tea.Program
+	m.send = func(msg tea.Msg) { p.Send(msg) }
+	p = tea.NewProgram(m)
+	// Закрыли окно терминала (SIGHUP): без этого программа умерла бы на
+	// месте, оставив недоделанную копию. Операция отменяется, как по C.
+	var closed atomic.Bool
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		<-hup
+		closed.Store(true)
+		m.bg.cancel()
+		p.Kill()
+	}()
 	// Строчная — без alt-screen: блок рисуется прямо под командой.
 	final, err := p.Run()
 	if fm, ok := final.(model); ok {
 		fm.stopWatch()
 	}
-	if err != nil {
+	m.bg.stop() // операция убрала за собой, буфер обмена записан
+	if err != nil && !closed.Load() {
 		fail(err)
 	}
 }

@@ -126,18 +126,12 @@ func TestCreatedColumn(t *testing.T) {
 
 // $EDITOR с аргументами: «code --wait» → code, --wait, файл.
 func TestEditorArgs(t *testing.T) {
-	orig := editorFn
-	t.Cleanup(func() { editorFn = orig })
-	var got []string
-	editorFn = func(name string, args ...string) error {
-		got = append([]string{name}, args...)
-		return nil
-	}
+	run := fakeEditor(t)
 	t.Setenv("EDITOR", "code --wait")
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown), keyPress('f'))
-	if len(got) != 3 || got[0] != "code" || got[1] != "--wait" || filepath.Base(got[2]) != "Zebra.txt" {
-		t.Fatalf("запуск %q", got)
+	if got := *run; len(got) != 3 || got[0] != "code" || got[1] != "--wait" || filepath.Base(got[2]) != "Zebra.txt" {
+		t.Fatalf("запуск %q", *run)
 	}
 }
 
