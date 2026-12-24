@@ -517,6 +517,9 @@ func doOp(base string, v *nvim.Nvim, op opFunc) treeOpMsg {
 	if err := followDatabases(base, moves); err != nil && r.err == nil { // follow.go
 		r.err = err
 	}
+	if err := followLinks(base, v, moves); err != nil && r.err == nil { // linkfollow.go
+		r.err = err
+	}
 	left := slices.Clone(gone) // откуда ушли: пустая папка-спутник удаляется сама
 	for _, mv := range moves {
 		left = append(left, mv[0])
@@ -651,7 +654,12 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 		m, read = m.readShown()
 		cmds = append(cmds, read)
 	}
-	if m.filesWatch == nil {
+	// Список файлов — сразу: пока он прежний, ссылки на новое имя тусклые.
+	if stale := opDirs(msg); len(stale) > 0 {
+		var read tea.Cmd
+		m, read = m.loadFiles(stale...)
+		cmds = append(cmds, read)
+	} else if m.filesWatch == nil {
 		var read tea.Cmd
 		m, read = m.loadFiles("") // само не узнается
 		cmds = append(cmds, read)
@@ -666,6 +674,24 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 		m.focus = focusEditor
 	}
 	return m, tea.Batch(cmds...)
+}
+
+// opDirs — папки, где после операции другие файлы.
+func opDirs(msg treeOpMsg) []string {
+	var out []string
+	add := func(p string) {
+		if d := parentOf(p); !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	for _, mv := range msg.moves {
+		add(mv[0])
+		add(mv[1])
+	}
+	for _, p := range append(slices.Clone(msg.gone), msg.made...) {
+		add(p)
+	}
+	return out
 }
 
 // fieldBox — поле имени окном у строки (как меню): заголовок — что

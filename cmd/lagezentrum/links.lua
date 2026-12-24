@@ -42,6 +42,13 @@ function _G.lagezentrum_came(step, head)
 		end
 	end
 end
+-- lagezentrum_same — буфер b сменился не правкой человека: место seq в истории — то
+-- же, что теперь.
+function _G.lagezentrum_same(b, seq)
+	for _, c in pairs(came) do
+		if c.buf == b and c.seq == seq then c.seq = fn.undotree(b).seq_cur end
+	end
+end
 function _G.lagezentrum_back()
 	local step = vim.g.lagezentrum_step or 0
 	local c, u = came[step], fn.undotree()

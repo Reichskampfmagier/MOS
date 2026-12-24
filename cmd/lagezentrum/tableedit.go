@@ -287,7 +287,7 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 				defer dbFiles.Unlock()
 			}
 			r, made = last.revert(base, v)
-			if r.err == nil || o.unmake == "" && (errors.As(r.err, &partly{}) || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo)) { // это уже не отменить никогда
+			if r.err == nil || o.unmake == "" && (errors.As(r.err, &partly{}) || errors.As(r.err, new(notLinked)) || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo)) { // это уже не отменить никогда
 				*from = slices.Delete(*from, at, at+1)
 			}
 		case o.make != "":

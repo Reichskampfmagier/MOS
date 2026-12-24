@@ -35,8 +35,8 @@ func TestBaseFiles(t *testing.T) {
 			t.Errorf("%q из %q: %q, want %q", c.name, c.from, got, c.want)
 		}
 	}
-	for p, want := range map[string]string{"Имя.md": "Имя", "А/Б/Имя.md": "А/Б/Имя", "А/Йод.md": "Йод", "Книги.database": "Книги.database"} {
-		if got := f.nameTo(p); got != want || f.find(got, "А/Б/х.md") != p && p != "Имя.md" {
+	for p, want := range map[string]string{"Имя.md": "/Имя", "А/Б/Имя.md": "А/Б/Имя", "А/Йод.md": "Йод", "Книги.database": "Книги.database"} {
+		if got := f.nameTo(p); got != want || f.find(got, "А/Б/х.md") != p {
 			t.Errorf("%q: %q → %q", p, got, f.find(got, "А/Б/х.md"))
 		}
 	}

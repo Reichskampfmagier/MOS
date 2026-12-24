@@ -280,6 +280,7 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 	if m.out != nil { // не вышло — список обновят действия в дереве
 		m.filesWatch, _ = newTreeWatch(path, func(msg tea.Msg) { m.out.Send(filesChangedMsg(msg.(treeChangedMsg))) })
 	}
+	noteLinks.reset(path)
 	m, files := m.loadFiles()
 	return m, tea.Batch(save, m.newEditor(), readTree(path, dirs...), files)
 }
@@ -304,6 +305,7 @@ func (m model) baseClosed() model {
 	m.filesWatch.Close()
 	m.filesWatch, m.files, m.fileLoad = nil, nil, filesLoad{}
 	m.links, m.missing, m.trails, m.link = nil, nil, nil, linkPress{}
+	noteLinks.reset("")
 	return m
 }
 

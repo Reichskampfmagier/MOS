@@ -229,8 +229,9 @@ func (m model) makeLinked(v visit, name string, new bool) (model, tea.Cmd) {
 	if strings.HasSuffix(dir, LayersExt) { // ссылка в слое — не новый слой, а файл рядом с родителем
 		dir = parentOf(dir)
 	}
+	root := strings.HasPrefix(name, "/")
 	name = strings.Trim(name, "/")
-	if d := parentOf(name); d != "" {
+	if d := parentOf(name); d != "" || root {
 		dir = d
 	}
 	file := path.Base(name)

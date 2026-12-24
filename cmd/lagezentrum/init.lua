@@ -272,10 +272,15 @@ end
 -- lagezentrum_reread — файл (список его имён) записала таблица
 -- (tableedit.go), правок в буфере нет: взять с диска только изменившиеся
 -- строки. Перечитать буфер целиком — значит потерять место курсора в нём.
-function _G.lagezentrum_reread(names)
+-- links — файл сменил не человек, а исправленные ссылки (linkfollow.go): в нетронутом
+-- файле отменять нечего, а Ctrl+Z после перехода по ссылке по-прежнему возвращает.
+-- Успели набрать ещё что-то — не трогать: будет обычный конфликт.
+function _G.lagezentrum_reread(names, links)
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do
 		local name = vim.api.nvim_buf_get_name(b)
-		if vim.api.nvim_buf_is_loaded(b) and vim.tbl_contains(names, name) then
+		if vim.api.nvim_buf_is_loaded(b) and vim.tbl_contains(names, name) and not (links and vim.bo[b].modified) then
+			local undo, levels = vim.fn.undotree(b), vim.bo[b].undolevels
+			if links and undo.seq_last == 0 then vim.bo[b].undolevels = -1 end
 			local new = vim.fn.readfile(name)
 			if vim.bo[b].fileformat == 'dos' then
 				for i, l in ipairs(new) do new[i] = l:gsub('\r$', '') end
@@ -290,6 +295,8 @@ function _G.lagezentrum_reread(names)
 			vim.bo[b].modifiable = true
 			vim.api.nvim_buf_set_lines(b, head, #old - tail, true, vim.list_slice(new, head + 1, #new - tail))
 			vim.bo[b].modifiable, vim.bo[b].modified = can, false
+			vim.bo[b].undolevels = levels
+			if links then lagezentrum_same(b, undo.seq_cur) end
 			own[b] = true -- время файла — запомнить, а не спорить
 			pcall(vim.cmd, 'silent! checktime ' .. b)
 			own[b] = nil

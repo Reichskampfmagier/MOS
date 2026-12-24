@@ -91,10 +91,7 @@ func readFiles(base string, old *baseFiles, dirs []string, watch *treeWatch) tea
 		}
 		for d, list := range f.dirs {
 			for _, n := range list {
-				p := filepath.Join(d, n)
-				x := linkFile{p, linkKey(tabName(n)), linkKey(linkPath(p))}
-				f.all = append(f.all, x)
-				f.names[x.name] = append(f.names[x.name], p)
+				f.put(filepath.Join(d, n))
 			}
 		}
 		slices.SortFunc(f.all, func(a, b linkFile) int { return cmp.Compare(a.path, b.path) })
@@ -105,6 +102,13 @@ func readFiles(base string, old *baseFiles, dirs []string, watch *treeWatch) tea
 		watch.set(keep)
 		return filesReadMsg{base, f}
 	}
+}
+
+// put — ещё один файл.
+func (f *baseFiles) put(p string) {
+	x := linkFile{p, linkKey(linkName(p)), linkKey(linkPath(p))}
+	f.all = append(f.all, x)
+	f.names[x.name] = append(f.names[x.name], p)
 }
 
 // drop — папки dir больше нет, со всем, что внутри.
@@ -136,33 +140,49 @@ func (m model) filesRead(msg filesReadMsg) (model, tea.Cmd) {
 	if !m.open || msg.base != m.base {
 		return m, nil
 	}
+	var warm tea.Cmd
+	if m.files == nil { // первый раз: прочитать и ссылки, чтобы перенос потом не ждал (linkfollow.go)
+		base, notes := m.base, msg.files.notes()
+		warm = func() tea.Msg { noteLinks.load(base, notes); return nil }
+	}
 	m.files, m.fileLoad.busy = msg.files, false
 	m.tellMissing()
 	if len(m.fileLoad.dirs) == 0 {
-		return m, nil
+		return m, warm
 	}
 	var dirs []string
 	for d := range m.fileLoad.dirs {
 		dirs = append(dirs, d)
 	}
-	return m.loadFiles(dirs...)
+	m, cmd := m.loadFiles(dirs...)
+	return m, tea.Batch(warm, cmd)
 }
 
 // linkKey — имя для сравнения: без разницы в регистре и в записи букв («й» бывает
 // одним знаком и двумя).
 func linkKey(s string) string { return strings.ToLower(norm.NFC.String(strings.TrimSpace(s))) }
 
-// linkPath — путь файла без «.md», как он пишется в ссылке.
-func linkPath(p string) string { return path.Join(path.Dir(p), tabName(p)) }
+// linkName — имя файла без «.md», как оно пишется в ссылке.
+func linkName(p string) string {
+	n := path.Base(p)
+	if strings.HasSuffix(strings.ToLower(n), ".md") {
+		n = n[:len(n)-len(".md")]
+	}
+	return n
+}
+
+// linkPath — то же с папками.
+func linkPath(p string) string { return path.Join(path.Dir(p), linkName(p)) }
 
 // find — файл, на который указывает имя name в файле from: «Имя» или «Папка/Имя»
-// (папки — от корня или хвост пути), «.md» можно не писать. Таких несколько —
+// (папки — от корня или хвост пути; «/Имя» — ровно в корне), «.md» можно не писать. Таких несколько —
 // тот, что в папке from, потом тот, что ближе к корню. "" — нет.
 func (f *baseFiles) find(name, from string) string {
 	if f == nil || name == "" {
 		return ""
 	}
-	want := linkKey(strings.Trim(name, "/"))
+	root := strings.HasPrefix(strings.TrimSpace(name), "/")
+	want := linkKey(strings.Trim(strings.TrimSpace(name), "/"))
 	short := strings.TrimSuffix(want, ".md")
 	list := f.names[path.Base(short)]
 	if len(list) == 0 && short != want {
@@ -171,10 +191,10 @@ func (f *baseFiles) find(name, from string) string {
 	best := ""
 	for _, p := range list {
 		if full := linkKey(linkPath(p)); full == short { // путь целиком
-			if strings.Contains(short, "/") {
+			if root || strings.Contains(short, "/") {
 				return p
 			}
-		} else if strings.Contains(short, "/") && !strings.HasSuffix(full, "/"+short) {
+		} else if root || strings.Contains(short, "/") && !strings.HasSuffix(full, "/"+short) {
 			continue
 		}
 		if best == "" || nearer(p, best, parentOf(from)) < 0 {
@@ -189,12 +209,15 @@ func nearer(a, b, dir string) int {
 }
 
 // nameTo — как назвать файл p в ссылке: одним именем, а если таких несколько — с
-// папкой.
+// папкой, в корне — «/Имя».
 func (f *baseFiles) nameTo(p string) string {
-	if len(f.names[linkKey(tabName(p))]) > 1 && parentOf(p) != "" {
-		return linkPath(p)
+	switch {
+	case len(f.names[linkKey(linkName(p))]) < 2:
+		return linkName(p)
+	case parentOf(p) == "":
+		return "/" + linkName(p)
 	}
-	return tabName(p)
+	return linkPath(p)
 }
 
 // search — до max файлов, подходящих к набранному query: сначала те, чьё имя с
