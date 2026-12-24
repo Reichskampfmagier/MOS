@@ -261,7 +261,7 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 	m.tabs, m.nums, m.pairs, m.tab = loadTabs(path)
 	m.file = firstNote(path)
 	if len(m.tabs) > 0 {
-		m.file = m.active(m.tab)
+		m.file = m.textFile(m.tab)
 	}
 	m.tree = loadTree(path)
 	m.watch.Close()
@@ -291,6 +291,9 @@ func (m model) baseClosed() model {
 	m.pressed, m.argNext, m.menu = false, false, false
 	m.format, m.nearHeads = formatMenu{}, nil
 	m.pairs, m.split = nil, false
+	m.tables, m.load, m.noteCache = nil, tableLoad{}, &noteCache{}
+	m.tableWatch.Close()
+	m.tableWatch = nil
 	m.tree, m.tabs, m.nums, m.conflicts = treeState{}, nil, nil, nil // имена из базы — только пока она открыта
 	m.watch.Close()
 	m.watch = nil

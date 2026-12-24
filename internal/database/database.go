@@ -371,6 +371,9 @@ func (db Database) fill(rules []Rule, get func(string) Value, set func(string, V
 	}
 }
 
+// KindOf — вид поля name: столбца или сведений о файле.
+func (db Database) KindOf(name string) Kind { return db.kind(name) }
+
 // kind — вид поля: столбца или сведений о файле; чужое свойство — текст.
 func (db Database) kind(field string) Kind {
 	if i := db.column(field); i >= 0 {

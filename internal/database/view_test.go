@@ -54,6 +54,11 @@ func TestRows(t *testing.T) {
 	see("Том 10, Дюна, Том 2, старая, Солярис", 5)
 	v.Sort = []Level{{Field: "оценка"}, {Field: FileFolder}, {Field: FileName}}
 	see("Дюна, Том 10, старая, Том 2, Солярис", 5)
+	notes = append(notes, note("Книги/чушь.md", "оценка: много\ntags: книга"))
+	see("Дюна, Том 10, чушь, старая, Том 2, Солярис", 6)
+	v.Sort[0].Down = true
+	see("Том 10, Дюна, чушь, старая, Том 2, Солярис", 6)
+	v.Sort[0].Down, notes = false, notes[:len(notes)-1]
 	v.Filter = []Rule{{Field: "оценка", Op: More, Value: "8"}}
 	see("Дюна, Том 10", 5)
 	see("Дюна, Том 10, старая", 5, "Архив/Книги/старая.md")

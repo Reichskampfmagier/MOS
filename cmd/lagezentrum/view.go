@@ -99,13 +99,37 @@ func (m model) frame(st theme.Styles, l layout) string {
 			bottom = lineJoint(st, bottom, "┴", l.sep-1)
 		}
 	}
-	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")
-	for i := range l.h {
-		b.WriteString(joint(st, "│"))
-		if l.tree {
-			b.WriteString(tree[i] + m.borderBar(st))
+	rule := -1 // линия под заголовком таблицы входит в рамку, а линии столбцов — в неё
+	if t := m.drawnTable(); t != nil {
+		rule = tableHead - 1
+		at := t.seps(l.editW)
+		for i := range at {
+			at[i] += l.editX - 1
 		}
-		b.WriteString(edit[i] + joint(st, "│") + "\n")
+		top = m.tableCross(st, top, "┬", at)
+		if m.scr == nil || !m.scr.cmdLineOn() {
+			if len(t.rows)-t.top >= l.h-tableHead { // строки доходят до низа
+				bottom = m.tableCross(st, bottom, "┴", at)
+			}
+		}
+	}
+	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")
+	bar := func(i int, s, cross string) string {
+		if i == rule {
+			return joint(st, cross)
+		}
+		return s
+	}
+	for i := range l.h {
+		if l.tree {
+			b.WriteString(joint(st, "│"))
+		} else {
+			b.WriteString(bar(i, joint(st, "│"), "├"))
+		}
+		if l.tree {
+			b.WriteString(tree[i] + bar(i, m.borderBar(st), "├"))
+		}
+		b.WriteString(edit[i] + bar(i, joint(st, "│"), "┤") + "\n")
 	}
 	b.WriteString(joint(st, "└") + bottom + joint(st, "┘"))
 	return b.String()
@@ -169,6 +193,9 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 		fill = st.FrameLine(max(ModeW-ansi.StringWidth(mode), 0))
 	}
 	left = []string{item(file), item(mode) + fill, item(pos)}
+	if m.table() != "" {
+		left = m.tableItems(st)
+	}
 	if msg, ok := m.msgInLine(st, left); ok {
 		return left, []string{msg}
 	}
@@ -247,6 +274,8 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			rows[i] = " " + rows[i]
 		}
 		rows = fitRows(rows, l.editW, l.h)
+	} else if m.table() != "" {
+		rows = m.tableRows(st, l) // tableview.go
 	} else if m.scr != nil && (m.file != "" || l.two) {
 		rows = make([]string, l.h)
 		x := l.editX

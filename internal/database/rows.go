@@ -87,7 +87,7 @@ func (db Database) locked(p Props) map[string]bool {
 }
 
 // compare — порядок двух значений вида k; down — от большего. Пустые — всегда
-// внизу, куда бы ни шла сортировка.
+// внизу, над ними — не подходящие виду, куда бы ни шла сортировка.
 func compare(k Kind, x, y Value, down bool) int {
 	switch {
 	case x.Empty() && y.Empty():
@@ -96,7 +96,7 @@ func compare(k Kind, x, y Value, down bool) int {
 		return 1
 	case y.Empty():
 		return -1
-	case down:
+	case down && k.Fits(x) == k.Fits(y):
 		return k.Compare(y, x)
 	}
 	return k.Compare(x, y)

@@ -192,6 +192,15 @@ func (m model) syncSortPics() tea.Cmd {
 		specs = append(specs, theme.PicSpec{Key: m.sortPicKey(down), Cols: 1, Rows: 1,
 			Draw: func() []byte { return theme.SortArrow(cw, ch, c, down) }})
 	}
+	if t := m.shownTable(); t != nil { // стрелки у столбца таблицы и стыки её линий (tableview.go)
+		specs = append(specs, theme.PicSpec{Key: m.sortPairKey(), Cols: sortMarkW, Rows: 1,
+			Draw: func() []byte { return theme.SortPair(cw, ch, c) }})
+		line, bar := m.st.Line, m.st.Shade(m.st.Line)
+		for _, j := range tableJoints {
+			specs = append(specs, theme.PicSpec{Key: m.jointKey(j), Cols: 1, Rows: 1,
+				Draw: func() []byte { return theme.LineCross(cw, ch, line, bar, j != "┬", j != "┴") }})
+		}
+	}
 	return m.sortPics.Sync(specs)
 }
 

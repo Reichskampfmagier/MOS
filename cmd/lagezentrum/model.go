@@ -65,28 +65,32 @@ type model struct {
 	hoverHalf int             // половина, над которой мышь была последней
 	req       int             // номер последнего запроса вкладок к Neovim (tabs.go)
 
-	conflicts   map[string]bool // файлы с правками, изменённые снаружи (conflict.go)
-	conflictSel int             // пункт меню конфликта
-	tree        treeState       // дерево базы (tree.go)
-	watch       *treeWatch      // inotify: изменения в базе снаружи (watch.go); nil — без него
-	file        string          // открытый файл, от корня базы
-	scr         *screen         // экран Neovim (screen.go); nil — ещё не нарисован
-	nvimDown    bool            // Neovim не запустился или завершился
-	pos         [2]int          // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
-	asked       [2]int          // размер сетки, который у Neovim уже попросили
-	restarts    []time.Time     // когда Neovim перезапускали (quit.go)
-	pressed     bool            // левую кнопку нажали в тексте: движение — выделение в Neovim
-	press       pressPlace      // где её нажали (mouse.go)
-	format      formatMenu      // меню форматирования (format.go)
-	headPics    *headPics       // картинки крупных заголовков у терминала (heads.go)
-	nearHeads   nvimHeadsMsg    // заголовки на экране и рядом
-	argNext     bool            // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
+	conflicts   map[string]bool   // файлы с правками, изменённые снаружи (conflict.go)
+	conflictSel int               // пункт меню конфликта
+	tree        treeState         // дерево базы (tree.go)
+	watch       *treeWatch        // inotify: изменения в базе снаружи (watch.go); nil — без него
+	file        string            // открытый файл, от корня базы
+	scr         *screen           // экран Neovim (screen.go); nil — ещё не нарисован
+	nvimDown    bool              // Neovim не запустился или завершился
+	pos         [2]int            // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
+	asked       [2]int            // размер сетки, который у Neovim уже попросили
+	restarts    []time.Time       // когда Neovim перезапускали (quit.go)
+	pressed     bool              // левую кнопку нажали в тексте: движение — выделение в Neovim
+	press       pressPlace        // где её нажали (mouse.go)
+	format      formatMenu        // меню форматирования (format.go)
+	headPics    *headPics         // картинки крупных заголовков у терминала (heads.go)
+	nearHeads   nvimHeadsMsg      // заголовки на экране и рядом
+	tables      map[string]*table // базы данных во вкладках (table.go)
+	load        tableLoad         // их чтение (tabledata.go)
+	noteCache   *noteCache        // свойства заметок
+	tableWatch  *treeWatch        // inotify папок базы на экране; nil — её нет
+	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics()}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -171,7 +175,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
-	return m.syncSize(), tea.Batch(cmd, flick, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
+	m, table := m.syncTable()
+	return m.syncSize(), tea.Batch(cmd, flick, table, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
 }
 
 // isAlt — сама клавиша Alt.
@@ -252,6 +257,12 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.treeChanged(msg) // tree.go
 	case treeOpMsg:
 		return m.opDone(msg) // treeops.go
+	case tableReadMsg:
+		return m.tableRead(msg) // tabledata.go
+	case tableChangedMsg:
+		if msg.base == m.base {
+			return m.readShown()
+		}
 	case treeSavedMsg:
 		if msg.err != nil {
 			m.err = "tree: " + msg.err.Error()
@@ -384,6 +395,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m, cmd := m.tabKey(k)                  // tabs.go
 		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
+	if m.focus == focusEditor && m.table() != "" && (m.scr == nil || !m.scr.cmdLineOn()) {
+		if mm, cmd, ok := m.tableKey(k); ok { // table.go; остальное — общее, а «:» — командная строка
+			return mm, cmd
+		}
+	}
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
@@ -462,6 +478,9 @@ func (m model) hints() []theme.KeyHint {
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
 			theme.KeyHint{Key: "ctrl+s", Do: "sort"})
+	}
+	if m.focus == focusEditor && m.table() != "" {
+		h = append(h, tableHints()...)
 	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},

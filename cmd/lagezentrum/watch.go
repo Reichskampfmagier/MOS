@@ -86,20 +86,38 @@ func (w *treeWatch) set(dirs []string) {
 		}
 	}
 	for d := range want {
-		if _, ok := w.dirs[d]; ok {
-			continue
-		}
-		// IN_DONT_FOLLOW нет: ссылка на папку в базе раскрывается, как
-		// папка, и следить надо за ней.
-		wd, err := unix.InotifyAddWatch(w.fd, filepath.Join(w.base, d), watchMask|unix.IN_ONLYDIR)
-		if err != nil {
-			continue // папки уже нет — дерево узнает при чтении
-		}
-		if old, ok := w.wds[wd]; ok { // та же папка под другим путём (ссылка)
-			delete(w.dirs, old)
-		}
-		w.wds[wd], w.dirs[d] = d, wd
+		w.addLocked(d)
 	}
+}
+
+// add — следить ещё и за папкой d.
+func (w *treeWatch) add(d string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	select {
+	case <-w.closed:
+	default:
+		w.addLocked(d)
+	}
+}
+
+func (w *treeWatch) addLocked(d string) {
+	if _, ok := w.dirs[d]; ok {
+		return
+	}
+	// IN_DONT_FOLLOW нет: ссылка на папку в базе раскрывается, как
+	// папка, и следить надо за ней.
+	wd, err := unix.InotifyAddWatch(w.fd, filepath.Join(w.base, d), watchMask|unix.IN_ONLYDIR)
+	if err != nil {
+		return // папки уже нет — дерево узнает при чтении
+	}
+	if old, ok := w.wds[wd]; ok { // та же папка под другим путём (ссылка)
+		delete(w.dirs, old)
+	}
+	w.wds[wd], w.dirs[d] = d, wd
 }
 
 // loop — читать события, пока не Close; fd закрывает сама горутина, когда

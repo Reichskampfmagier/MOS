@@ -129,6 +129,9 @@ func (m model) openFile(p string) model {
 		return m
 	}
 	i := m.tabAt(p)
+	if i < 0 && isTable(p) && m.pair().file != "" {
+		return m.openNew(p) // в половину двойной вкладки таблица не встаёт
+	}
 	if i < 0 {
 		m = m.replace(p, m.rightHalf())
 		return m.openTab(m.tab)
@@ -238,8 +241,8 @@ func (m model) closeTab(i int) model {
 	file := m.tabs[i]
 	m = m.dropTab(i).forget(file) // закрыли — своя версия записана (closeTabLua)
 	next := ""                    // что показать вместо закрытого файла, "" — пустой буфер
-	if wasCur && len(m.tabs) > 0 && m.tabs[m.tab] != "" {
-		next = m.fullPath(m.active(m.tab))
+	if wasCur && len(m.tabs) > 0 && m.textFile(m.tab) != "" {
+		next = m.fullPath(m.textFile(m.tab))
 	}
 	if file != "" {
 		m = m.ask(closeTabLua, m.fullPath(file), next, wasCur)
@@ -286,8 +289,12 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 	pairs := map[string]half{}
 	for i, f := range m.tabs {
 		m.tabs[i] = moved(f)
-		if h := m.pairs[f]; h.file != "" {
+		if h := m.pairs[f]; h.file != "" && !isTable(m.tabs[i]) && !isTable(moved(h.file)) {
 			pairs[m.tabs[i]] = half{moved(h.file), h.right}
+		}
+		if t := m.tables[f]; t != nil && m.tabs[i] != f {
+			delete(m.tables, f)
+			m.tables[m.tabs[i]] = t
 		}
 	}
 	m.pairs = pairs

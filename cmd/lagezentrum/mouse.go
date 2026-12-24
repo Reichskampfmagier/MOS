@@ -75,6 +75,9 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
 		return m.treeClick(i, ms.Mod) // tree.go
 	}
+	if row, col, ok := m.tableAt(ms.X, ms.Y); ok {
+		return m.tableClick(row, col) // table.go
+	}
 	if l, row, col, ok := m.gridAt(ms.X, ms.Y); ok {
 		m.pressed = true
 		m.press = pressPlace{x: ms.X, y: ms.Y, half: l.half(ms.X)}
@@ -132,6 +135,9 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 			m = m.treeWheel(ms.Button == tea.MouseWheelUp).treeHover(ms.X, ms.Y)
 		}
 		return m, nil
+	}
+	if f, ok := m.panelAt(ms.X, ms.Y); ok && f == focusEditor && m.shownTable() != nil && !m.menu && !m.help {
+		return m.tableWheel(ms), nil // table.go
 	}
 	l, row, col, ok := m.gridAt(ms.X, ms.Y)
 	if !ok {

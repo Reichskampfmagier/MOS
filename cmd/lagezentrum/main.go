@@ -57,6 +57,7 @@ func main() {
 			}
 		}
 		fm.watch.Close()
+		fm.tableWatch.Close()
 		if fm.ed != nil {
 			fm.ed.save() // до остановки: запросы выполняются по очереди
 			fm.ed.stop()

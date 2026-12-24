@@ -582,7 +582,11 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	} else {
 		m.err = ""
 	}
+	was := m.table() != ""
 	m = m.tabsFollow(msg.moves, msg.gone) // tabs.go
+	if was != (m.table() != "") {
+		m = m.openTab(m.curTab()) // сменилось окончание: таблица стала текстом или наоборот
+	}
 	t := &m.tree
 	if msg.expand != "" {
 		t.open[msg.expand] = true

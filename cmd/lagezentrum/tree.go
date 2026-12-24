@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -140,6 +141,9 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 	for i, t := range s.Tabs {
 		if t.Num < 1 || t.Num > 9 || (len(nums) > 0 && t.Num <= nums[len(nums)-1]) {
 			continue
+		}
+		if isTable(t.File) || isTable(t.Pair) { // таблица — всегда одна во вкладке
+			t.Pair = ""
 		}
 		first, second := good(t.File), good(t.Pair)
 		switch {
@@ -646,9 +650,9 @@ func (m model) menuAt(w, h int, l layout) (x, y int) {
 	if t.cur != "" {
 		i = t.index()
 	}
-	if i < 0 && m.file != "" {
+	if file := cmp.Or(m.file, m.table()); i < 0 && file != "" {
 		for j, r := range t.rows {
-			if r.path == m.file {
+			if r.path == file {
 				i = j
 			}
 		}

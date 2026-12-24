@@ -147,8 +147,24 @@ func (m model) fileOpened(msg nvimFileMsg) model {
 	if msg.req == showReq {
 		return m // два файла открываются по очереди: чей курсор, скажет последнее сообщение
 	}
+	if p := m.relFile(msg.path); isTable(p) {
+		return m.fileIsTable(p, msg.req)
+	}
 	m.file = m.relFile(msg.path)               // позицию Neovim сообщает сам (cursor)
 	return m.tabFile(m.file, msg.req, msg.win) // tabs.go
+}
+
+// fileIsTable — в Neovim открыли базу данных (:e): она — таблицей, а её текст
+// Neovim закрывает.
+func (m model) fileIsTable(p string, req int) model {
+	if req != m.req || m.ed == nil || m.nvimDown {
+		return m
+	}
+	m = m.openFile(p)
+	if m.tabAt(p) < 0 { // вкладки кончились — на экране прежнее
+		m = m.openTab(m.curTab())
+	}
+	return m.ask(closeTabLua, m.fullPath(p), "", false)
 }
 
 // exited — процесс Neovim завершился: запустить заново с теми же файлами.

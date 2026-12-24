@@ -98,6 +98,76 @@ const (
 	SortArrowShaft  = 0.15
 )
 
+// SortPair — знак сортировки столбца картинкой на две клетки w×h пикселей (PNG,
+// 2w×h): маленькие стрелки вверх и вниз рядом.
+func SortPair(w, h int, c color.Color) []byte {
+	fw, fh := float64(w), float64(h)
+	p := NewPicture(2*w, h)
+	top, bot := fh*SortPairTop, fh*(1-SortPairTop)
+	half, headH := fw*SortPairHalf, (bot-top)*SortArrowHead
+	for i, x0 := range []float64{fw * (1 - SortPairGap), fw * (1 + SortPairGap)} {
+		fillShape(p, c, x0-half-1, top, x0+half+1, bot, func(x, y float64) bool {
+			if i == 1 {
+				y = top + bot - y
+			}
+			if y < top || y > bot {
+				return false
+			}
+			if y >= top+headH {
+				return math.Abs(x-x0) <= half*SortPairShaft
+			}
+			return math.Abs(x-x0) <= half*(y-top)/headH
+		})
+	}
+	return encode(p)
+}
+
+// Размер маленьких стрелок в долях клетки: отступ сверху и снизу, полуширина
+// наконечника, расстояние каждой от середины знака; древко — доля полуширины.
+// Пробные.
+const (
+	SortPairTop   = 0.25
+	SortPairHalf  = 0.4
+	SortPairGap   = 0.46
+	SortPairShaft = 0.32
+)
+
+// LineCross — пересечение горизонтальной линии цвета line с вертикальной
+// другого цвета, bar, картинкой на одну клетку w×h пикселей (PNG); up и down —
+// куда идёт вертикальная. Картинкой — потому что у знака ┼ цвет один на обе.
+// Место и толщина — как у линий, которые рисует сам kitty.
+func LineCross(w, h int, line, bar color.Color, up, down bool) []byte {
+	p := NewPicture(w, h)
+	t := lineThick(h)
+	x, y := w/2-t/2, h/2-t/2
+	rect := func(x0, y0, x1, y1 int, c color.Color) {
+		p.Fill(float64(x0), float64(y0), float64(x1), float64(y1), c, func(px, py float64) float64 {
+			if px > float64(x0) && px < float64(x1) && py > float64(y0) && py < float64(y1) {
+				return 1
+			}
+			return 0
+		})
+	}
+	if up {
+		rect(x, 0, x+t, y, bar)
+	}
+	if down {
+		rect(x, y+t, x+t, h, bar)
+	}
+	rect(0, y, w, y+t, line)
+	return encode(p)
+}
+
+// lineThick — толщина линий рамки в пикселях у клетки высотой h. Kitty берёт её
+// от плотности экрана, а программе она неизвестна: на обычном экране — 2, на
+// экране двойной плотности (клетка высокая) — 3.
+func lineThick(h int) int {
+	if h >= 44 {
+		return 3
+	}
+	return 2
+}
+
 // FoldMark — знак папки в дереве картинкой на две клетки w×h пикселей
 // (PNG, 2w×h): сплошной треугольник, как GlyphFolded/GlyphUnfolded, но
 // больше — вправо у свёрнутой, вниз (open) у раскрытой. Картинкой — потому
