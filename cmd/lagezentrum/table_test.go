@@ -387,3 +387,22 @@ func firstMsg(cmd tea.Cmd) tea.Msg {
 	}
 	return msg
 }
+
+// Линия под строкой — подчёркивание: строк на экране столько же; у нижней строки
+// окна её нет, там рамка.
+func TestTableLines(t *testing.T) {
+	for _, h := range []int{30, tableHead + 5} { // во втором окне нижняя строка — у рамки
+		m := shelf(t, 130, h)
+		l := m.layout()
+		tb, rows := m.shownTable(), m.tableRows(m.st, l)
+		if len(tb.rows) < 2 {
+			t.Fatal(len(tb.rows))
+		}
+		for i, r := range rows {
+			lined := strings.Contains(r, "\x1b[4;") || strings.Contains(r, "\x1b[4m") || strings.Contains(r, ";4;")
+			if want := i >= tableHead && i < tableHead+len(tb.rows) && i < l.h-1; lined != want {
+				t.Errorf("окно %d, строка %d из %d: линия %v\n%q", h, i, l.h, lined, r)
+			}
+		}
+	}
+}

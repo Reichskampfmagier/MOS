@@ -12,7 +12,8 @@ import (
 	"magicos/internal/theme"
 )
 
-// Вид таблицы: заголовок, линия, строки. Между столбцами — линии тусклее рамки.
+// Вид таблицы: заголовок, линия, строки. Между столбцами и строками — линии
+// тусклее рамки. Линия под строкой — подчёркивание: места она не занимает.
 // Имя заметки ярче остального, имя записи внутри базы —
 // нет: у неё нет файла.
 
@@ -82,7 +83,8 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 		}
 	}
 	for i := t.top; i < t.count() && len(rows) < l.h; i++ {
-		rows = append(rows, t.line(st, spans, w, i, m.focus == focusEditor && i == t.row))
+		under := len(rows) < l.h-1 // у нижней строки окна линия — сама рамка
+		rows = append(rows, t.line(st, spans, w, i, m.focus == focusEditor && i == t.row, under))
 	}
 	return m.cellOverlay(st, t, l, fitRows(rows, w, l.h))
 }
@@ -213,9 +215,15 @@ func (t *table) place(s string, at tableSpan) string {
 }
 
 // line — строка таблицы. Строка курсора — на тусклом фоне, его ячейка — на
-// фоне поярче.
-func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor bool) string {
+// фоне поярче. under — под ней линия.
+func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under bool) string {
 	var b strings.Builder
+	lined := func(s lipgloss.Style) lipgloss.Style {
+		if under {
+			s = s.Underline(true).UnderlineColor(st.Shade(st.Line))
+		}
+		return s
+	}
 	used := 0
 	var r database.Row // строка новой записи пуста
 	if i < len(t.rows) {
@@ -227,7 +235,7 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor bool) 
 			if cursor {
 				sep = sep.Background(st.Tint[theme.Inactive])
 			}
-			b.WriteString(sep.Render("│"))
+			b.WriteString(lined(sep).Render("│"))
 			used++
 		}
 		text, odd := "", false
@@ -247,14 +255,14 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor bool) 
 				style = st.Selected.Background(st.MarkBg[theme.Inactive])
 			}
 		}
-		b.WriteString(style.Render(t.place(text, s)))
+		b.WriteString(lined(style).Render(t.place(text, s)))
 		used += s.w
 	}
 	rest := lipgloss.NewStyle()
 	if cursor {
 		rest = rest.Background(st.Tint[theme.Inactive])
 	}
-	return b.String() + rest.Render(strings.Repeat(" ", max(w-used, 0)))
+	return b.String() + lined(rest).Render(strings.Repeat(" ", max(w-used, 0)))
 }
 
 // tableItems — подписи нижней линии: файл, вид, сколько строк видно из всех.
