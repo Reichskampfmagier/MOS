@@ -113,6 +113,20 @@ func (m model) frame(st theme.Styles, l layout) string {
 			}
 		}
 	}
+	var side []string
+	if l.open { // боковое меню: рядом с таблицей или поверх её края (side.go)
+		side = m.sideRows(st, l)
+		left := l.sideX - 1 - l.editX
+		if l.tree {
+			left += l.treeW + 1
+		}
+		cut := func(s, j, line string) string { return ansi.Truncate(s, left, "") + joint(st, j) + line }
+		top = cut(top, "┬", title(st, "table", m.focus == focusSide, l.sideW))
+		bottom = cut(bottom, "┴", st.FrameLine(l.sideW))
+		for i := range edit {
+			edit[i] = ansi.Truncate(edit[i], l.sideX-1-l.editX, "")
+		}
+	}
 	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")
 	bar := func(i int, s, cross string) string {
 		if i == rule {
@@ -128,6 +142,10 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 		if l.tree {
 			b.WriteString(tree[i] + bar(i, m.borderBar(st), "├"))
+		}
+		if l.open {
+			b.WriteString(edit[i] + bar(i, m.sideBar(st), "┤") + side[i] + joint(st, "│") + "\n")
+			continue
 		}
 		b.WriteString(edit[i] + bar(i, joint(st, "│"), "┤") + "\n")
 	}

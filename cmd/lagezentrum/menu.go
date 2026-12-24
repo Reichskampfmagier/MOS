@@ -10,14 +10,14 @@ import (
 )
 
 // Меню Alt+V — какие панели видны, как меню V в map: ↑↓ — выбрать пункт,
-// Enter — переключить выбранный, стрелка пункта — сразу (← — дерево, →
-// достанется правой панели, когда она появится). Меню после выбора не
+// Enter — переключить выбранный, стрелка пункта — сразу (← — дерево, → — боковое
+// меню таблицы, side.go). Меню после выбора не
 // закрывается: результат виден сразу; закрывает Esc или Backspace.
 
 // panelItem — пункт меню: стрелка, которая его переключает, и имя.
 type panelItem struct{ key, arrow, name string }
 
-var panelItems = []panelItem{{"left", "←", "files"}}
+var panelItems = []panelItem{{"left", "←", "files"}, {"right", "→", "table"}}
 
 // menuKey — клавиша при открытом меню.
 func (m model) menuKey(k string) (model, tea.Cmd) {
@@ -43,7 +43,11 @@ func (m model) menuKey(k string) (model, tea.Cmd) {
 // togglePanel — спрятать или показать панель пункта i; выбор запоминается.
 func (m model) togglePanel(i int) (model, tea.Cmd) {
 	m.menuSel = i
-	m.set.HideTree = !m.set.HideTree
+	if i == 0 {
+		m.set.HideTree = !m.set.HideTree
+	} else {
+		m.set.HideSide = !m.set.HideSide
+	}
 	m.fixFocus()
 	return m, m.save()
 }
@@ -69,9 +73,13 @@ func (m model) menuBox(st theme.Styles) []string {
 	lines := make([]string, len(panelItems))
 	inner := 0
 	for i, it := range panelItems {
-		on := !m.set.HideTree
-		note := ""
-		if on && !l.tree {
+		on, note := !m.set.HideTree, ""
+		switch {
+		case i == 1:
+			if on = !m.set.HideSide; on && !l.side {
+				note = "in databases"
+			}
+		case on && !l.tree:
 			note = "no room"
 		}
 		lines[i] = m.menuLine(st, it, on, note, i == m.menuSel)

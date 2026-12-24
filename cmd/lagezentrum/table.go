@@ -26,6 +26,7 @@ type table struct {
 	db    database.Database
 	notes []database.Note
 	view  int
+	name  string // имя вида: номера сдвигаются
 
 	// Собранное из них (build). Столбец 0 — имя, дальше — fields.
 	fields []database.Field
@@ -45,6 +46,8 @@ type table struct {
 	drag  int        // тянут правую границу столбца drag-1; 0 — нет
 	dragW int        // её ширина сейчас и до того
 	was   int
+
+	side sideState // боковое меню (side.go)
 
 	log     tableLog // история правок (tableedit.go)
 	pending int      // сколько правок ещё пишется
@@ -88,12 +91,21 @@ func (t *table) fail(err error) {
 	t.ready, t.err, t.text, t.dirty = true, safeName(err.Error()), "", false
 	t.rows, t.total, t.fields, t.widths = nil, 0, nil, nil
 	t.field, t.ask, t.drag = nil, "", 0
+	t.side.close()
 }
 
 // build — строки, столбцы и их ширина для вида t.view.
 func (t *table) build() {
 	t.ready, t.err = true, ""
-	t.view = min(t.view, len(t.db.Views)-1)
+	if i, err := t.db.FindView(t.name); err == nil {
+		t.view = i
+	}
+	t.view = min(t.view, len(t.db.Views)-1) // вида больше нет — тот, что на его месте
+	t.name = t.db.Views[t.view].Name
+	col := "" // курсор остаётся в своём столбце
+	if t.col > 0 && t.col <= len(t.fields) {
+		col = t.fields[t.col-1].Name
+	}
 	t.rows, t.total = t.db.Rows(t.view, t.notes, t.shownAlways()...)
 	t.fields, t.kinds, t.widths = nil, nil, []int{ansi.StringWidth(nameTitle)}
 	for _, f := range t.db.Fields(t.view) {
@@ -102,6 +114,9 @@ func (t *table) build() {
 			t.kinds = append(t.kinds, t.db.KindOf(f.Name))
 			t.widths = append(t.widths, ansi.StringWidth(fieldTitle(f.Name)))
 		}
+	}
+	if c := t.column(col); c > 0 {
+		t.col = c
 	}
 	for _, l := range t.db.Views[t.view].Sort { // место под стрелку
 		if i := t.column(l.Field); i >= 0 {
@@ -130,6 +145,7 @@ func (t *table) build() {
 		t.widths[t.drag-1] = t.dragW
 	}
 	t.checkField()
+	t.checkSide()
 	if t.adding() {
 		t.row = len(t.rows)
 	} else if i := t.rowAt(t.key); i >= 0 {
@@ -319,7 +335,7 @@ func (m model) tableOpen(t *table) (model, tea.Cmd) {
 // tableAt — ячейка под мышью; ok — мышь над строкой таблицы.
 func (m model) tableAt(x, y int) (row, col int, ok bool) {
 	t, l := m.shownTable(), m.layout()
-	if t == nil || l.small || m.menu || m.help || x < l.editX || x >= l.editX+l.editW || y < 1+tableHead || y > l.h {
+	if t == nil || l.small || l.inSide(x) || m.menu || m.help || x < l.editX || x >= l.editX+l.editW || y < 1+tableHead || y > l.h {
 		return 0, 0, false
 	}
 	row = t.top + y - 1 - tableHead
@@ -342,7 +358,7 @@ const (
 // только в write: ширина записана в базе.
 func (m model) tableEdge(x, y int) (col, w int, ok bool) {
 	t, l := m.drawnTable(), m.layout()
-	if t == nil || l.small || m.menu || !m.set.Write || y < 1 || y > l.h || y >= 1+tableHead+max(len(t.rows)-t.top, 0) {
+	if t == nil || l.inSide(x) || l.small || m.menu || !m.set.Write || y < 1 || y > l.h || y >= 1+tableHead+max(len(t.rows)-t.top, 0) {
 		return 0, 0, false
 	}
 	for _, s := range t.spans(l.editW) {
@@ -377,7 +393,7 @@ func (m model) dropEdge(t *table) (model, tea.Cmd) {
 		return m, nil
 	}
 	view := t.db.Views[t.view].Name
-	return m.tableDo(t, tableOp{key: t.key, field: field, change: func(db *database.Database) error {
+	return m.tableDo(t, tableOp{key: t.key, field: field, view: view, change: func(db *database.Database) error {
 		return db.SetWidth(db.ViewAt(view), field, w)
 	}})
 }

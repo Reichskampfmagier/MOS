@@ -1,0 +1,1065 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"magicos/internal/database"
+	"magicos/internal/theme"
+)
+
+// Боковое меню таблицы: справа от неё, разделы столбиком, раскрываются как папки.
+//
+//	▾ views             наборы настроек: у каждого свои столбцы и сортировка
+//	    ● reading
+//	    + add
+//	▾ sort              уровни по порядку
+//	    1 rating  9 → 1
+//	▾ columns           столбцы базы и сведения о файле
+//	  ▸ ● rating
+//
+// Каждое изменение сразу видно в таблице, история отмены у них общая. Выбирают
+// из списка под своей строкой, вводят — прямо в ней: это sideInput. Вид —
+// sideview.go, место на экране — layout.go.
+//
+// В read меню только переключает виды и сворачивает разделы.
+
+// Разделы.
+const (
+	sideViews   = "views"
+	sideSort    = "sort"
+	sideColumns = "columns"
+	sideOptions = "options" // варианты столбца — внутри него
+)
+
+// savedTable — что запоминается о базе данных между запусками (TreeFile).
+type savedTable struct {
+	View string   `json:"view,omitempty"`
+	Open []string `json:"open,omitempty"` // раскрытые разделы
+}
+
+// sideState — меню одной таблицы.
+type sideState struct {
+	open  map[string]bool // раскрытые разделы и столбцы (по ключу строки)
+	cur   string          // ключ строки под курсором
+	at    int             // её номер: строка пропала — курсор остаётся на этом месте
+	top   int             // первая видимая строка
+	ask   bool            // у строки курсора вопрос «delete?»
+	input *sideInput
+}
+
+// newTable — таблица базы данных p: вид и раскрытые разделы — с прошлого раза.
+func (m model) newTable(p string) *table {
+	t := &table{side: sideState{open: map[string]bool{}}}
+	s, ok := m.tree.tables[p]
+	if !ok {
+		s.Open = []string{sideViews, sideSort}
+	}
+	t.name = s.View
+	for _, k := range s.Open {
+		t.side.open[k] = true
+	}
+	return t
+}
+
+// remember — запомнить вид и раскрытые разделы таблицы на экране.
+func (m model) remember(t *table) tea.Cmd {
+	if m.tree.tables == nil {
+		return nil
+	}
+	s := savedTable{View: t.name}
+	for _, k := range []string{sideViews, sideSort, sideColumns} {
+		if t.side.open[k] {
+			s.Open = append(s.Open, k)
+		}
+	}
+	m.tree.tables[m.table()] = s
+	return m.saveTree()
+}
+
+// close — ничего не вводится и не спрашивается.
+func (s *sideState) close() { s.input, s.ask = nil, false }
+
+// ——— Строки ———
+
+type sideKind int
+
+const (
+	rowSection sideKind = iota
+	rowView
+	rowLevel
+	rowColumn
+	rowKind // у столбца: вид, ширина, вариант
+	rowWidth
+	rowOption
+	rowAdd  // «+ add»; name — раздел
+	rowItem // пункт открытого списка
+	rowAsk  // вопрос над ним
+)
+
+// sideRow — строка меню.
+type sideRow struct {
+	kind  sideKind
+	key   string
+	name  string // вид, столбец, вариант или раздел
+	col   string // столбец, внутри которого строка
+	depth int    // раздел — 0, его строки — 1, строки столбца — 2
+	pad   int    // отступ
+	fold  bool   // раскрывается
+	open  bool
+	dot   theme.State // ● или ○ перед именем
+	dots  bool        // он есть
+	text  string
+	value string // справа
+	dim   bool
+	item  int // номер пункта
+}
+
+// sideRows — строки меню вместе с открытым списком. В read строк «+ add» нет.
+func (t *table) sideRows(write bool) []sideRow {
+	if !t.ready || t.err != "" {
+		return nil
+	}
+	var rows []sideRow
+	add := func(r sideRow) {
+		rows = append(rows, r)
+		in := t.side.input
+		if in == nil || in.at != r.key {
+			return
+		}
+		pad := r.pad + 2 + 2*btoi(r.fold)
+		if in.ask != "" {
+			rows = append(rows, sideRow{kind: rowAsk, key: "?", depth: r.depth + 1, pad: pad, text: in.ask})
+		}
+		for i, it := range in.items() {
+			rows = append(rows, sideRow{kind: rowItem, key: fmt.Sprint("?", i), item: i, depth: r.depth + 1, pad: pad, text: it.text(), dots: it.state, dot: onOff(it.on)})
+		}
+	}
+	section := func(name, value string) bool {
+		open := t.side.open[name]
+		if open {
+			value = ""
+		}
+		add(sideRow{kind: rowSection, key: name, name: name, pad: 1, fold: true, open: open, text: name, value: value})
+		return open
+	}
+	plus := func(name, col string, depth, pad int) {
+		if write {
+			text := "+ add"
+			if name == sideOptions {
+				text = "+ option"
+			}
+			add(sideRow{kind: rowAdd, key: "+" + name + col, name: name, col: col, depth: depth, pad: pad, text: text, dim: true})
+		}
+	}
+	v := t.db.Views[t.view]
+	if section(sideViews, v.Name) {
+		for i, x := range t.db.Views {
+			add(sideRow{kind: rowView, key: "v:" + x.Name, name: x.Name, depth: 1, pad: 5, dots: true, dot: onOff(i == t.view), text: x.Name})
+		}
+		plus(sideViews, "", 1, 5)
+	}
+	var by []string
+	for _, l := range v.Sort {
+		by = append(by, fieldTitle(l.Field))
+	}
+	if section(sideSort, orNone(strings.Join(by, ", "))) {
+		for i, l := range v.Sort {
+			add(sideRow{kind: rowLevel, key: "s:" + l.Field, name: l.Field, depth: 1, pad: 5, text: fmt.Sprint(i+1, " ", by[i]), value: orderLabel(t.db.KindOf(l.Field), l.Down)})
+		}
+		plus(sideSort, "", 1, 5)
+	}
+	fields := t.db.Fields(t.view)
+	if !section(sideColumns, fmt.Sprintf("%d / %d", len(t.fields)+1, len(fields)+1)) {
+		return rows
+	}
+	column := func(name string, shown bool, width int) {
+		key := "c:" + name
+		open := t.side.open[key]
+		add(sideRow{kind: rowColumn, key: key, name: name, depth: 1, pad: 3, fold: true, open: open, dots: true, dot: onOff(shown), text: fieldTitle(name)})
+		if !open {
+			return
+		}
+		kind, own := t.db.KindOf(name), !strings.HasPrefix(name, database.FilePrefix)
+		if own {
+			add(sideRow{kind: rowKind, key: "k:" + name, col: name, depth: 2, pad: 7, text: "kind", value: string(kind)})
+		}
+		w := "auto"
+		if width > 0 {
+			w = strconv.Itoa(width)
+		}
+		add(sideRow{kind: rowWidth, key: "w:" + name, col: name, depth: 2, pad: 7, text: "width", value: w})
+		if own && (kind == database.Choice || kind == database.Multi) {
+			for _, c := range t.db.Columns {
+				if c.Name == name {
+					for _, o := range c.Options {
+						add(sideRow{kind: rowOption, key: "o:" + name + "\x00" + o, name: o, col: name, depth: 2, pad: 7, text: o})
+					}
+				}
+			}
+			plus(sideOptions, name, 2, 7)
+		}
+	}
+	column(database.FileName, true, v.NameWidth)
+	for _, f := range fields {
+		column(f.Name, !f.Hidden, f.Width)
+	}
+	plus(sideColumns, "", 1, 5)
+	return rows
+}
+
+func onOff(on bool) theme.State {
+	if on {
+		return theme.Active
+	}
+	return theme.Inactive
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}
+
+// orderLabel — куда идёт сортировка по значениям вида k.
+func orderLabel(k database.Kind, down bool) string {
+	a, b := "a", "z"
+	switch k {
+	case database.Number:
+		a, b = "1", "9"
+	case database.Date:
+		a, b = "old", "new"
+	case database.Check:
+		a, b = theme.Glyph(theme.Inactive), theme.Glyph(theme.Active)
+	}
+	if down {
+		a, b = b, a
+	}
+	return a + " → " + b
+}
+
+// index — строка под курсором; её больше нет — та, что на её месте.
+func (s *sideState) index(rows []sideRow) int {
+	if i := slices.IndexFunc(rows, func(r sideRow) bool { return r.key == s.cur }); i >= 0 {
+		return i
+	}
+	return max(min(s.at, len(rows)-1), 0)
+}
+
+// moveTo — курсор на строку i (в пределах).
+func (s *sideState) moveTo(rows []sideRow, i int) {
+	if len(rows) > 0 {
+		s.at = max(min(i, len(rows)-1), 0)
+		s.cur = rows[s.at].key
+	}
+}
+
+// fit — курсор на своей строке и виден в меню высотой h; пока вводят — видна
+// строка ввода, а в списке — выбранный пункт.
+func (s *sideState) fit(rows []sideRow, h int) {
+	s.moveTo(rows, s.index(rows))
+	from, to := s.at, s.at
+	if in := s.input; in != nil {
+		from = max(slices.IndexFunc(rows, func(r sideRow) bool { return r.key == in.at }), 0)
+		to = from + btoi(in.ask != "") + max(in.sel, 0) + 1
+		to = min(to, len(rows)-1)
+		if to-from >= h {
+			from = to
+		}
+	}
+	s.top = max(min(s.top, from, len(rows)-h), to-h+1, 0)
+}
+
+// checkSide — строка, у которой вводят или спрашивают, пропала — ввод закрыть.
+func (t *table) checkSide() {
+	s := &t.side
+	if s.input == nil && !s.ask {
+		return
+	}
+	rows := t.sideRows(true)
+	has := func(key string) bool { return slices.ContainsFunc(rows, func(r sideRow) bool { return r.key == key }) }
+	if s.input != nil && !has(s.input.at) || s.ask && !has(s.cur) {
+		s.close()
+	}
+}
+
+// ——— Клавиши ———
+
+// sideKey — клавиша в меню.
+func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
+	s := &t.side
+	if k == "esc" || k == "backspace" {
+		if s.ask {
+			s.ask = false
+		} else {
+			m.focus = focusEditor
+		}
+		return m, nil
+	}
+	rows := t.sideRows(m.set.Write)
+	if len(rows) == 0 {
+		return m, nil
+	}
+	i := s.index(rows)
+	r := rows[i]
+	if s.ask {
+		if k == "alt+x" {
+			return m, nil // повторное нажатие ничего не меняет
+		}
+		s.ask = false
+		if k == "enter" {
+			return m.sideDelete(t, r)
+		}
+		return m, nil // любая другая клавиша только снимает вопрос
+	}
+	page := max(m.layout().h-1, 1)
+	switch k {
+	case "up":
+		s.moveTo(rows, i-1)
+	case "down":
+		s.moveTo(rows, i+1)
+	case "ctrl+up":
+		s.moveTo(rows, i-TreeJump)
+	case "ctrl+down":
+		s.moveTo(rows, i+TreeJump)
+	case "shift+up", "home":
+		s.moveTo(rows, 0)
+	case "shift+down", "end":
+		s.moveTo(rows, len(rows)-1)
+	case "pgup":
+		s.moveTo(rows, i-page)
+	case "pgdown":
+		s.moveTo(rows, i+page)
+	case "left":
+		if r.fold && r.open {
+			return m.sideFold(t, r.key, false)
+		}
+		for i > 0 && rows[i].depth >= r.depth && r.depth > 0 { // к строке, внутри которой она
+			i--
+		}
+		s.moveTo(rows, i)
+	case "right":
+		if r.fold && !r.open {
+			return m.sideFold(t, r.key, true)
+		}
+	case "enter":
+		return m.sideEnter(t, r)
+	}
+	if !m.set.Write {
+		return m, nil
+	}
+	switch k {
+	case "ctrl+a":
+		return m.sideAdd(t, r)
+	case "ctrl+n":
+		return m.sideRename(t, r)
+	case "alt+x":
+		return m.sideAsk(t, r)
+	case "alt+up":
+		return m.sideMove(t, r, -1)
+	case "alt+down":
+		return m.sideMove(t, r, 1)
+	case "ctrl+z":
+		return m.tableDo(t, tableOp{back: true})
+	case "ctrl+shift+z":
+		return m.tableDo(t, tableOp{again: true})
+	}
+	return m, nil
+}
+
+// sideFold — раскрыть строку или свернуть.
+func (m model) sideFold(t *table, key string, open bool) (model, tea.Cmd) {
+	t.side.open[key] = open
+	return m, m.remember(t)
+}
+
+// sideEnter — главное действие строки.
+func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
+	switch r.kind {
+	case rowSection:
+		return m.sideFold(t, r.key, !r.open)
+	case rowView:
+		return m.showView(t, r.name)
+	}
+	if !m.set.Write {
+		return m, nil
+	}
+	switch r.kind {
+	case rowLevel:
+		down := false
+		for _, l := range t.db.Views[t.view].Sort {
+			down = down || l.Field == r.name && !l.Down
+		}
+		return m.viewDo(t, func(db *database.Database, i int) error { return db.SetLevel(i, r.name, down) })
+	case rowColumn:
+		if r.name == database.FileName {
+			return m, nil // имя видно всегда
+		}
+		show := r.dot != theme.Active
+		return m.viewDo(t, func(db *database.Database, i int) error { return db.ShowField(i, r.name, show) })
+	case rowKind:
+		return m.sideKinds(t, r)
+	case rowWidth:
+		return m.sideWidth(t, r)
+	case rowAdd:
+		return m.sideAdd(t, r)
+	}
+	return m, nil
+}
+
+// showView — таблица показывает другой вид. Созданные строки, что ему не
+// подходят, больше не видны.
+func (m model) showView(t *table, name string) (model, tea.Cmd) {
+	if name == t.name {
+		return m, nil
+	}
+	m.err = ""
+	t.name, t.keep = name, nil
+	t.build()
+	return m, m.remember(t)
+}
+
+// viewDo — изменить вид на экране.
+func (m model) viewDo(t *table, change func(db *database.Database, i int) error) (model, tea.Cmd) {
+	name := t.name
+	return m.tableDo(t, tableOp{key: t.key, view: name, change: func(db *database.Database) error {
+		i, err := db.FindView(name)
+		if err != nil {
+			return err
+		}
+		return change(db, i)
+	}})
+}
+
+// baseDo — изменить общее для всех видов.
+func (m model) baseDo(t *table, change func(db *database.Database) error) (model, tea.Cmd) {
+	return m.tableDo(t, tableOp{key: t.key, change: change})
+}
+
+// try — выйдет ли такая правка; нет — ошибка внизу.
+func (m *model) try(t *table, change func(db *database.Database) error) bool {
+	db := t.db.Clone()
+	if err := change(&db); err != nil {
+		m.err = safeName(err.Error())
+		return false
+	}
+	return true
+}
+
+// sideMove — передвинуть строку среди соседних.
+func (m model) sideMove(t *table, r sideRow, d int) (model, tea.Cmd) {
+	switch r.kind {
+	case rowView:
+		return m.baseDo(t, func(db *database.Database) error { return db.MoveView(r.name, d) })
+	case rowLevel:
+		return m.viewDo(t, func(db *database.Database, i int) error { return db.MoveLevel(i, r.name, d) })
+	case rowColumn:
+		if r.name != database.FileName { // имя всегда первое
+			return m.viewDo(t, func(db *database.Database, i int) error { return db.MoveField(i, r.name, d) })
+		}
+	case rowOption:
+		return m.baseDo(t, func(db *database.Database) error { return db.MoveOption(r.col, r.name, d) })
+	}
+	return m, nil
+}
+
+// sideAsk — Alt+X: вопрос у строки. Столбец, у которого есть свойства в заметках,
+// спрашивает и о них.
+func (m model) sideAsk(t *table, r sideRow) (model, tea.Cmd) {
+	m.err = ""
+	switch {
+	case r.kind == rowView && len(t.db.Views) == 1:
+		m.err = "the only view"
+	case r.kind == rowView, r.kind == rowLevel, r.kind == rowOption:
+		t.side.ask = true
+	case r.kind == rowColumn && !strings.HasPrefix(r.name, database.FilePrefix):
+		notes := t.db.NotesWith(r.name, t.notes)
+		if len(notes) == 0 {
+			t.side.ask = true
+			break
+		}
+		t.side.input = askNotes("delete", r.key, notes, func(m model, in []string) (model, tea.Cmd) {
+			return m.columnDo(t, r.name, "", in)
+		})
+		t.side.input.sel = 0 // спросили не по Enter: он подтверждает
+	}
+	return m, nil
+}
+
+// sideDelete — вопрос подтвердили.
+func (m model) sideDelete(t *table, r sideRow) (model, tea.Cmd) {
+	switch r.kind {
+	case rowView:
+		o := tableOp{key: t.key, view: r.name, change: func(db *database.Database) error {
+			i, err := db.FindView(r.name)
+			if err != nil {
+				return err
+			}
+			return db.RemoveView(i)
+		}}
+		m, cmd := m.tableDo(t, o)
+		return m, tea.Batch(cmd, m.remember(t))
+	case rowLevel:
+		return m.viewDo(t, func(db *database.Database, i int) error { return db.RemoveLevel(i, r.name) })
+	case rowOption:
+		return m.baseDo(t, func(db *database.Database) error { return db.RemoveOption(r.col, r.name) })
+	case rowColumn:
+		return m.columnDo(t, r.name, "", nil)
+	}
+	return m, nil
+}
+
+// columnDo — столбец from теперь зовётся to, "" — удалён; то же — со свойством в
+// заметках notes.
+func (m model) columnDo(t *table, from, to string, notes []string) (model, tea.Cmd) {
+	if to != "" {
+		t.side.open["c:"+to] = t.side.open["c:"+from]
+		t.side.cur = "c:" + to
+	}
+	return m.tableDo(t, tableOp{key: t.key, notes: notes, from: from, to: to, kind: t.db.KindOf(from), change: func(db *database.Database) error {
+		if to == "" {
+			return db.RemoveColumn(from, len(notes) > 0)
+		}
+		return db.RenameColumn(from, to, len(notes) > 0)
+	}})
+}
+
+// ——— Ввод ———
+
+// sideItem — пункт списка.
+type sideItem struct {
+	letter string // срабатывает сразу
+	name   string // что выбрано
+	label  string // как показать; "" — name
+	state  bool   // с ● или ○
+	on     bool
+}
+
+func (it sideItem) text() string {
+	s := it.label
+	if s == "" {
+		s = it.name
+	}
+	if it.letter != "" {
+		s = it.letter + " " + s
+	}
+	return s
+}
+
+// sideInput — что вводят у строки at: текст, пункт списка или и то и другое —
+// тогда набранное сужает список.
+type sideInput struct {
+	at     string
+	ask    string // вопрос над списком
+	typing bool   // есть поле
+	field  cellField
+	list   []sideItem
+	sel    int    // -1 — не выбрано: Enter берёт набранное
+	back   string // где был курсор: Esc вернёт
+
+	// done — Enter; false — не подошло, ввод остаётся открытым.
+	done func(m model, text, pick string) (model, tea.Cmd, bool)
+}
+
+// items — пункты, подходящие набранному.
+func (in *sideInput) items() []sideItem {
+	typed := strings.TrimSpace(string(in.field.text))
+	if !in.typing || typed == "" || typed == in.field.was {
+		return in.list
+	}
+	var out []sideItem
+	for _, it := range in.list {
+		if strings.Contains(strings.ToLower(it.text()), strings.ToLower(typed)) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// openInput — начать ввод.
+func (m *model) openInput(t *table, in *sideInput) tea.Cmd {
+	m.err = ""
+	in.field.text = []rune(in.field.was)
+	in.field.pos, in.field.picked = len(in.field.text), time.Now()
+	in.back = t.side.cur
+	t.side.cur, t.side.input = in.at, in
+	return m.startTick()
+}
+
+// sideInput — таблица, в меню которой что-то вводят; nil — нет.
+func (m model) sideInput() *table {
+	if t := m.shownTable(); m.open && m.focus == focusSide && t != nil && t.side.input != nil {
+		return t
+	}
+	return nil
+}
+
+// sideInputKey — клавиша, пока вводят. Остальные сочетания ждут.
+func (m model) sideInputKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
+	in := t.side.input
+	items := in.items()
+	switch k {
+	case "esc":
+		m.err = ""
+		t.side.cur = in.back
+		t.side.close()
+		return m, nil
+	case "up", "down":
+		if n := len(items); n > 0 {
+			if in.sel += map[string]int{"up": -1, "down": 1}[k]; in.sel >= n {
+				in.sel = 0
+			} else if in.sel < 0 {
+				in.sel = n - 1
+			}
+		}
+		return m, nil
+	case "enter":
+		if msg.IsRepeat || in.ask != "" && in.sel < 0 { // вопрос после Enter ещё одним не подтвердить
+			return m, nil
+		}
+		return m.sideDone(t, in, in.sel)
+	}
+	if !in.typing {
+		if k == "backspace" {
+			t.side.cur = in.back
+			t.side.close()
+			return m, nil
+		}
+		for i, it := range items {
+			if it.letter != "" && it.letter == k {
+				return m.sideDone(t, in, i)
+			}
+		}
+		return m, nil
+	}
+	f := &in.field
+	switch k {
+	case "home":
+		f.pos, f.picked = 0, time.Now()
+	case "end":
+		f.pos, f.picked = len(f.text), time.Now()
+	case "ctrl+c":
+		return m, copyText(string(f.text))
+	case "ctrl+v":
+		return m, func() tea.Msg {
+			text, err := clipPaste()
+			if err != nil {
+				return clipErrMsg{err}
+			}
+			return sidePasteMsg{in, text}
+		}
+	default:
+		if text, pos, ok := theme.EditCaret(msg, f.text, f.pos, CellMax); ok {
+			if string(text) != string(f.text) {
+				m.err = ""
+				in.typed(text)
+			}
+			f.pos, f.picked = pos, time.Now()
+		}
+	}
+	return m, nil
+}
+
+// typed — новый текст в поле: в списке снова ничего не выбрано, а где брать можно
+// только из него — выбран первый.
+func (in *sideInput) typed(text []rune) {
+	in.field.text = text
+	in.sel = min(in.sel, 0)
+}
+
+// sideDone — выбрано: пункт i либо, если он -1, набранное.
+func (m model) sideDone(t *table, in *sideInput, i int) (model, tea.Cmd) {
+	pick := ""
+	if items := in.items(); i >= 0 && i < len(items) {
+		pick = items[i].name
+	}
+	m.err = ""
+	m, cmd, ok := in.done(m, strings.TrimSpace(string(in.field.text)), pick)
+	if ok && t.side.input == in { // иначе открыт уже следующий шаг
+		t.side.close()
+	}
+	return m, tea.Batch(cmd, m.startTick())
+}
+
+// sidePasteMsg — вставить text в поле in.
+type sidePasteMsg struct {
+	in   *sideInput
+	text string
+}
+
+func (m model) sidePaste(p sidePasteMsg) (model, tea.Cmd) {
+	t := m.shownTable()
+	if t == nil || p.in == nil || t.side.input != p.in || !p.in.typing {
+		return m, nil
+	}
+	f := &p.in.field
+	add := []rune(strings.Join(strings.Fields(p.text), " "))
+	add = add[:min(len(add), max(CellMax-len(f.text), 0))]
+	p.in.typed(slices.Insert(slices.Clone(f.text), f.pos, add...))
+	f.pos, f.picked = f.pos+len(add), time.Now()
+	m.err = ""
+	return m, nil
+}
+
+// askNotes — вопрос «rename in 12 notes?»: и там тоже или только в базе.
+func askNotes(what, at string, notes []string, do func(m model, notes []string) (model, tea.Cmd)) *sideInput {
+	word := "notes"
+	if len(notes) == 1 {
+		word = "note"
+	}
+	return &sideInput{at: at, back: at, ask: fmt.Sprintf("%s in %d %s?", what, len(notes), word), sel: -1,
+		list: []sideItem{{letter: "y", name: "yes"}, {letter: "o", name: "only here"}},
+		done: func(m model, _, pick string) (model, tea.Cmd, bool) {
+			if pick != "yes" {
+				notes = nil
+			}
+			m, cmd := do(m, notes)
+			return m, cmd, true
+		}}
+}
+
+// sideRename — Ctrl+N: имя вида или столбца — прямо в строке.
+func (m model) sideRename(t *table, r sideRow) (model, tea.Cmd) {
+	in := &sideInput{at: r.key, typing: true, field: cellField{was: r.name}, sel: -1}
+	switch {
+	case r.kind == rowView:
+		in.done = func(m model, name, _ string) (model, tea.Cmd, bool) {
+			if name == "" || name == r.name {
+				return m, nil, true
+			}
+			rename := func(db *database.Database) error {
+				i, err := db.FindView(r.name)
+				if err != nil {
+					return err
+				}
+				return db.RenameView(i, name)
+			}
+			if !m.try(t, rename) {
+				return m, nil, false
+			}
+			t.side.cur = "v:" + name
+			if t.name == r.name {
+				t.name = name
+			}
+			m, cmd := m.tableDo(t, tableOp{key: t.key, change: rename})
+			return m, tea.Batch(cmd, m.remember(t)), true
+		}
+	case r.kind == rowColumn && !strings.HasPrefix(r.name, database.FilePrefix):
+		in.done = func(m model, name, _ string) (model, tea.Cmd, bool) {
+			if name == "" || name == r.name {
+				return m, nil, true
+			}
+			if !m.try(t, func(db *database.Database) error { return db.RenameColumn(r.name, name, false) }) {
+				return m, nil, false
+			}
+			notes := t.db.NotesWith(r.name, t.notes)
+			if len(notes) == 0 {
+				m, cmd := m.columnDo(t, r.name, name, nil)
+				return m, cmd, true
+			}
+			t.side.input = askNotes("rename", r.key, notes, func(m model, in []string) (model, tea.Cmd) {
+				return m.columnDo(t, r.name, name, in)
+			})
+			return m, nil, true
+		}
+	default:
+		return m, nil
+	}
+	return m, m.openInput(t, in)
+}
+
+// sideWidth — ширина столбца числом; пусто — по содержимому.
+func (m model) sideWidth(t *table, r sideRow) (model, tea.Cmd) {
+	was := r.value
+	if was == "auto" {
+		was = ""
+	}
+	in := &sideInput{at: r.key, typing: true, field: cellField{was: was}, sel: -1}
+	in.done = func(m model, text, _ string) (model, tea.Cmd, bool) {
+		w := 0
+		if text != "" && text != "auto" {
+			var err error
+			if w, err = strconv.Atoi(text); err != nil || w < ColMin || w > ColMax {
+				m.err = fmt.Sprintf("%d to %d", ColMin, ColMax)
+				return m, nil, false
+			}
+		}
+		if text == was {
+			return m, nil, true
+		}
+		m, cmd := m.viewDo(t, func(db *database.Database, i int) error { return db.SetWidth(i, r.col, w) })
+		return m, cmd, true
+	}
+	return m, m.openInput(t, in)
+}
+
+// kindItems — виды столбца списком; now — нынешний.
+func kindItems(now database.Kind) (list []sideItem, sel int) {
+	for i, k := range database.Kinds {
+		if k == now {
+			sel = i
+		}
+		list = append(list, sideItem{name: string(k), state: true, on: k == now})
+	}
+	return list, sel
+}
+
+// sideKinds — выбрать вид столбца.
+func (m model) sideKinds(t *table, r sideRow) (model, tea.Cmd) {
+	now := t.db.KindOf(r.col)
+	list, sel := kindItems(now)
+	return m, m.openInput(t, &sideInput{at: r.key, list: list, sel: sel, done: func(m model, _, pick string) (model, tea.Cmd, bool) {
+		if pick == string(now) {
+			return m, nil, true
+		}
+		m, cmd := m.baseDo(t, func(db *database.Database) error { return db.SetKind(r.col, database.Kind(pick)) })
+		return m, cmd, true
+	}})
+}
+
+// sideAdd — Ctrl+A или «+ add»: ещё один вид, уровень, столбец или вариант — в
+// раздел строки r.
+func (m model) sideAdd(t *table, r sideRow) (model, tea.Cmd) {
+	where, col := sideColumns, ""
+	switch r.kind {
+	case rowSection:
+		where = r.name
+	case rowView:
+		where = sideViews
+	case rowLevel:
+		where = sideSort
+	case rowOption:
+		where, col = sideOptions, r.col
+	case rowAdd:
+		where, col = r.name, r.col
+	}
+	if where != sideOptions {
+		t.side.open[where] = true
+	}
+	in := &sideInput{at: "+" + where + col, typing: true, sel: -1}
+	switch where {
+	case sideViews:
+		in.done = func(m model, name, _ string) (model, tea.Cmd, bool) {
+			from := t.name
+			add := func(db *database.Database) error {
+				i, err := db.FindView(from)
+				if err == nil {
+					_, err = db.AddView(name, i)
+				}
+				return err
+			}
+			if name == "" {
+				return m, nil, true
+			}
+			if !m.try(t, add) {
+				return m, nil, false
+			}
+			m, cmd := m.tableDo(t, tableOp{key: t.key, view: from, change: add})
+			t.side.cur = "v:" + name
+			m, saved := m.showView(t, name)
+			return m, tea.Batch(cmd, saved), true
+		}
+	case sideSort:
+		fields := append([]database.Field{{Name: database.FileName}}, t.db.Fields(t.view)...)
+		for _, f := range fields {
+			if !slices.ContainsFunc(t.db.Views[t.view].Sort, func(l database.Level) bool { return l.Field == f.Name }) {
+				in.list = append(in.list, sideItem{name: f.Name, label: fieldTitle(f.Name)})
+			}
+		}
+		if len(in.list) == 0 {
+			m.err = "sorted by every column"
+			return m, nil
+		}
+		in.sel = 0
+		in.done = func(m model, _, field string) (model, tea.Cmd, bool) {
+			if field == "" {
+				m.err = "no such column"
+				return m, nil, false
+			}
+			t.side.cur = "s:" + field
+			m, cmd := m.viewDo(t, func(db *database.Database, i int) error { return db.AddLevel(i, field) })
+			return m, cmd, true
+		}
+	case sideOptions:
+		in.done = func(m model, name, _ string) (model, tea.Cmd, bool) {
+			if name == "" {
+				return m, nil, true
+			}
+			m, cmd := m.baseDo(t, func(db *database.Database) error { return db.AddOption(col, name) })
+			return m, cmd, true
+		}
+	case sideColumns:
+		m.addColumn(t, in)
+	}
+	return m, m.openInput(t, in)
+}
+
+// addColumn — новый столбец: имя — новое или свойство, которое у заметок уже
+// есть, — и вид.
+func (m model) addColumn(t *table, in *sideInput) {
+	loose, kinds := t.db.Loose(t.notes)
+	for _, p := range loose {
+		in.list = append(in.list, sideItem{name: p, label: safeName(p)})
+	}
+	in.done = func(m model, name, pick string) (model, tea.Cmd, bool) {
+		if pick != "" {
+			name = pick
+		}
+		if name == "" {
+			return m, nil, true
+		}
+		add := func(k database.Kind) func(db *database.Database, i int) error {
+			return func(db *database.Database, i int) error {
+				return db.AddColumn(database.Column{Name: name, Kind: k}, i)
+			}
+		}
+		if !m.try(t, func(db *database.Database) error { return add(database.Text)(db, 0) }) {
+			return m, nil, false
+		}
+		kind := database.Text
+		if k, ok := kinds[name]; ok {
+			kind = k
+		}
+		list, sel := kindItems("")
+		sel = max(slices.Index(database.Kinds, kind), sel)
+		t.side.input = &sideInput{at: in.at, back: in.back, ask: safeName(name), list: list, sel: sel, done: func(m model, _, pick string) (model, tea.Cmd, bool) {
+			t.side.cur = "c:" + name
+			m, cmd := m.viewDo(t, add(database.Kind(pick)))
+			return m, cmd, true
+		}}
+		return m, nil, true
+	}
+}
+
+// ——— Мышь ———
+
+// sideAt — строка меню под мышью.
+func (m model) sideAt(t *table, x, y int) (r sideRow, i int, ok bool) {
+	l := m.layout()
+	if !l.open || m.menu || m.help || x < l.sideX || x >= l.sideX+l.sideW || y < 1 || y > l.h {
+		return r, 0, false
+	}
+	rows := t.sideRows(m.set.Write)
+	if i = t.side.top + y - 1; i >= len(rows) {
+		return r, 0, false
+	}
+	return rows[i], i, true
+}
+
+// sideClick — щелчок в меню: как Enter; по треугольнику столбца — раскрыть.
+func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
+	t := m.shownTable()
+	if t == nil {
+		return m, nil
+	}
+	t.side.ask = false
+	r, i, ok := m.sideAt(t, ms.X, ms.Y)
+	if !ok {
+		return m, nil
+	}
+	t.side.moveTo(t.sideRows(m.set.Write), i)
+	if x := ms.X - m.layout().sideX - r.pad; r.kind == rowColumn && x >= 0 && x < 2 {
+		return m.sideFold(t, r.key, !r.open)
+	}
+	return m.sideEnter(t, r)
+}
+
+// sideInputClick — щелчок, пока вводят: по пункту — выбрать, по остальному меню —
+// ничего; done — false: мимо меню.
+func (m model) sideInputClick(t *table, ms tea.Mouse) (model, tea.Cmd, bool) {
+	if !m.layout().inSide(ms.X) {
+		return m, nil, false
+	}
+	if r, _, ok := m.sideAt(t, ms.X, ms.Y); ok && r.kind == rowItem {
+		m, cmd := m.sideDone(t, t.side.input, r.item)
+		return m, cmd, true
+	}
+	return m, nil, true
+}
+
+// sideHover — мышь над меню: курсор на строке под ней.
+func (m model) sideHover(x, y int) {
+	t := m.shownTable()
+	if m.focus != focusSide || t == nil || t.side.ask || y == m.mouseY {
+		return
+	}
+	if _, i, ok := m.sideAt(t, x, y); ok {
+		t.side.moveTo(t.sideRows(m.set.Write), i)
+	}
+}
+
+// sideInputHover — мышь над открытым списком: выбран пункт под ней.
+func (m model) sideInputHover(t *table, ms tea.Mouse) {
+	if r, _, ok := m.sideAt(t, ms.X, ms.Y); ok && r.kind == rowItem {
+		t.side.input.sel = r.item
+	}
+}
+
+// sideWheel — колесо листает меню; курсор остаётся в видимом.
+func (m model) sideWheel(t *table, up bool) {
+	s, rows, h := &t.side, t.sideRows(m.set.Write), m.layout().h
+	if s.input != nil || s.ask {
+		return
+	}
+	if s.top += 3; up {
+		s.top -= 6
+	}
+	s.top = max(min(s.top, len(rows)-h), 0)
+	s.moveTo(rows, max(min(s.index(rows), s.top+h-1), s.top))
+}
+
+// ——— Подсказки ———
+
+// sideHints — подсказки меню; own — только они.
+func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
+	s := &t.side
+	switch in := s.input; {
+	case in != nil && in.ask != "" && in.list[0].letter != "":
+		for _, it := range in.list {
+			h = append(h, theme.KeyHint{Key: it.letter, Do: it.name})
+		}
+		return append(h, theme.KeyHint{Key: "esc", Do: "cancel"}), true
+	case in != nil:
+		if len(in.list) > 0 {
+			h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"})
+		}
+		do := "save"
+		if !in.typing {
+			do = "pick"
+		}
+		return append(h, theme.KeyHint{Key: "enter", Do: do}, theme.KeyHint{Key: "esc", Do: "cancel"}), true
+	case s.ask:
+		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
+	}
+	h = []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "←→", Do: "fold"}}
+	rows := t.sideRows(m.set.Write)
+	if len(rows) == 0 {
+		return nil, false
+	}
+	r := rows[s.index(rows)]
+	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowAdd: "add"}[r.kind]
+	if do != "" && (m.set.Write || r.kind <= rowView) {
+		h = append(h, theme.KeyHint{Key: "enter", Do: do})
+	}
+	if m.set.Write {
+		h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "add"})
+		own := !strings.HasPrefix(r.name, database.FilePrefix)
+		if r.kind == rowView || r.kind == rowColumn && own {
+			h = append(h, theme.KeyHint{Key: "ctrl+n", Do: "rename"})
+		}
+		if r.kind == rowView || r.kind == rowLevel || r.kind == rowOption || r.kind == rowColumn {
+			if own || r.kind == rowLevel {
+				h = append(h, theme.KeyHint{Key: "alt+x", Do: "delete"})
+			}
+			h = append(h, theme.KeyHint{Key: "alt+↑↓", Do: "reorder"})
+		}
+		h = append(h, theme.KeyHint{Key: "ctrl+z", Do: "undo"})
+	}
+	return append(h, theme.KeyHint{Key: "esc", Do: "back"}), false
+}

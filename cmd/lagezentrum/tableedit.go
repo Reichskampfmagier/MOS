@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -28,6 +29,10 @@ import (
 // У каждой открытой базы своя история отмены, до закрытия вкладки. Хранится не
 // файл целиком, а что в нём изменилось. Файл с тех пор изменили — отмена его не
 // трогает; у заметки достаточно, чтобы прежним осталось само свойство.
+//
+// Столбец переименовали или удалили вместе со свойством в заметках — это одно
+// действие над многими файлами. С какой-то заметкой не вышло — остальные
+// правятся, внизу «11 of 12 notes».
 
 // jobs — работы по порядку, одна за другой, вне Update.
 type jobs struct {
@@ -61,16 +66,26 @@ func (j *jobs) run() {
 	}
 }
 
-// wait — дождаться всего, что уже в очереди, но не дольше d: выход не теряет
-// правок.
+// wait — дождаться всего, что уже в очереди: выход не теряет правок. Но не
+// дольше d с последнего записанного файла: столбец бывает у тысячи заметок.
 func (j *jobs) wait(d time.Duration) {
 	done := make(chan struct{})
 	j.add(func() { close(done) })
-	select {
-	case <-done:
-	case <-time.After(d):
+	for {
+		was := written.Load()
+		select {
+		case <-done:
+			return
+		case <-time.After(d):
+			if written.Load() == was {
+				return
+			}
+		}
 	}
 }
+
+// written — сколько файлов записали таблицы.
+var written atomic.Int64
 
 var (
 	errChanged   = errors.New("changed since then")
@@ -93,6 +108,8 @@ type textEdit struct {
 	kind     database.Kind
 	was, now database.Value
 	had, has bool // свойство было и есть
+
+	to string // свойство prop теперь зовётся так
 }
 
 // diff — чем b отличается от a.
@@ -114,6 +131,9 @@ func diff(path, a, b string) textEdit {
 func (e textEdit) back() textEdit {
 	e.old, e.new, e.before, e.after = e.new, e.old, e.after, e.before
 	e.was, e.now, e.had, e.has = e.now, e.was, e.has, e.had
+	if e.to != "" {
+		e.prop, e.to = e.to, e.prop
+	}
 	return e
 }
 
@@ -129,7 +149,9 @@ func (e textEdit) apply(text string) (string, error) {
 	p := database.ReadProps(text)
 	v, has := p.Get(e.prop)
 	switch {
-	case p.Err() != nil || has != e.had || !sameValue(v, e.was):
+	case p.Err() == nil && e.to != "" && p.Has(e.prop) && !p.Has(e.to):
+		return database.RenameProp(text, e.prop, e.to)
+	case p.Err() != nil || e.to != "" || has != e.had || !sameValue(v, e.was):
 		return "", errChanged
 	case !e.has:
 		return database.RemoveProp(text, e.prop)
@@ -148,6 +170,8 @@ type tableAction struct {
 	steps      []step
 	at         time.Time // запись журнала
 	undone     bool      // шаги отменены: их записи в журнале нет
+	many       bool      // первая правка — базы, остальные — её заметок: с какой-то не вышло — не беда
+	view       string    // над каким видом
 	key, field string    // ячейка: сюда вернётся курсор
 }
 
@@ -178,7 +202,8 @@ func movedPath(p string, moves [][2]string) string {
 }
 
 // tableOp — действие над таблицей. Либо правка (change — самой базы, note —
-// свойства заметки, бывают обе), либо операция с файлом, либо отмена.
+// свойства заметки, бывают обе; notes — свойства from у многих, теперь оно
+// зовётся to, "" — удалено), либо операция с файлом, либо отмена.
 type tableOp struct {
 	change func(*database.Database) error
 
@@ -186,9 +211,13 @@ type tableOp struct {
 	kind       database.Kind
 	value      database.Value
 
+	notes    []string
+	from, to string
+
 	file opFunc
 
-	back, again bool // отменить, вернуть
+	view        string // над каким видом: отмена его покажет
+	back, again bool   // отменить, вернуть
 
 	key, field string // над какой ячейкой
 }
@@ -199,8 +228,14 @@ type tableDoneMsg struct {
 	t          *table
 	files      treeOpMsg // что стало с файлами
 	key, field string    // отмена: курсор — сюда
+	view       string    // и на этот вид
 	err        error
 }
+
+// partly — с какими-то заметками не вышло.
+type partly struct{ done, all int }
+
+func (p partly) Error() string { return fmt.Sprintf("%d of %d notes", p.done, p.all) }
 
 // run — выполнить действие над базой path.
 func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r tableDoneMsg) {
@@ -224,7 +259,7 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 		switch {
 		case o.back || o.again:
 			r, made = last.revert(base, v)
-			if r.err == nil || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo) { // это уже не отменить никогда
+			if r.err == nil || errors.As(r.err, &partly{}) || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo) { // это уже не отменить никогда
 				*from = (*from)[:len(*from)-1]
 			}
 		case o.file != nil:
@@ -233,6 +268,7 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 			made = tableAction{steps: r.files.steps, at: r.files.at}
 		default:
 			made.edits, r.err = o.write(base, path, v)
+			made.many, made.view = len(o.notes) > 0, o.view
 		}
 		h.follow(r.files.moves)
 		if len(made.edits)+len(made.steps) == 0 {
@@ -240,7 +276,8 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 		}
 		if o.back || o.again {
 			made.key, made.field = movedPath(last.key, r.files.moves), last.field
-			r.key, r.field = made.key, made.field
+			made.view = last.view
+			r.key, r.field, r.view = made.key, made.field, made.view
 			*to = append(*to, made)
 			return r
 		}
@@ -250,7 +287,7 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 		h.undo = h.undo[max(len(h.undo)-JournalMax, 0):]
 		return r
 	}
-	if o.note == "" && o.file == nil && len(last.steps) == 0 && !slices.ContainsFunc(last.edits, func(e textEdit) bool { return e.path != path }) {
+	if o.note == "" && len(o.notes) == 0 && o.file == nil && len(last.steps) == 0 && !slices.ContainsFunc(last.edits, func(e textEdit) bool { return e.path != path }) {
 		return do(nil) // только файл базы: Neovim его не открывает
 	}
 	r, ok := inNvim(ed, down, do)
@@ -300,7 +337,99 @@ func (o tableOp) write(base, path string, v *nvim.Nvim) ([]textEdit, error) {
 		e.was, e.had = database.ReadProps(old).Get(o.prop)
 		list, texts = append(list, e), append(texts, text)
 	}
-	return writeAll(base, path, v, list, texts)
+	if len(o.notes) == 0 {
+		return writeAll(base, path, v, list, texts)
+	}
+	busy, err := busyNotes(base, v)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range o.notes {
+		old, err := readIn(base, p)
+		if err != nil || busy(p) {
+			continue
+		}
+		e := textEdit{prop: o.from, to: o.to}
+		text := old
+		if o.to != "" {
+			text, err = database.RenameProp(old, o.from, o.to)
+		} else {
+			e.was, e.had = database.ReadProps(old).Get(o.from)
+			text, err = database.RemoveProp(old, o.from)
+		}
+		if err != nil {
+			continue
+		}
+		d := diff(p, old, text)
+		d.prop, d.to, d.was, d.had, d.kind = e.prop, e.to, e.was, e.had, o.kind
+		list, texts = append(list, d), append(texts, text)
+	}
+	return writeMany(base, v, list, texts, len(o.notes))
+}
+
+// writeMany — записать базу (первая в списке), потом заметки, по нескольку
+// сразу; all — сколько их должно быть.
+func writeMany(base string, v *nvim.Nvim, list []textEdit, texts []string, all int) ([]textEdit, error) {
+	made, err := writeAll(base, list[0].path, v, list[:1], texts[:1])
+	if err != nil {
+		return nil, err
+	}
+	ok := make([]bool, len(list))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range noteReaders {
+		wg.Go(func() {
+			for i := range next {
+				ok[i] = list[i].before == list[i].after || writeIn(base, list[i].path, texts[i]) == nil
+			}
+		})
+	}
+	for i := 1; i < len(list); i++ {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	done := 0
+	var names []string
+	for i := 1; i < len(list); i++ {
+		if ok[i] {
+			done++
+			if list[i].before != list[i].after {
+				made = append(made, list[i])
+				names = append(names, bufNames(base, list[i].path)...)
+			}
+		}
+	}
+	if v != nil && len(names) > 0 {
+		v.ExecLua("lagezentrum_reread(...)", nil, names) // init.lua
+	}
+	if done < all {
+		return made, partly{done, all}
+	}
+	return made, nil
+}
+
+// busyNotes — сохранить всё, что правят в Neovim; ответ — у каких заметок правки
+// остались (конфликт).
+func busyNotes(base string, v *nvim.Nvim) (func(p string) bool, error) {
+	if v == nil {
+		return func(string) bool { return false }, nil
+	}
+	names := []string{}
+	if err := v.ExecLua(`
+lagezentrum_save()
+local out = {}
+for _, b in ipairs(vim.api.nvim_list_bufs()) do
+	if vim.api.nvim_buf_is_loaded(b) and (vim.bo[b].modified or vim.b[b].lagezentrum_conflict) then
+		table.insert(out, vim.api.nvim_buf_get_name(b))
+	end
+end
+return out`, &names); err != nil {
+		return nil, err
+	}
+	return func(p string) bool {
+		return len(names) > 0 && slices.ContainsFunc(bufNames(base, p), func(n string) bool { return slices.Contains(names, n) })
+	}, nil
 }
 
 // revert — отменить действие; made — что для этого сделано: отменить его —
@@ -337,6 +466,9 @@ func (a tableAction) revert(base string, v *nvim.Nvim) (r tableDoneMsg, made tab
 	}
 	var list []textEdit
 	var texts []string
+	if a.many {
+		return a.revertMany(base, v)
+	}
 	for _, e := range slices.Backward(a.edits) {
 		e = e.back()
 		if r.err = saveNote(base, e.path, v); r.err != nil {
@@ -357,6 +489,39 @@ func (a tableAction) revert(base string, v *nvim.Nvim) (r tableDoneMsg, made tab
 		}
 	}
 	made.edits, r.err = writeAll(base, "", v, list, texts)
+	return r, made
+}
+
+// revertMany — отменить правку базы и многих заметок. База изменилась снаружи —
+// ничего не трогать, заметка — пропустить её.
+func (a tableAction) revertMany(base string, v *nvim.Nvim) (r tableDoneMsg, made tableAction) {
+	made.many = true
+	busy, err := busyNotes(base, v)
+	if err != nil {
+		r.err = err
+		return r, made
+	}
+	var list []textEdit
+	var texts []string
+	for i, e := range a.edits {
+		e = e.back()
+		old, err := readIn(base, e.path)
+		text := ""
+		if err == nil {
+			text, err = e.apply(old)
+		}
+		if err != nil && i == 0 {
+			r.err = fmt.Errorf("cannot undo: %s: %w", filepath.Base(e.path), err)
+			return r, made
+		}
+		if err != nil || busy(e.path) {
+			continue
+		}
+		d := diff(e.path, old, text)
+		d.prop, d.to, d.kind, d.was, d.now, d.had, d.has = e.prop, e.to, e.kind, e.was, e.now, e.had, e.has
+		list, texts = append(list, d), append(texts, text)
+	}
+	made.edits, r.err = writeMany(base, v, list, texts, len(a.edits)-1)
 	return r, made
 }
 
@@ -468,6 +633,7 @@ func writeIn(base, rel, text string) error {
 	if err != nil {
 		return err
 	}
+	written.Add(1)
 	if d, err := os.Open(dir); err == nil {
 		d.Sync()
 		d.Close()
@@ -494,6 +660,18 @@ func (m model) tableDo(t *table, o tableOp) (model, tea.Cmd) {
 		}
 		t.notes = slices.Clone(t.notes)
 		t.notes[i].Props = t.notes[i].Props.With(o.prop, o.value)
+	}
+	if len(o.notes) > 0 {
+		in := map[string]bool{}
+		for _, p := range o.notes {
+			in[p] = true
+		}
+		t.notes = slices.Clone(t.notes)
+		for i, n := range t.notes {
+			if in[n.Path] {
+				t.notes[i].Props = n.Props.Rename(o.from, o.to)
+			}
+		}
 	}
 	if o.change != nil || o.note != "" {
 		t.build()
@@ -532,6 +710,9 @@ func (m model) tableDone(msg tableDoneMsg) (model, tea.Cmd) {
 	if msg.err != nil {
 		m.err = safeName(msg.err.Error())
 		t.dirty = true
+	}
+	if msg.view != "" {
+		t.name = msg.view // отменили не то, что видно, — показать, как прочитается
 	}
 	if msg.key != "" {
 		t.key = msg.key

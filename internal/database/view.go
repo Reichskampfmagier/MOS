@@ -112,20 +112,114 @@ func (db Database) ViewAt(name string) int { return max(db.view(name), 0) }
 // SetWidth — ширина столбца field (или имени, FileName) в виде i; 0 — по
 // содержимому.
 func (db *Database) SetWidth(i int, field string, w int) error {
-	db.Views = slices.Clone(db.Views)
-	v := &db.Views[i]
 	if field == FileName {
-		v.NameWidth = w
+		db.Views = slices.Clone(db.Views)
+		db.Views[i].NameWidth = w
 		return nil
 	}
-	v.Fields = slices.Clone(v.Fields)
-	for j := range v.Fields {
-		if v.Fields[j].Name == field {
-			v.Fields[j].Width = w
+	return db.setField(i, field, func(f *Field) { f.Width = w })
+}
+
+// setField — изменить столбец field вида i. Вид, который о столбце ещё не знал,
+// теперь знает: список записывается целиком.
+func (db *Database) setField(i int, field string, change func(*Field)) error {
+	list := db.Fields(i)
+	j := slices.IndexFunc(list, func(f Field) bool { return f.Name == field })
+	if j < 0 {
+		return fmt.Errorf("no column %q", field)
+	}
+	change(&list[j])
+	db.Views = slices.Clone(db.Views)
+	db.Views[i].Fields = list
+	return nil
+}
+
+// ShowField — показать столбец в виде i или спрятать.
+func (db *Database) ShowField(i int, field string, show bool) error {
+	return db.setField(i, field, func(f *Field) { f.Hidden = !show })
+}
+
+// MoveField — передвинуть столбец в виде i на d мест; край — на месте.
+func (db *Database) MoveField(i int, field string, d int) error {
+	list := db.Fields(i)
+	if err := move(list, func(f Field) bool { return f.Name == field }, d); err != nil {
+		return err
+	}
+	db.Views = slices.Clone(db.Views)
+	db.Views[i].Fields = list
+	return nil
+}
+
+// move — передвинуть элемент списка на d мест, не дальше края.
+func move[T any](list []T, is func(T) bool, d int) error {
+	i := slices.IndexFunc(list, is)
+	if i < 0 {
+		return errGone
+	}
+	x, to := list[i], min(max(i+d, 0), len(list)-1)
+	copy(list[i:], list[i+1:])
+	copy(list[to+1:], list[to:len(list)-1])
+	list[to] = x
+	return nil
+}
+
+var errGone = errors.New("it is gone")
+
+// sorted — сортировка вида i, которую можно менять.
+func (db *Database) sorted(i int) *[]Level {
+	db.Views = slices.Clone(db.Views)
+	db.Views[i].Sort = slices.Clone(db.Views[i].Sort)
+	return &db.Views[i].Sort
+}
+
+// AddLevel — ещё один уровень сортировки, последним.
+func (db *Database) AddLevel(i int, field string) error {
+	if field != FileName && !slices.ContainsFunc(db.Fields(i), func(f Field) bool { return f.Name == field }) {
+		return fmt.Errorf("no column %q", field)
+	}
+	s := db.sorted(i)
+	if slices.ContainsFunc(*s, func(l Level) bool { return l.Field == field }) {
+		return fmt.Errorf("already sorted by %q", field)
+	}
+	*s = append(*s, Level{Field: field})
+	return nil
+}
+
+// SetLevel — направление уровня.
+func (db *Database) SetLevel(i int, field string, down bool) error {
+	for j, l := range *db.sorted(i) {
+		if l.Field == field {
+			db.Views[i].Sort[j].Down = down
 			return nil
 		}
 	}
-	return fmt.Errorf("no column %q", field)
+	return errGone
+}
+
+// RemoveLevel — больше не сортировать по field.
+func (db *Database) RemoveLevel(i int, field string) error {
+	s := db.sorted(i)
+	*s = slices.DeleteFunc(*s, func(l Level) bool { return l.Field == field })
+	return nil
+}
+
+// MoveLevel — передвинуть уровень.
+func (db *Database) MoveLevel(i int, field string, d int) error {
+	return move(*db.sorted(i), func(l Level) bool { return l.Field == field }, d)
+}
+
+// FindView — номер вида name.
+func (db Database) FindView(name string) (int, error) {
+	if i := db.view(name); i >= 0 {
+		return i, nil
+	}
+	return 0, fmt.Errorf("no view %q", name)
+}
+
+// MoveView — передвинуть вид.
+func (db *Database) MoveView(name string, d int) error {
+	db.Views = slices.Clone(db.Views)
+	return move(db.Views, func(v View) bool { return v.Name == name }, d)
 }
 
 // AddView — новый вид в конце, копия вида from; возвращает его номер.

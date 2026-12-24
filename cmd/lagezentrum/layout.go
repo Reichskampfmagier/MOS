@@ -31,6 +31,12 @@ const (
 	// Самое маленькое окно. Меньше — сообщение вместо окна.
 	MinW = 30
 	MinH = 8
+
+	// Боковое меню таблицы (side.go).
+	SideWDef = 30
+	SideWMin = 18
+	// Таблице рядом с меню осталось бы меньше — меню ложится поверх неё.
+	SideTableMin = 40
 )
 
 // layout — что где на экране. Столбцы — от левого края окна.
@@ -51,6 +57,45 @@ type layout struct {
 	two   bool
 	panes [2]pane
 	sep   int // столбец линии между ними
+
+	// Боковое меню — только у таблицы. Рядом с ней, а тесно (over) — поверх,
+	// пока в нём фокус.
+	side  bool
+	over  bool
+	open  bool // оно сейчас на экране
+	sideX int  // первый столбец; перед ним — граница
+	sideW int
+}
+
+// withSide — l с боковым меню шириной w (0 — по умолчанию). focus — фокус в нём.
+// Колонка текста прежняя: Neovim под таблицей незачем менять размер.
+func (l layout) withSide(w int, focus bool) layout {
+	if w <= 0 {
+		w = SideWDef
+	}
+	w = max(w, SideWMin)
+	l.side = true
+	if room := l.editW - w - 1; room >= SideTableMin {
+		l.open, l.sideW, l.editW = true, w, room
+		l.sideX = l.editX + l.editW + 1
+		return l
+	}
+	l.over, l.open = true, focus
+	l.sideW = min(w, l.editW-2)
+	l.sideX = l.editX + l.editW - l.sideW
+	return l
+}
+
+// inSide — столбец x экрана — в боковом меню или на его границе.
+func (l layout) inSide(x int) bool { return l.open && x >= l.sideX-1 }
+
+// dragSideW — ширина меню, когда его границу тянут в столбец x окна шириной w.
+func (l layout) dragSideW(x, w int) int {
+	most := l.editW - 2
+	if !l.over {
+		most = l.editW + l.sideW - SideTableMin
+	}
+	return max(min(w-2-x, most), SideWMin)
 }
 
 // pane — колонка текста: первый столбец на экране, ширина, первый столбец

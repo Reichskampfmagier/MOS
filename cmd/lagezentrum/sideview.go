@@ -1,0 +1,110 @@
+package main
+
+import (
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/theme"
+)
+
+// Вид бокового меню таблицы (side.go).
+
+// sideBar — граница между таблицей и меню; пока её тянут — ярче.
+func (m model) sideBar(st theme.Styles) string {
+	if m.dragSide {
+		return ansi.Style{}.ForegroundColor(st.Gray[2]).Styled("│")
+	}
+	return joint(st, "│")
+}
+
+// sideRows — меню: l.h строк по l.sideW знаков.
+func (m model) sideRows(st theme.Styles, l layout) []string {
+	t := m.shownTable()
+	if t == nil {
+		return fitRows(nil, l.sideW, l.h)
+	}
+	rows := t.sideRows(m.set.Write)
+	cur := -1 // без фокуса курсора нет
+	if m.focus == focusSide && t.side.input == nil {
+		cur = t.side.index(rows)
+	}
+	var out []string
+	for i := t.side.top; i < len(rows) && len(out) < l.h; i++ {
+		out = append(out, m.sideLine(st, t, rows[i], l.sideW, i == cur))
+	}
+	return fitRows(out, l.sideW, l.h)
+}
+
+// sideLine — строка меню шириной w: курсор, треугольник, ● или ○, имя, справа —
+// значение.
+func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool) string {
+	s := st.List.File
+	switch {
+	case r.kind == rowSection:
+		s = st.Header
+	case r.dim:
+		s = st.Dim
+	case r.kind != rowColumn && r.kind != rowView:
+		s = st.Row
+	}
+	in := t.side.input
+	if in != nil && r.kind == rowItem && r.item == in.sel {
+		cursor = true
+	}
+	mark := " "
+	if cursor {
+		s, mark = m.cursorStyle(st), theme.GlyphCursor
+	}
+	b := s.Render(mark + strings.Repeat(" ", r.pad-1))
+	used := r.pad
+	if r.fold {
+		k := markFolded
+		if r.open {
+			k = markUnfolded
+		}
+		b += m.markCells(k, s)
+		used += 2
+	}
+	if r.dots {
+		b += s.Foreground(st.Color(r.dot)).Render(theme.Glyph(r.dot) + " ")
+		used += 2
+	}
+	if r.kind == rowAsk {
+		chip := st.Chip(theme.Alert, r.text)
+		if in != nil && in.list[0].letter == "" { // не вопрос, а чему выбирают вид
+			chip = " " + st.List.File.Render(safeName(r.text))
+		}
+		return pad(b[:0]+strings.Repeat(" ", max(r.pad-1, 0))+chip, w)
+	}
+	if in != nil && in.typing && in.at == r.key { // поле — на месте имени или значения
+		if r.kind == rowWidth {
+			b += s.Render(r.text + "  ")
+			used += ansi.StringWidth(r.text) + 2
+		}
+		used--
+		b = ansi.Truncate(b, used, "")
+		return pad(b+in.field.line(st, m.now, max(w-used-1, 1)), w)
+	}
+	right, rw := "", 0
+	switch {
+	case cursor && t.side.ask:
+		right = st.Chip(theme.Alert, "delete?")
+		rw = lipgloss.Width(right)
+	case r.value != "":
+		v := ansi.Truncate(safeName(r.value), max(w-used-ansi.StringWidth(r.text)-2, 6), "…")
+		vs := st.Dim
+		if r.kind != rowSection {
+			vs = st.Row
+		}
+		if cursor {
+			vs = s
+		}
+		right, rw = vs.Render(v), ansi.StringWidth(v)
+	}
+	room := max(w-used-rw-1-btoi(rw > 0), 0)
+	name := ansi.Truncate(safeName(r.text), room, "…")
+	b += s.Render(name + strings.Repeat(" ", max(w-used-rw-1-ansi.StringWidth(name), 0)))
+	return pad(b+right+s.Render(" "), w)
+}

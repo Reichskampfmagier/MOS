@@ -225,7 +225,7 @@ func (m model) syncTable() (model, tea.Cmd) {
 		m.tables = map[string]*table{}
 	}
 	if m.tables[p] == nil {
-		m.tables[p] = &table{}
+		m.tables[p] = m.newTable(p) // side.go
 	}
 	var cmd tea.Cmd
 	if m.load.path != p {
@@ -234,6 +234,7 @@ func (m model) syncTable() (model, tea.Cmd) {
 	}
 	l := m.layout()
 	m.tables[p].fit(l.editW, l.h)
+	m.tables[p].side.fit(m.tables[p].sideRows(m.set.Write), l.h)
 	return m, cmd
 }
 

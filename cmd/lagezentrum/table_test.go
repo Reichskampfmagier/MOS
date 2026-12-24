@@ -49,7 +49,7 @@ func tableModel(t *testing.T, w, h int) model {
 	b := treeBase(t)
 	writeBooks(t, b)
 	m := treeModel(t, b)
-	m.width, m.height, m.open, m.focus = w, h, true, focusEditor
+	m.width, m.height, m.open, m.focus, m.set.HideSide = w, h, true, focusEditor, true // меню — side_test.go
 	m.tabs, m.nums = []string{"Книги.database"}, []int{1}
 	return drive(t, m, nil)
 }

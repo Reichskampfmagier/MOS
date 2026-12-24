@@ -21,6 +21,7 @@ type focus int
 const (
 	focusTree focus = iota
 	focusEditor
+	focusSide // боковое меню таблицы (side.go)
 	nFocus
 )
 
@@ -37,6 +38,7 @@ type model struct {
 	help          bool                 // подсказки сеткой (Ctrl+H зажата)
 	releases      bool                 // терминал сообщает об отпускании клавиш
 	drag          bool                 // мышь тянет границу между деревом и редактором
+	dragSide      bool                 // или между таблицей и боковым меню
 	err           string
 
 	base      string          // путь к базе (base.go); "" — без неё (тесты)
@@ -110,6 +112,9 @@ func (m model) Init() tea.Cmd {
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.
 func (m model) layout() layout {
 	l := newLayout(m.width, m.height, !m.set.HideTree, m.set.TreeW)
+	if !l.small && !m.set.HideSide && m.table() != "" {
+		l = l.withSide(m.set.SideW, m.focus == focusSide && !m.help)
+	}
 	if !m.split || l.small {
 		return l
 	}
@@ -124,6 +129,9 @@ func (m model) layout() layout {
 func (l layout) shown(f focus) bool {
 	if f == focusTree {
 		return l.tree
+	}
+	if f == focusSide {
+		return l.side
 	}
 	return true
 }
@@ -177,6 +185,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
+	if !m.layout().small {
+		m.fixFocus() // таблица закрылась — её меню тоже
+	}
 	return m.syncSize(), tea.Batch(cmd, flick, table, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
 }
 
@@ -264,6 +275,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.tableDone(msg) // tableedit.go
 	case tablePasteMsg:
 		return m.tablePaste(msg) // tablefield.go
+	case sidePasteMsg:
+		return m.sidePaste(msg) // side.go
 	case tableChangedMsg:
 		if msg.base == m.base {
 			return m.readShown()
@@ -394,6 +407,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			m.help = !m.help || m.releases
 		}
 		return m, nil
+	}
+	if t := m.sideInput(); t != nil && !m.help { // в меню таблицы что-то вводят (side.go)
+		return m.sideInputKey(t, msg, k)
+	}
+	switch k {
 	case "ctrl+i":
 		return m.toggleMode()
 	}
@@ -412,6 +430,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if mm, cmd, ok := m.tableKey(msg, k); ok { // table.go; остальное — общее, а «:» — командная строка
 			return mm, cmd
 		}
+	}
+	if t := m.shownTable(); m.focus == focusSide && t != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+		return m.sideKey(t, k) // side.go
 	}
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
@@ -452,7 +473,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if m.focus == focusEditor {
 			return m.toNvim(msg)
 		}
-		return m.treeKey(msg)
+		if m.focus == focusTree {
+			return m.treeKey(msg)
+		}
 	}
 	return m, nil
 }
@@ -492,6 +515,13 @@ func (m model) hints() []theme.KeyHint {
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
 			theme.KeyHint{Key: "ctrl+s", Do: "sort"})
 	}
+	if t := m.shownTable(); m.focus == focusSide && t != nil {
+		sh, own := m.sideHints(t) // side.go
+		if own {
+			return sh
+		}
+		h = append(h, sh...)
+	}
 	if m.focus == focusEditor && m.table() != "" {
 		th, own := m.tableHints()
 		if own {
@@ -503,7 +533,7 @@ func (m model) hints() []theme.KeyHint {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"})
 	}
-	if m.layout().tree {
+	if l := m.layout(); l.tree || l.side {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
 	}
 	if len(m.tabs) > 1 {

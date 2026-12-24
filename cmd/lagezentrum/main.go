@@ -49,7 +49,7 @@ func main() {
 	final, err := p.Run()
 
 	if fm, ok := final.(model); ok {
-		if fm.drag { // вышли, не отпустив границу: ширина всё равно запоминается
+		if fm.drag || fm.dragSide { // вышли, не отпустив границу: ширина всё равно запоминается
 			if err := fm.set.save(); err != nil {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: settings: "+err.Error()))
 			}

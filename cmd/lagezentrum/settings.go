@@ -21,7 +21,9 @@ const ConfFile = ".config/magicos/lagezentrum.json"
 type settings struct {
 	TreeW    int  `json:"treeWidth,omitempty"` // ширина дерева; 0 — TreeWDef
 	HideTree bool `json:"hideTree,omitempty"`  // дерево спрятано (меню Alt+V)
-	Write    bool `json:"write,omitempty"`     // режим write; false — read (Ctrl+I, appmode.go)
+	SideW    int  `json:"sideWidth,omitempty"` // то же — у бокового меню таблицы (side.go)
+	HideSide bool `json:"hideSide,omitempty"`
+	Write    bool `json:"write,omitempty"` // режим write; false — read (Ctrl+I, appmode.go)
 
 	// Сортировка дерева (Ctrl+S, sort.go): ключ ("" — по имени) и обратный
 	// ли порядок (Shift) — относительно порядка ключа по умолчанию.

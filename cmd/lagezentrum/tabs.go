@@ -298,6 +298,12 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 		}
 	}
 	m.pairs = pairs
+	for p, x := range maps.Clone(m.tree.tables) {
+		if to := moved(p); to != p {
+			delete(m.tree.tables, p)
+			m.tree.tables[to] = x
+		}
+	}
 	for _, t := range m.tables {
 		t.follow(moves)
 		m.jobs.add(func() { t.log.follow(moves) })

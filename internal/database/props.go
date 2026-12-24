@@ -41,6 +41,7 @@ type prop struct {
 var (
 	errOpaque = errors.New("property is too complex to edit")
 	errBlock  = errors.New("properties are not valid")
+	errTaken  = errors.New("property already exists")
 )
 
 // Get — свойство name; ok — оно есть и понято.
@@ -59,6 +60,25 @@ func (p Props) With(name string, v Value) Props {
 		p.list[i].value, p.list[i].opaque = v, false
 	} else {
 		p.list = append(p.list, prop{name: name, value: v})
+	}
+	return p
+}
+
+// Has — свойство name есть, понято оно или нет.
+func (p Props) Has(name string) bool { return p.index(name) >= 0 }
+
+// Rename — те же свойства, но from зовётся to ("" — его больше нет): какими они
+// станут после RenameProp и RemoveProp.
+func (p Props) Rename(from, to string) Props {
+	i := p.index(from)
+	if i < 0 || p.index(to) >= 0 {
+		return p
+	}
+	p.list = slices.Clone(p.list)
+	if to != "" {
+		p.list[i].name = to
+	} else if !p.list[i].opaque { // непонятое не удаляется
+		p.list = slices.Delete(p.list, i, i+1)
 	}
 	return p
 }
@@ -428,6 +448,39 @@ func (k Kind) KindFor(v Value) Kind {
 		return Multi
 	}
 	return Text
+}
+
+// RenameProp — текст заметки, где свойство from зовётся to. Значение, даже
+// непонятое, остаётся байт в байт. Свойства нет — текст прежний.
+func RenameProp(text, from, to string) (string, error) {
+	lines, at, _ := block(text)
+	p := parse(lines)
+	i := p.index(from)
+	switch {
+	case p.err != nil:
+		return text, p.err
+	case i < 0 || from == to:
+		return text, nil
+	case p.index(to) >= 0:
+		return text, errTaken
+	}
+	x := p.list[i]
+	l := lines[x.from]
+	cut := strings.TrimRight(l, " \t\r\n")
+	_, rest, _ := splitKey(cut)
+	start := at[0] + len(strings.Join(lines[:x.from], ""))
+	out := text[:start] + writeText(to) + ":" + rest + l[len(cut):] + text[start+len(l):]
+	q := ReadProps(out)
+	if q.err != nil {
+		return text, q.err
+	}
+	want := p.Rename(from, to)
+	if !slices.EqualFunc(want.list, q.list, func(a, b prop) bool {
+		return a.name == b.name && a.opaque == b.opaque && slices.Equal(a.value, b.value)
+	}) {
+		return text, errBlock
+	}
+	return out, nil
 }
 
 // RemoveProp — текст заметки без свойства name.

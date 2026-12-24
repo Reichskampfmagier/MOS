@@ -457,6 +457,112 @@ func (db *Database) AddOption(column, option string) error {
 	return nil
 }
 
+// RemoveOption — убрать вариант; где он уже стоит — остаётся.
+func (db *Database) RemoveOption(column, option string) error {
+	i := db.column(column)
+	if i < 0 {
+		return fmt.Errorf("no column %q", column)
+	}
+	db.Columns = slices.Clone(db.Columns)
+	db.Columns[i].Options = slices.DeleteFunc(slices.Clone(db.Columns[i].Options), func(s string) bool { return s == option })
+	return nil
+}
+
+// MoveOption — передвинуть вариант.
+func (db *Database) MoveOption(column, option string, d int) error {
+	i := db.column(column)
+	if i < 0 {
+		return fmt.Errorf("no column %q", column)
+	}
+	db.Columns = slices.Clone(db.Columns)
+	db.Columns[i].Options = slices.Clone(db.Columns[i].Options)
+	return move(db.Columns[i].Options, func(s string) bool { return s == option }, d)
+}
+
+// SetKind — другой вид столбца. Записанное не меняется, даже если новому виду
+// не подходит.
+func (db *Database) SetKind(column string, k Kind) error {
+	i := db.column(column)
+	switch {
+	case i < 0:
+		return fmt.Errorf("no column %q", column)
+	case !k.known():
+		return fmt.Errorf("unknown kind %q", k)
+	}
+	db.Columns = slices.Clone(db.Columns)
+	db.Columns[i].Kind = k
+	return nil
+}
+
+// NotesWith — заметки базы, у которых есть свойство name.
+func (db Database) NotesWith(name string, notes []Note) []string {
+	var out []string
+	for _, n := range notes {
+		if n.Props.Has(name) && db.takes(n) {
+			out = append(out, n.Path)
+		}
+	}
+	return out
+}
+
+// Loose — свойства заметок и значения записей, для которых столбца нет, и какой
+// вид им подошёл бы.
+func (db Database) Loose(notes []Note) ([]string, map[string]Kind) {
+	kinds := map[string]Kind{}
+	add := func(name string, v Value) {
+		if db.column(name) >= 0 || checkName(name) != nil {
+			return
+		}
+		k, seen := kinds[name]
+		switch {
+		case v.Empty():
+			if !seen {
+				kinds[name] = "" // пока не ясно
+			}
+		case !seen || k == "":
+			kinds[name] = guess(v)
+		case !k.Fits(v) || k != Multi && len(v) > 1:
+			if kinds[name] = Text; len(v) > 1 {
+				kinds[name] = Multi
+			}
+		}
+	}
+	for _, r := range db.Records {
+		for name, v := range r.Values {
+			add(name, v)
+		}
+	}
+	for _, n := range notes {
+		if db.takes(n) {
+			for _, x := range n.Props.list {
+				add(x.name, x.value)
+			}
+		}
+	}
+	var out []string
+	for name, k := range kinds {
+		if k == "" {
+			kinds[name] = Text
+		}
+		out = append(out, name)
+	}
+	slices.SortFunc(out, compareText)
+	return out, kinds
+}
+
+// guess — вид, похожий на значение v.
+func guess(v Value) Kind {
+	if len(v) > 1 {
+		return Multi
+	}
+	for _, k := range []Kind{Check, Number, Date} {
+		if k.Fits(v) {
+			return k
+		}
+	}
+	return Text
+}
+
 // Choices — из чего выбирать в столбце: его варианты по порядку, за ними — что
 // уже стоит у записей и заметок.
 func (db Database) Choices(column string, notes []Note) []string {

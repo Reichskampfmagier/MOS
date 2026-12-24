@@ -50,6 +50,7 @@ func shelf(t *testing.T, w, h int) model {
 	put(t, b, "Книги/Дюна.md", dune)
 	m := treeModel(t, b)
 	m.width, m.height, m.open, m.focus, m.set.Write = w, h, true, focusEditor, true
+	m.set.HideSide = true  // меню — side_test.go
 	m.setup.ticking = true // без тиков мигания: каждый — ожидание
 	m.tabs, m.nums = []string{"Полка.database"}, []int{1}
 	return drive(t, m, nil)

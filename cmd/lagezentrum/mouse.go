@@ -32,6 +32,12 @@ func (m model) panelAt(x, y int) (f focus, ok bool) {
 	case b >= 0 && x < b:
 		return focusTree, true
 	}
+	if l.open && x == l.sideX-1 {
+		return noPanel, false
+	}
+	if l.inSide(x) {
+		return focusSide, true
+	}
 	return focusEditor, true
 }
 
@@ -57,7 +63,7 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		m.format.open = false
 		return m, nil
 	}
-	if l := m.layout(); m.open && !l.small && !m.menu && !m.help && ms.Y == 0 && ms.X >= l.editX && ms.X < l.editX+l.editW {
+	if l := m.layout(); m.open && !l.small && !m.menu && !m.help && ms.Y == 0 && ms.X >= l.editX && ms.X < l.editX+l.editW && !l.inSide(ms.X) {
 		if mm, ok := m.tabClick(ms, ms.X-l.editX); ok { // tabs.go
 			return mm, nil
 		}
@@ -73,6 +79,12 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		m, saved = mm, cmd // щёлкнули мимо: набранное сохранено
 	}
+	if t := m.sideInput(); t != nil {
+		if mm, cmd, done := m.sideInputClick(t, ms); done { // side.go
+			return mm, cmd
+		}
+		t.side.close() // щёлкнули мимо
+	}
 	m, cmd := m.leftClick(ms)
 	return m, tea.Batch(saved, cmd)
 }
@@ -83,8 +95,15 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		m.drag = true
 		return m, nil
 	}
+	if l := m.layout(); l.open && ms.X == l.sideX-1 && ms.Y <= l.h+1 {
+		m.dragSide = true
+		return m, nil
+	}
 	if f, ok := m.panelAt(ms.X, ms.Y); ok {
 		m.focus, m.hover = f, f
+	}
+	if m.focus == focusSide {
+		return m.sideClick(ms)
 	}
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
 		return m.treeClick(i, ms.Mod) // tree.go
@@ -155,6 +174,12 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if t := m.shownTable(); t != nil && m.layout().inSide(ms.X) {
+		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
+			m.sideWheel(t, ms.Button == tea.MouseWheelUp)
+		}
+		return m, nil
+	}
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f == focusEditor && m.shownTable() != nil && !m.menu && !m.help {
 		return m.tableWheel(ms), nil // table.go
 	}
@@ -181,8 +206,16 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.set.TreeW = dragTreeW(ms.X, m.width)
 		return m, nil
 	}
+	if m.dragSide {
+		m.set.SideW = m.layout().dragSideW(ms.X, m.width)
+		return m, nil
+	}
 	if t := m.shownTable(); t != nil && t.drag > 0 {
 		m.dragEdge(t, ms.X) // table.go
+		return m, nil
+	}
+	if t := m.sideInput(); t != nil {
+		m.sideInputHover(t, ms)
 		return m, nil
 	}
 	if m.editing() != nil {
@@ -214,6 +247,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		// той же — набор в редакторе не сбивается.
 		m.focus = focusTree
 	}
+	m.sideHover(ms.X, ms.Y) // side.go
 	m.mouseY = ms.Y
 	return m.treeHover(ms.X, ms.Y), nil // tree.go
 }
@@ -252,9 +286,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 		m.toNvimMouse(l, "left", "release", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
-	if !m.drag {
+	if !m.drag && !m.dragSide {
 		return m, nil
 	}
-	m.drag = false
+	m.drag, m.dragSide = false, false
 	return m, m.save()
 }
