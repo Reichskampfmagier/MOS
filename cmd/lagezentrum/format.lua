@@ -13,6 +13,9 @@ local ns = api.nvim_create_namespace('lagezentrum_format')
 local TYPES = {'b', 'i', 's', 'h', 'c'} -- жирный, курсив, зачёркнутый, маркер, код
 local MARK = {b = '**', i = '*', s = '~~', h = '==', c = '`'}
 local NODE = {strong_emphasis = 'b', emphasis = 'i', strikethrough = 's', code_span = 'c'}
+-- LOOK — вид типов. Свой, а не по разбору Neovim: тот после правок рядом, бывает,
+-- теряет жирное и курсив. Код — его.
+local LOOK = {b = 'LagezentrumBold', i = 'LagezentrumItalic', s = 'LagezentrumStrike', h = 'LagezentrumHighlight'}
 local writing = false
 
 -- Своё скрытие Neovim прятало бы и ссылки, и рамки кода: оно выключено.
@@ -29,12 +32,14 @@ end
 ---------------------------------------------------------------- разбор
 
 -- inline — элементы абзаца text: {t — тип, s, e — весь элемент, is, ie —
--- без знаков} в байтах с 0, конец не входит; links — ссылки с адресом.
+-- без знаков} в байтах с 0, конец не входит; links — ссылки с адресом, wiki —
+-- ссылки [[имя]], [[имя|подпись]]: target — имя, is..ie — что видно (подпись
+-- или имя без папок).
 local cache, cached = {}, 0
 local function inline(text)
 	local hit = cache[text]
 	if hit then return hit end
-	local out = {links = {}}
+	local out = {links = {}, wiki = {}}
 	if text:find('[*_~=`%[]') then
 		local root = ts.get_string_parser(text, 'markdown_inline'):parse()[1]:root()
 		local function walk(n)
@@ -87,6 +92,23 @@ local function inline(text)
 				end
 			end
 		end
+		from = 1
+		while true do
+			local s, e = text:find('%[%[[^%[%]\n]+%]%]', from)
+			if not s then break end
+			from = e + 1
+			local body = text:sub(s + 2, e - 2)
+			local bar, skip = body:find('\\?|') -- в таблице черта — «\|»
+			local target = vim.trim(bar and body:sub(1, bar - 1) or body)
+			if not bar then skip = #(body:match('^[^#]*/') or '') end
+			if skip == #body then skip = 0 end
+			if target ~= '' and not code(s - 1) then
+				table.insert(out.wiki, {s = s - 1, e = e, is = s + 1 + skip, ie = e - 2, target = target})
+				for i = #out, 1, -1 do -- внутри ссылки разметки нет
+					if out[i].s >= s and out[i].e < e then table.remove(out, i) end
+				end
+			end
+		end
 		table.sort(out, function(a, b) return a.s < b.s or (a.s == b.s and a.e > b.e) end)
 	end
 	if cached > 5000 then cache, cached = {}, 0 end
@@ -125,9 +147,9 @@ end
 
 -- scan — разметка строк top..bot (с 0, bot не входит): elems — элементы с
 -- местами {строка, байт}, heads — заголовки по строке {level, s, e} (знаки
--- # с пробелом), text — по строке {s, e}: где в ней текст абзаца, links.
+-- # с пробелом), text — по строке {s, e}: где в ней текст абзаца, links, wiki.
 local function scan(buf, top, bot, rough)
-	local r = {elems = {}, heads = {}, text = {}, links = {}}
+	local r = {elems = {}, heads = {}, text = {}, links = {}, wiki = {}}
 	for _, tree in pairs(trees(buf, rough)) do
 		for id, node in blocks:iter_captures(tree:root(), buf, top, bot) do
 			local sr, sc, er, ec = node:range()
@@ -165,6 +187,11 @@ local function scan(buf, top, bot, rough)
 					table.insert(r.elems, {t = x.t, s = at(x.s), e = at(x.e), is = at(x.is), ie = at(x.ie)})
 				end
 				for _, x in ipairs(found.links) do table.insert(r.links, {s = at(x.s), e = at(x.e)}) end
+				for _, x in ipairs(found.wiki) do
+					local w = {s = at(x.s), e = at(x.e), is = at(x.is), ie = at(x.ie), target = x.target}
+					table.insert(r.wiki, w)
+					table.insert(r.links, w)
+				end
 			end
 		end
 	end
@@ -222,10 +249,12 @@ end
 local function title(buf, r, row, h)
 	local l = api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ''
 	local cut = {}
-	for _, x in ipairs(r.elems) do
-		if x.s[1] == row and x.e[1] == row then
-			table.insert(cut, {x.s[2], x.is[2]})
-			table.insert(cut, {x.ie[2], x.e[2]})
+	for _, list in ipairs({r.elems, r.wiki}) do
+		for _, x in ipairs(list) do
+			if x.s[1] == row and x.e[1] == row then
+				table.insert(cut, {x.s[2], x.is[2]})
+				table.insert(cut, {x.ie[2], x.e[2]})
+			end
 		end
 	end
 	table.sort(cut, function(a, b) return a[1] < b[1] end)
@@ -249,6 +278,9 @@ local function under(text, level, win)
 	local width = info.width - info.textoff
 	return math.max(2 * wrap(text, math.max(math.floor(width / scales[level]), 1)) - wrap(text, width), 0)
 end
+
+-- missing — ссылки, которые никуда не ведут (links.go).
+local missing = {}
 
 -- wanted — метки строк top..bot: строка → список {байт, конец, открыт,
 -- группа, пустых строк под ней}.
@@ -277,7 +309,16 @@ local function wanted(buf, top, bot)
 		local open = a ~= nil and not before(b, x.s) and not before(x.e, a)
 		add(x.s[1], x.s[2], x.is[2], open)
 		add(x.ie[1], x.ie[2], x.e[2], open)
-		if x.t == 'h' then add(x.is[1], x.is[2], x.ie[2], true, 'LagezentrumHighlight') end
+		for row = x.is[1], LOOK[x.t] and x.ie[1] or -1 do
+			local t = r.text[row]
+			if t then add(row, row == x.is[1] and x.is[2] or t.s, row == x.ie[1] and x.ie[2] or t.e, true, LOOK[x.t]) end
+		end
+	end
+	for _, x in ipairs(r.wiki) do -- под курсором ссылка — просто текст: её правят
+		local open = a ~= nil and not before(b, x.s) and not before(x.e, a)
+		add(x.s[1], x.s[2], x.is[2], open)
+		add(x.ie[1], x.ie[2], x.e[2], open)
+		if not open then add(x.is[1], x.is[2], x.ie[2], true, missing[x.target] and 'LagezentrumLinkMissing' or 'LagezentrumLink') end
 	end
 	return rows, r
 end
@@ -287,7 +328,7 @@ end
 local function paint(buf, top, bot)
 	top, bot = math.max(top, 0), math.min(bot, api.nvim_buf_line_count(buf))
 	if top >= bot then return end
-	local rows = wanted(buf, top, bot)
+	local rows, r = wanted(buf, top, bot)
 	local have, ids = {}, {}
 	for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, {top, 0}, {bot - 1, -1}, {details = true})) do
 		local row, d = m[2], m[4]
@@ -327,17 +368,18 @@ local function ours(buf) return vim.bo[buf].filetype == 'markdown' and vim.bo[bu
 
 -- look — строки на экране окна win с запасом: их метки верны всегда.
 local told, titles = '', {}
+local toldLinks, wikis = '', {}
 local function look(win)
 	local buf = api.nvim_win_get_buf(win)
-	titles[win] = nil
+	titles[win], wikis[win] = nil, nil
 	if not ours(buf) then return end
 	local h = api.nvim_win_get_height(win)
 	local r = paint(buf, fn.line('w0', win) - 1 - h, math.max(fn.line('w$', win), fn.line('.', win)) + h)
-	titles[win] = r and r.titles
+	titles[win], wikis[win] = r and r.titles, r and r.wiki
 end
 
 -- tell — заголовки рядом с экраном — Lagezentrum: их картинки готовы до
--- того, как строка окажется на экране.
+-- того, как строка окажется на экране. И ссылки: есть ли такие файлы, знает он.
 local function tell()
 	local list = {}
 	for win, ts in pairs(titles) do
@@ -352,6 +394,21 @@ local function tell()
 	if sig ~= told then
 		told = sig
 		vim.rpcnotify(0, 'lagezentrum', 'heads', list)
+	end
+	local seen = {}
+	for win, ws in pairs(wikis) do
+		if api.nvim_win_is_valid(win) then
+			for _, x in ipairs(ws) do seen[x.target] = true end
+		else
+			wikis[win] = nil
+		end
+	end
+	local names = vim.tbl_keys(seen)
+	table.sort(names)
+	sig = table.concat(names, '\n')
+	if sig ~= toldLinks then
+		toldLinks = sig
+		vim.rpcnotify(0, 'lagezentrum', 'links', names)
 	end
 end
 
@@ -459,6 +516,20 @@ function _G.lagezentrum_big(list)
 	scales, told = list, ''
 	near(api.nvim_get_current_buf())
 	all(function(win) sweep(api.nvim_win_get_buf(win)) end)
+end
+-- lagezentrum_missing — каких файлов из названных в ссылках нет.
+function _G.lagezentrum_missing(list)
+	missing = {}
+	for _, x in ipairs(type(list) == 'table' and list or {}) do missing[x] = true end
+	all(look)
+end
+-- lagezentrum_link_at — ссылка [[…]] в строке row у байта col (с 0).
+function _G.lagezentrum_link_at(row, col)
+	local buf = api.nvim_get_current_buf()
+	if not ours(buf) then return end
+	for _, x in ipairs(scan(buf, row, row + 1).wiki) do
+		if x.s[1] == row and x.s[2] <= col and col < x.e[2] then return x end
+	end
 end
 function _G.lagezentrum_format_mode(write)
 	writing = write
@@ -834,6 +905,25 @@ function _G.lagezentrum_format(what)
 	notify()
 end
 function _G.lagezentrum_format_state() notify() end
+
+-- lagezentrum_link — выделенное — в ссылку; без выделения — [[ у курсора, и
+-- открывается список файлов (links.lua).
+function _G.lagezentrum_link()
+	local buf = api.nvim_get_current_buf()
+	if not ours(buf) or not vim.bo[buf].modifiable then return end
+	if not selecting() then return api.nvim_feedkeys('[[', 'n', false) end
+	local a, b = region()
+	local text = a[1] == b[1] and api.nvim_buf_get_text(buf, a[1], a[2], b[1], b[2], {})[1] or ''
+	local left, name, right = text:match('^(%s*)(.-)(%s*)$')
+	if name == '' or name:find('[%[%]|]') then
+		api.nvim_echo({{"can't link this"}}, false, {})
+		return
+	end
+	vim.cmd('let &g:undolevels = &g:undolevels')
+	api.nvim_buf_set_text(buf, a[1], a[2] + #left, a[1], b[2] - #right, {'[[' .. name .. ']]'})
+	api.nvim_win_set_cursor(0, {a[1] + 1, a[2] + #left + #name + 4})
+	api.nvim_feedkeys(vim.keycode('<Esc>'), 'ni', false)
+end
 
 -- lagezentrum_heading — заголовок строк выделения или строки курсора: d = 1
 -- — крупнее, -1 — мельче; мельче ###### — обычный текст.

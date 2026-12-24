@@ -70,6 +70,8 @@ type treeOpMsg struct {
 	at     time.Time
 	made   []string // созданные файлы (born.go)
 	tree   bool     // фокус — на дерево
+	link   *visit   // файл создан по ссылке: открыть его, в новой вкладке — newTab (links.go)
+	newTab bool
 }
 
 // opsKey — клавиши операций; ok — клавиша была для них.
@@ -648,6 +650,16 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 		var read tea.Cmd
 		m, read = m.readShown()
 		cmds = append(cmds, read)
+	}
+	if m.filesWatch == nil {
+		var read tea.Cmd
+		m, read = m.loadFiles("") // само не узнается
+		cmds = append(cmds, read)
+	}
+	if msg.link != nil && msg.err == nil && m.ed != nil && !m.nvimDown {
+		var cmd tea.Cmd
+		m, cmd = m.goTo(*msg.link, "", msg.newTab)
+		cmds = append(cmds, cmd)
 	}
 	if msg.open != "" && m.ed != nil && !m.nvimDown {
 		m = m.openFile(msg.open) // в текущей вкладке (tabs.go)

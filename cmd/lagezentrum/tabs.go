@@ -114,11 +114,13 @@ func (m model) replace(p string, right bool) model {
 	m.tab = m.curTab()
 	h := m.pair()
 	if h.file != "" && right {
+		m.trail(m.nums[m.tab], nil)
 		return m.setPair(m.tabs[m.tab], half{p, true})
 	}
 	m = m.setPair(m.tabs[m.tab], half{})
 	m.tabs = slices.Clone(m.tabs)
 	m.tabs[m.tab] = p
+	m.trail(m.nums[m.tab], nil) // links.go
 	return m.setPair(p, half{file: h.file})
 }
 
@@ -147,7 +149,7 @@ func (m model) openFile(p string) model {
 // место уже после BufEnter, и CursorMoved тогда бывает не приходит.
 func (m model) ask(code string, args ...any) model {
 	m.req++
-	m.ed.lua(fmt.Sprintf("vim.g.lagezentrum_req = %d\n(function(...)\n%s\nend)(...)\n", m.req, code)+
+	m.ed.lua(fmt.Sprintf("vim.g.lagezentrum_req = %d\nvim.g.lagezentrum_step = %d\n(function(...)\n%s\nend)(...)\n", m.req, m.lastVisit().step, code)+
 		"vim.rpcnotify(0, 'lagezentrum', 'cursor', vim.fn.line('.'), vim.fn.charcol('.'))", args...)
 	return m
 }
@@ -180,6 +182,7 @@ func (m model) leaveEmpty(to int) (model, int) {
 // tabRemove — убрать вкладку i из списка (с её номером).
 func (m model) tabRemove(i int) model {
 	m = m.setPair(m.tabs[i], half{})
+	m.trail(m.nums[i], nil)
 	m.tabs = slices.Delete(slices.Clone(m.tabs), i, i+1)
 	m.nums = slices.Delete(slices.Clone(m.nums), i, i+1)
 	return m
@@ -325,7 +328,8 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 			}
 		}
 	}
-	m.bornFollow(moves, gone) // born.go
+	m.bornFollow(moves, gone)   // born.go
+	m.trailsFollow(moves, gone) // links.go
 	closedCur := false
 	for _, f := range m.openFiles() {
 		if f != "" && slices.ContainsFunc(gone, func(p string) bool { return under(f, p) }) {

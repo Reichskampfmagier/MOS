@@ -125,6 +125,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(modeLua+marksLua+quitLua+wordLua, nil) },
 			func() error { return v.ExecLua(textLua, nil) },
 			func() error { return v.ExecLua(formatLua, nil) },
+			func() error { return v.ExecLua(linksLua, nil) },
 			func() error { return v.ExecLua(splitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error {
@@ -196,6 +197,25 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "unborn" {
 		typed, _ := args[2].(bool)
 		e.send(nvimUnbornMsg{toStr(args[1]), typed})
+	}
+	if len(args) == 2 && args[0] == "links" {
+		list, _ := args[1].([]any)
+		out := nvimLinksMsg{}
+		for _, x := range list {
+			out = append(out, toStr(x))
+		}
+		e.send(out)
+	}
+	if len(args) == 4 && args[0] == "link" {
+		new, _ := args[3].(bool)
+		e.send(nvimLinkMsg{toStr(args[1]), toStr(args[2]), new})
+	}
+	if len(args) == 3 && args[0] == "back" {
+		typed, _ := args[2].(bool)
+		e.send(nvimBackMsg{toInt(args[1]), typed})
+	}
+	if len(args) == 2 && args[0] == "offer" {
+		e.send(nvimOfferMsg(toStr(args[1])))
 	}
 	if len(args) == 2 && args[0] == "conflict" {
 		e.send(nvimConflictMsg{toStr(args[1])})

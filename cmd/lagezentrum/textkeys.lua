@@ -215,6 +215,7 @@ local function lines() return api.nvim_buf_get_lines(0, 0, -1, true) end
 -- lagezentrum_unborn — в тексте отменять нечего: Lagezentrum решит, не отменить ли
 -- создание файла (born.go). Второе — набирали ли в нём что-то.
 function _G.lagezentrum_unborn()
+	if lagezentrum_back() then return true end -- links.lua: сюда пришли по ссылке
 	local u = fn.undotree()
 	if u.seq_cur > 0 then return false end
 	vim.rpcnotify(0, 'lagezentrum', 'unborn', api.nvim_buf_get_name(0), u.seq_last > 0)

@@ -306,6 +306,11 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true // любая другая клавиша только снимает вопрос
 	}
+	if k == "ctrl+z" {
+		if mm, cmd, ok := m.tableBack(t); ok { // links.go
+			return mm, cmd, true
+		}
+	}
 	if !t.picked {
 		switch k {
 		case "up", "down", "left", "right", "ctrl+up", "ctrl+down", "shift+up", "shift+down", "pgup", "pgdown", "home", "end":

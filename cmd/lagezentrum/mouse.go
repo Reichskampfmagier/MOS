@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -123,6 +125,14 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		if r, c := m.gridCell(l, row, col); r != row || c != col {
 			m.press.slack = 1 // крупный заголовок: дрогнувшая рука — ещё не выделение
 		}
+		if time.Since(m.link.last) < DoubleClick && ms.X == m.link.x && ms.Y == m.link.y {
+			m.pressed = false
+			return m, nil
+		}
+		if m.overLink(l, row, col) { // links.go
+			m.link = linkPress{on: true, ms: ms}
+			return m, nil
+		}
 		m.toNvimMouse(l, "left", "press", ms, row, col)
 	}
 	return m, nil
@@ -231,6 +241,12 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		m.press.moved = true
 		l := m.layout().on(m.press.half) // выделение не выходит из своей половины
+		if m.link.on {                   // нажали на ссылке и потянули
+			ms := m.link.ms
+			m.link.on = false
+			m.toNvimMouse(l, "left", "press", ms, ms.Y-1, ms.X-l.textX)
+			return m, nil // подряд Neovim их не различит; место скажет следующее движение
+		}
 		m.toNvimMouse(l, "left", "drag", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
@@ -280,6 +296,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.pressed {
 		m.pressed = false
+		if m.link.on {
+			return m.followClick(m.layout().on(m.press.half)), nil // links.go
+		}
 		if !m.press.moved && !m.press.left(ms) {
 			return m, nil // простой клик: курсор уже на месте
 		}

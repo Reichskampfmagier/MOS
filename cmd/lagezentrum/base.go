@@ -277,7 +277,11 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 	for d := range m.tree.open {
 		dirs = append(dirs, d)
 	}
-	return m, tea.Batch(save, m.newEditor(), readTree(path, dirs...))
+	if m.out != nil { // не вышло — список обновят действия в дереве
+		m.filesWatch, _ = newTreeWatch(path, func(msg tea.Msg) { m.out.Send(filesChangedMsg(msg.(treeChangedMsg))) })
+	}
+	m, files := m.loadFiles()
+	return m, tea.Batch(save, m.newEditor(), readTree(path, dirs...), files)
 }
 
 // baseClosed — архив закрыли: Neovim завершается вместе с текстами,
@@ -297,6 +301,9 @@ func (m model) baseClosed() model {
 	m.tree, m.tabs, m.nums, m.conflicts = treeState{}, nil, nil, nil // имена из базы — только пока она открыта
 	m.watch.Close()
 	m.watch = nil
+	m.filesWatch.Close()
+	m.filesWatch, m.files, m.fileLoad = nil, nil, filesLoad{}
+	m.links, m.missing, m.trails, m.link = nil, nil, nil, linkPress{}
 	return m
 }
 

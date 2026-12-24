@@ -14,7 +14,7 @@ import (
 //
 //   - Ctrl+B — обычный → жирный → курсив → обычный;
 //   - Alt+↑/↓ — заголовок крупнее и мельче;
-//   - Ctrl+Shift+B — меню со всеми типами и сбросом.
+//   - Ctrl+Shift+B — меню со всеми типами, ссылкой и сбросом.
 //
 // Действуют на выделенное, без выделения — на слово под курсором. Разбор и
 // правка текста — в Neovim (format.lua), здесь — клавиши и меню.
@@ -27,7 +27,7 @@ type formatItem struct{ key, name, kind string }
 
 var formatItems = []formatItem{
 	{"b", "bold", "b"}, {"i", "italic", "i"}, {"s", "strike", "s"},
-	{"h", "highlight", "h"}, {"c", "code", "c"}, {"x", "clear", "clear"},
+	{"h", "highlight", "h"}, {"c", "code", "c"}, {"l", "link", "link"}, {"x", "clear", "clear"},
 }
 
 // formatMenu — меню Ctrl+Shift+B: открыто ли, пункт под курсором и какие
@@ -89,11 +89,16 @@ func (m model) formatMenuKey(k string) (model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) applyFormat(i int) {
+func (m *model) applyFormat(i int) {
 	if m.scr != nil {
 		m.scr.clearMessages()
 	}
-	if m.ed != nil {
+	switch {
+	case m.ed == nil:
+	case formatItems[i].kind == "link":
+		m.format.open = false // дальше набирают имя (links.go)
+		m.ed.lua("lagezentrum_link()")
+	default:
 		m.ed.lua("lagezentrum_format(...)", formatItems[i].kind)
 	}
 }
@@ -108,7 +113,7 @@ func formatHints() []theme.KeyHint {
 func (m model) formatOverlay(st theme.Styles, l layout, rows []string) []string {
 	items := make([]winItem, len(formatItems))
 	for i, it := range formatItems {
-		items[i] = winItem{key: it.key, name: it.name, on: m.format.on[it.kind], plain: it.kind == "clear"}
+		items[i] = winItem{key: it.key, name: it.name, on: m.format.on[it.kind], plain: it.kind == "clear" || it.kind == "link"}
 	}
 	box := winBox(st, "format", items, m.format.sel)
 	x, y := 1, 0

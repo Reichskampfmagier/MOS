@@ -57,12 +57,22 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 
 		// Форматирование (format.lua): знаки разметки там, где они видны, —
 		// тусклее текста; код и маркер — серым фоном, маркер ярче.
-		"LagezentrumSyntax":           fg(g[1]),
-		"LagezentrumHighlight":        {"bg": hex(st.ButtonBgOn[theme.Inactive])},
+		"LagezentrumSyntax":    fg(g[1]),
+		"LagezentrumHighlight": {"bg": hex(st.ButtonBgOn[theme.Inactive])},
+		// Ссылки [[…]] (links.go). Подчёркнуто только то, что открывается щелчком:
+		// обычные ссылки Markdown — нет.
+		"@markup.link":                {},
+		"@markup.link.label":          {},
+		"@markup.link.url":            {},
+		"LagezentrumLink":             {"underline": true},
+		"LagezentrumLinkMissing":      with(fg(g[1]), "underline", true),
 		"@markup.raw.markdown_inline": {"bg": hex(st.ButtonBg[theme.Inactive])},
-		"@markup.strong":              {"bold": true},
-		"@markup.italic":              {"italic": true},
-		"@markup.strikethrough":       {"strikethrough": true},
+		"LagezentrumBold":             {"bold": true},
+		"LagezentrumItalic":           {"italic": true},
+		"LagezentrumStrike":           {"strikethrough": true},
+		"@markup.strong":              {},
+		"@markup.italic":              {},
+		"@markup.strikethrough":       {},
 
 		// Метки Lagezentrum (marks.go). Проба: цвет состояния «активно».
 		"LagezentrumMark":     fg(st.Palette.Active),

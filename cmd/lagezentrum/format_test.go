@@ -213,7 +213,7 @@ func TestNvimFormatMenu(t *testing.T) {
 	if got := lv.buf(); got != "один два" || !lv.m.format.open {
 		t.Errorf("%q, меню открыто: %v", got, lv.m.format.open)
 	}
-	lv.press("up enter") // clear был выбран: выше — code
+	lv.press("up up enter") // clear был выбран: выше — link и code
 	lv.pump("код", frameHas("c ● code"))
 	lv.press("esc 'я")
 	if got := lv.buf(); got != "`я` два" || lv.m.format.open {

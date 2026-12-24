@@ -88,6 +88,14 @@ type model struct {
 	tableWatch  *treeWatch        // inotify папок базы на экране; nil — её нет
 	born        map[string]birth  // файлы, созданные в этот раз (born.go)
 	jobs        *jobs             // запись правок таблиц, по порядку (tableedit.go)
+	files       *baseFiles        // все файлы базы (files.go); nil — ещё не прочитаны
+	fileLoad    filesLoad         // их чтение
+	filesWatch  *treeWatch        // inotify всех папок базы
+	links       []string          // на что ссылаются на экране и рядом (links.go)
+	missing     []string          // каких файлов из них нет
+	link        linkPress         // кнопку нажали на ссылке
+	trails      map[int][]visit   // переходы по ссылкам, по номерам вкладок
+	steps       int               // номер последнего перехода
 	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
@@ -248,6 +256,21 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.paste(msg.Content) // textkeys.go
 	case nvimHeadsMsg:
 		m.nearHeads = msg
+	case nvimLinksMsg:
+		m.links, m.missing = msg, nil
+		m.tellMissing()
+	case nvimLinkMsg:
+		return m.follow(msg) // links.go
+	case nvimBackMsg:
+		return m.goBack(msg)
+	case nvimOfferMsg:
+		m.offer(string(msg))
+	case filesReadMsg:
+		return m.filesRead(msg) // files.go
+	case filesChangedMsg:
+		if m.open && msg.base == m.base {
+			return m.loadFiles(msg.dirs...)
+		}
 	case nvimFormatMsg:
 		m.format.on = msg
 	case nvimCopyMsg:
@@ -539,7 +562,7 @@ func (m model) hints() []theme.KeyHint {
 	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
-			theme.KeyHint{Key: "alt+↑↓", Do: "heading"})
+			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})
 	}
 	if l := m.layout(); l.tree || l.side {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})

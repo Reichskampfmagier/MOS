@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
 	"strings"
@@ -67,6 +68,7 @@ type headChar struct {
 	text     string
 	w        int
 	row, col int
+	link     bool // подчёркнут: ссылка (links.go)
 }
 
 // bigHead — место крупного заголовка в сетке: строки row..row+rows-1.
@@ -78,10 +80,13 @@ type bigHead struct {
 
 func (b bigHead) scale() float64 { return HeadScales[b.level-1] }
 
+// part — знаки крупной строки i.
+func (b bigHead) part(i int) []headChar { return b.chars[b.lines[i][0]:b.lines[i][1]] }
+
 // text — крупная строка i.
 func (b bigHead) text(i int) string {
 	var s strings.Builder
-	for _, c := range b.chars[b.lines[i][0]:b.lines[i][1]] {
+	for _, c := range b.part(i) {
 		s.WriteString(c.text)
 	}
 	return s.String()
@@ -178,12 +183,12 @@ func (s *screen) heads(w, h int, busy map[int]bool) []bigHead {
 				if text == " " && (len(b.chars) == 0 || b.chars[len(b.chars)-1].text == " ") {
 					continue
 				}
-				b.chars = append(b.chars, headChar{text, 1, r, col})
+				b.chars = append(b.chars, headChar{text, 1, r, col, a.underline})
 				end = col + 1
 			}
 			// Строка перенесена по слову — на месте переноса пробел.
 			if n := len(b.chars); n > 0 && end < w && b.chars[n-1].text != " " {
-				b.chars = append(b.chars, headChar{" ", 1, -1, 0})
+				b.chars = append(b.chars, headChar{text: " ", w: 1, row: -1})
 			}
 		}
 		for first(r).sp == headPad {
@@ -235,7 +240,7 @@ func (m model) headsOn(l layout) []bigHead {
 	for _, b := range m.scr.part(l).heads(l.textW, l.h, m.busyBg()) {
 		ready := true
 		for i := range b.lines {
-			ready = ready && m.headPics.pics.Sent(m.headKey(b.level, b.text(i)))
+			ready = ready && m.headPics.pics.Sent(m.headKey(b.level, b.part(i)))
 		}
 		if ready {
 			out = append(out, b)
@@ -254,8 +259,16 @@ func (m model) busyBg() map[int]bool {
 	return out
 }
 
-func (m model) headKey(level int, text string) string {
-	return fmt.Sprint("head", m.cw, m.ch, m.st.Gray[3], level, text)
+// headKey — ключ картинки: всё, от чего зависит её вид.
+func (m model) headKey(level int, chars []headChar) string {
+	var s strings.Builder
+	for _, c := range chars {
+		s.WriteString(c.text)
+		if c.link {
+			s.WriteByte(0)
+		}
+	}
+	return fmt.Sprint("head", m.cw, m.ch, m.st.Gray[3], level, s.String())
 }
 
 // headCols — ширина картинки в клетках.
@@ -292,7 +305,7 @@ func (m model) syncHeads() tea.Cmd {
 		if !theme.TermHas(true, text) {
 			return
 		}
-		key := m.headKey(level, text)
+		key := m.headKey(level, chars)
 		p.used[key] = p.turn
 		cw, ch, fg, cols := m.cw, m.ch, m.st.Gray[3], headCols(chars, level)
 		specs = append(specs, theme.PicSpec{Key: key, Cols: cols, Rows: 2,
@@ -357,6 +370,12 @@ func drawHead(chars []headChar, scale float64, cols, cw, ch int, fg color.Color)
 		for _, c := range chars {
 			d.Dot = fixed.Point26_6{X: fixed.Int26_6(math.Round(float64(x*cw) * scale * 64)), Y: y}
 			d.DrawString(c.text)
+			if c.link { // подчёркивание — на полпути от строки до низа
+				edge := func(x int) int { return int(math.Round(float64(x*cw) * scale)) }
+				at := (y.Round() + 2*ch) / 2
+				line := image.Rect(edge(x), at, edge(x+c.w), at+max(ch/12, 1))
+				draw.Draw(img, line, image.NewUniform(fg), image.Point{}, draw.Src)
+			}
 			x += c.w
 		}
 	}
@@ -375,7 +394,7 @@ func (m model) drawHeads(l layout, rows []string) {
 		}
 		for i, x := range b.lines {
 			cols := headCols(b.chars[x[0]:x[1]], b.level)
-			id := m.headPics.pics.ID(m.headKey(b.level, b.text(i)))
+			id := m.headPics.pics.ID(m.headKey(b.level, b.part(i)))
 			for j := range 2 {
 				rows[b.row+2*i+j] = theme.PlaceholderRow(id, j, cols) + strings.Repeat(" ", max(l.textW-cols, 0))
 			}
