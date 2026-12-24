@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func must(t *testing.T, err error) {
@@ -14,17 +15,19 @@ func must(t *testing.T, err error) {
 }
 
 func books(t *testing.T) (Database, string) {
-	var db Database
-	must(t, db.AddColumn(Column{Name: "автор", Kind: Text}))
-	must(t, db.AddColumn(Column{Name: "оценка", Kind: Number}))
-	must(t, db.AddColumn(Column{Name: "статус", Kind: Choice, Options: []string{"читаю", "прочитал"}}))
-	must(t, db.AddColumn(Column{Name: "жанр", Kind: Multi}))
-	id := db.AddRecord("Дюна")
+	db := New()
+	must(t, db.AddColumn(Column{Name: "автор", Kind: Text}, 0))
+	must(t, db.AddColumn(Column{Name: "оценка", Kind: Number}, 0))
+	must(t, db.AddColumn(Column{Name: "статус", Kind: Choice, Options: []string{"читаю", "прочитал"}}, 0))
+	must(t, db.AddColumn(Column{Name: "жанр", Kind: Multi}, 0))
+	id := db.AddRecord("Дюна", 0)
 	must(t, db.Set(id, "автор", "Герберт <F> & \"co\""))
 	must(t, db.Set(id, "оценка", "8,5"))
 	must(t, db.Set(id, "жанр", "фантастика", " роман ", "роман", ""))
-	db.AddRecord("Солярис")
-	db.Rule = &Rule{All: []Rule{{Field: FileFolder, Op: In, Value: "Книги"}, {Any: []Rule{{Field: "оценка", Op: AtLeast, Value: "7"}, {Field: "tags", Op: Contains, Value: "#книга"}}}}}
+	db.AddRecord("Солярис", 0)
+	must(t, db.AddSource("Книги"))
+	must(t, db.AddSource("Архив/Книги"))
+	db.Sources[0].Rules = []Rule{{Group: Any, Rules: []Rule{{Field: "оценка", Op: AtLeast, Value: "7"}, {Field: "tags", Op: Contains, Value: "#книга"}}}}
 	return db, id
 }
 
@@ -33,6 +36,9 @@ func TestFile(t *testing.T) {
 	db, id := books(t)
 	text, err := db.Format()
 	must(t, err)
+	if !strings.Contains(text, `<F> & \"co\"`) {
+		t.Fatal("знаки не читаются глазами")
+	}
 	back, err := Parse(text)
 	must(t, err)
 	if !reflect.DeepEqual(db, back) {
@@ -43,11 +49,15 @@ func TestFile(t *testing.T) {
 	}
 	copy := db.Clone()
 	must(t, copy.Set(id, "оценка", "3"))
-	copy.Rule.All[1].Any[0].Value = "1"
+	copy.Sources[0].Rules[0].Rules[0].Value = "1"
+	must(t, copy.RenameColumn("автор", "кто", true))
+	copy.Views[0].Fields[1].Width = 9
 	if now, _ := db.Format(); now != text {
 		t.Fatal("правка копии видна в базе")
 	}
-	other, _ := func() (string, error) { copy.Rule = db.Rule; return copy.Format() }()
+	copy = db.Clone()
+	must(t, copy.Set(id, "оценка", "3"))
+	other, _ := copy.Format()
 	a, b, diff := strings.Split(text, "\n"), strings.Split(other, "\n"), 0
 	for i := range a {
 		if a[i] != b[i] {
@@ -61,11 +71,16 @@ func TestFile(t *testing.T) {
 		t.Fatal("пустой файл — пустая база")
 	}
 	for _, bad := range []string{
-		"просто текст", "{}", `{"version":2}`, `{"version":1,"views":[]}`, text + "x", "[]",
+		"просто текст", "{}", `{"version":2}`, `{"version":1,"rule":{}}`, text + "x", "[]",
 		`{"version":1,"columns":[{"name":"а","kind":"text"},{"name":"а","kind":"text"}]}`,
 		`{"version":1,"columns":[{"name":"а","kind":"color"}]}`,
 		`{"version":1,"records":[{"id":"1","name":"а"},{"id":"1","name":"б"}]}`,
-		`{"version":1,"rule":{}}`, `{"version":1,"rule":{"field":"file.size","op":"is"}}`,
+		`{"version":1,"sources":[{"folder":""}]}`, `{"version":1,"sources":[{"folder":"../а"}]}`, `{"version":1,"sources":[{"folder":"/а"}]}`,
+		`{"version":1,"sources":[{"folder":"а"},{"folder":"а"}]}`, `{"version":1,"newFiles":"а"}`,
+		`{"version":1,"sources":[{"folder":"а","rules":[{"field":"file.size","op":"is"}]}]}`,
+		`{"version":1,"sources":[{"folder":"а","rules":[{"group":"все"}]}]}`,
+		`{"version":1,"views":[{"name":"а"},{"name":"а"}]}`, `{"version":1,"views":[{"name":"а","fields":[{"name":"нет"}]}]}`,
+		`{"version":1,"views":[{"name":"а","sort":[{"field":"нет"}]}]}`, `{"version":1,"views":[{"name":"а","filter":[{"rules":[{}]}]}]}`,
 	} {
 		if _, err := Parse(bad); err == nil {
 			t.Errorf("принято: %s", bad)
@@ -75,16 +90,16 @@ func TestFile(t *testing.T) {
 
 func TestColumns(t *testing.T) {
 	db, id := books(t)
-	must(t, db.RenameColumn("оценка", "балл"))
+	must(t, db.RenameColumn("оценка", "балл", true))
 	if v := db.Records[0].Values; v["балл"].String() != "8.5" || v["оценка"] != nil {
 		t.Fatalf("%v", v)
 	}
-	must(t, db.RemoveColumn("жанр"))
+	must(t, db.RemoveColumn("жанр", true))
 	if _, ok := db.Records[0].Values["жанр"]; ok || len(db.Columns) != 3 {
 		t.Fatal("столбец остался")
 	}
 	for _, name := range []string{"", " а", "автор", "file.name", "а\nб"} {
-		if db.AddColumn(Column{Name: name, Kind: Text}) == nil || db.RenameColumn("балл", name) == nil {
+		if db.AddColumn(Column{Name: name, Kind: Text}, 0) == nil || db.RenameColumn("балл", name, true) == nil {
 			t.Errorf("принято имя %q", name)
 		}
 	}
@@ -123,75 +138,43 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// Записи и заметки в одной таблице; привязанная заметка — не второй раз.
-func TestRows(t *testing.T) {
-	db, id := books(t)
-	notes := []Note{
-		{"Книги/Том 10.md", ReadProps("---\nоценка: 9\nлишнее: да\n---\n")},
-		{"Книги/СССР/Том 2.md", ReadProps("---\ntags: [Книга/роман]\n---\n")},
-		{"Книги/плохая.md", ReadProps("---\nоценка: 2\n---\n")},
-		{"Книги.md", ReadProps("---\nоценка: 9\n---\n")},
-		{"Книги/без.md", ReadProps("")},
-		{"Книги/конспект.md", ReadProps("---\nоценка: 10\n---\n")},
-	}
-	must(t, db.SetFile(id, "Книги/конспект.md"))
-	names := func(rows []Row) string {
-		var out []string
-		for _, r := range rows {
-			out = append(out, r.Name)
-		}
-		return strings.Join(out, ", ")
-	}
-	rows := db.Rows(notes)
-	if got := names(rows); got != "Дюна, Солярис, Том 10, Том 2" {
-		t.Fatal(got)
-	}
-	if rows[0].ID != id || rows[2].ID != "" || rows[2].File != "Книги/Том 10.md" || rows[2].Values["лишнее"] != nil || rows[2].Values["оценка"].String() != "9" {
-		t.Fatalf("%+v", rows)
-	}
-	db.Sort(rows, "", false)
-	if got := names(rows); got != "Дюна, Солярис, Том 2, Том 10" {
-		t.Fatal(got)
-	}
-	db.Sort(rows, "оценка", true)
-	if got := names(rows); got != "Том 10, Дюна, Солярис, Том 2" {
-		t.Fatal(got)
-	}
-	db.Sort(rows, "оценка", false)
-	if got := names(rows); got != "Дюна, Том 10, Солярис, Том 2" {
-		t.Fatal(got)
-	}
-	if !db.Follow([][2]string{{"Книги", "Архив/Книги"}}) || db.Records[0].File != "Архив/Книги/конспект.md" || db.Rule.All[0].Value != "Архив/Книги" {
-		t.Fatalf("%+v %+v", db.Records[0], db.Rule)
-	}
-	if db.Follow([][2]string{{"Архив/Кни", "х"}}) {
-		t.Fatal("чужая папка")
-	}
-	db.Rule = nil
-	if n := len(db.Rows(notes)); n != 2 {
-		t.Fatalf("без правила строк %d", n)
-	}
-}
-
 func TestMatch(t *testing.T) {
-	n := Note{"а/б/Ёлка.md", ReadProps("---\nчисло: 10\nдень: 2026-05-02\nсписок: [один, два]\nпусто:\nтекст: Привет мир\n---\n")}
+	n := Note{Path: "а/б/Ёлка.md", Created: time.Date(2026, 5, 2, 18, 30, 0, 0, time.Local),
+		Props: ReadProps("---\nчисло: 10\nдень: 2026-05-02\nсписок: [один, два]\nодин: [Привет мир]\nпусто:\nтекст: Привет мир\n---\n")}
+	db := New()
+	must(t, db.AddColumn(Column{Name: "один", Kind: Multi}, 0))
+	is := func(list ...Rule) bool { must(t, checkRules(list)); return match(list, lookup{n.field, db.kind}) }
 	for _, c := range []struct {
 		field string
 		op    Op
 		value string
 		want  bool
 	}{
-		{FileName, Is, "елка", true}, {FileExt, Is, "md", true}, {FileFolder, In, "а", true}, {FileFolder, In, "", true}, {FileFolder, Is, "а", false},
+		{FileName, Is, "елка", true}, {FileFolder, In, "а", true}, {FileFolder, In, Root, true}, {FileFolder, In, "а/б", true}, {FileFolder, In, "а/", false}, {FileFolder, Is, "а", false},
 		{"число", More, "9", true}, {"число", More, "текст", false}, {"число", Is, "10.0", true}, {"число", Less, "2026-01-01", false},
 		{"день", Less, "2026-10-01", true}, {"день", AtLeast, "2026-05-02", true},
 		{"список", Contains, "Два", true}, {"список", Contains, "дв", false}, {"список", Lacks, "три", true}, {"список", More, "1", false},
 		{"пусто", Empty, "", true}, {"нет", Empty, "", true}, {"нет", Not, "x", true}, {"нет", Less, "5", false}, {"текст", Filled, "", true},
-		{"текст", Contains, "МИР", true},
+		{"текст", Contains, "МИР", true}, {"один", Contains, "мир", false}, {"один", Contains, "привет мир", true},
+		{FileCreated, Is, "2026-05-02", true}, {FileCreated, AtMost, "2026-05-02", true}, {FileCreated, More, "2026-05-02 12:00", true},
+		{FileChanged, Empty, "", true}, {"нет", Is, "false", true}, {"число", Is, "false", false},
 	} {
-		r := Rule{Field: c.field, Op: c.op, Value: c.value}
-		must(t, r.check())
-		if r.Match(n) != c.want {
+		if is(Rule{Field: c.field, Op: c.op, Value: c.value}) != c.want {
 			t.Errorf("%s %s %q: не %v", c.field, c.op, c.value, c.want)
+		}
+	}
+	yes, no, draft := Rule{Field: "число", Op: Is, Value: "10"}, Rule{Field: "число", Op: Is, Value: "9"}, Rule{Field: "число", Op: Is}
+	group := func(g Group, r ...Rule) Rule { return Rule{Group: g, Rules: r} }
+	for i, c := range []struct {
+		r    Rule
+		want bool
+	}{
+		{group(All, yes, no), false}, {group(Any, no, yes), true}, {group(Any, no), false}, {group(None, no), true}, {group(None, no, yes), false},
+		{group(Any), true}, {group(None), true}, {draft, true}, {group(Any, draft), true}, {group(Any, draft, no), false}, {group(None, draft), true},
+		{group(All, group(None, no), group(Any, group(All, yes))), true},
+	} {
+		if is(c.r) != c.want {
+			t.Errorf("группа %d: не %v", i, c.want)
 		}
 	}
 }

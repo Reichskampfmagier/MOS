@@ -1,0 +1,137 @@
+package database
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// View — вид базы: свой набор столбцов, фильтр и сортировка.
+type View struct {
+	Name   string  `json:"name"`
+	Fields []Field `json:"fields,omitempty"` // столбцы по порядку; кого нет — спрятан, в конце (Database.Fields)
+	Sort   []Level `json:"sort,omitempty"`
+	Filter []Rule  `json:"filter,omitempty"` // условия, все сразу
+}
+
+// Field — столбец в виде: имя столбца базы либо сведения о файле (FileFolder,
+// FileCreated, FileChanged). Имя строки — всегда первое, здесь его нет.
+type Field struct {
+	Name   string `json:"name"`
+	Hidden bool   `json:"hidden,omitempty"`
+	Width  int    `json:"width,omitempty"` // 0 — по содержимому
+}
+
+// Level — уровень сортировки; по имени строки — FileName.
+type Level struct {
+	Field string `json:"field"`
+	Down  bool   `json:"down,omitempty"`
+}
+
+// FirstView — имя вида у новой базы.
+const FirstView = "all"
+
+// fileFields — сведения о файле, которые бывают столбцами.
+var fileFields = []string{FileFolder, FileCreated, FileChanged}
+
+func (v View) clone() View {
+	v.Fields, v.Sort, v.Filter = slices.Clone(v.Fields), slices.Clone(v.Sort), cloneRules(v.Filter)
+	return v
+}
+
+func (db Database) view(name string) int {
+	return slices.IndexFunc(db.Views, func(v View) bool { return v.Name == name })
+}
+
+func checkViewName(name string) error {
+	if name == "" || strings.TrimSpace(name) != name || strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return fmt.Errorf("bad view name %q", name)
+	}
+	return nil
+}
+
+func (db Database) checkViews() error {
+	if len(db.Views) == 0 {
+		return errors.New("no views")
+	}
+	for i, v := range db.Views {
+		if err := checkViewName(v.Name); err != nil {
+			return err
+		}
+		if db.view(v.Name) != i {
+			return fmt.Errorf("view %q twice", v.Name)
+		}
+		seen := map[string]bool{}
+		for _, f := range v.Fields {
+			if db.column(f.Name) < 0 && !slices.Contains(fileFields, f.Name) || seen[f.Name] || f.Width < 0 {
+				return fmt.Errorf("view %q: bad column %q", v.Name, f.Name)
+			}
+			seen[f.Name] = true
+		}
+		clear(seen)
+		for _, l := range v.Sort {
+			if db.column(l.Field) < 0 && l.Field != FileName && !slices.Contains(fileFields, l.Field) || seen[l.Field] {
+				return fmt.Errorf("view %q: bad sort by %q", v.Name, l.Field)
+			}
+			seen[l.Field] = true
+		}
+		if err := checkRules(v.Filter); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Fields — все столбцы вида i по порядку, и спрятанные: те, о которых вид ещё
+// не знает, — в конце.
+func (db Database) Fields(i int) []Field {
+	out := slices.Clone(db.Views[i].Fields)
+	add := func(name string) {
+		if !slices.ContainsFunc(out, func(f Field) bool { return f.Name == name }) {
+			out = append(out, Field{Name: name, Hidden: true})
+		}
+	}
+	for _, c := range db.Columns {
+		add(c.Name)
+	}
+	for _, name := range fileFields {
+		add(name)
+	}
+	return out
+}
+
+// AddView — новый вид в конце, копия вида from; возвращает его номер.
+func (db *Database) AddView(name string, from int) (int, error) {
+	if err := checkViewName(name); err != nil {
+		return 0, err
+	}
+	if db.view(name) >= 0 {
+		return 0, fmt.Errorf("view %q exists", name)
+	}
+	v := db.Views[from].clone()
+	v.Name = name
+	db.Views = append(slices.Clone(db.Views), v)
+	return len(db.Views) - 1, nil
+}
+
+// RenameView — другое имя вида.
+func (db *Database) RenameView(i int, name string) error {
+	if err := checkViewName(name); err != nil {
+		return err
+	}
+	if j := db.view(name); j >= 0 && j != i {
+		return fmt.Errorf("view %q exists", name)
+	}
+	db.Views[i].Name = name
+	return nil
+}
+
+// RemoveView — убрать вид; последний остаётся.
+func (db *Database) RemoveView(i int) error {
+	if len(db.Views) == 1 {
+		return errors.New("the only view")
+	}
+	db.Views = slices.Delete(slices.Clone(db.Views), i, i+1)
+	return nil
+}

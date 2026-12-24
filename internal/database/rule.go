@@ -6,15 +6,17 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 // FilePrefix — поля правила, которые говорят о файле, а не о свойствах.
 const FilePrefix = "file."
 
 const (
-	FileName   = FilePrefix + "name"   // имя без окончания
-	FileFolder = FilePrefix + "folder" // папка от корня, "" — корень
-	FileExt    = FilePrefix + "ext"    // окончание без точки
+	FileName    = FilePrefix + "name"   // имя без окончания
+	FileFolder  = FilePrefix + "folder" // папка от корня, "" — корень
+	FileCreated = FilePrefix + "created"
+	FileChanged = FilePrefix + "changed"
 )
 
 // Op — что проверяет правило.
@@ -34,47 +36,84 @@ const (
 	In       Op = "in" // папка со всем, что внутри; только FileFolder
 )
 
-// Rule — либо одна проверка (Field, Op, Value), либо группа: All — все сразу,
-// Any — хотя бы одна.
+// Rule — либо одна проверка (Field, Op, Value), либо группа (Group, Rules).
+// Недописанное — проверка без поля или значения, группа без годных проверок —
+// хранится, но не действует: его как раз набирают.
 type Rule struct {
-	All []Rule `json:"all,omitempty"`
-	Any []Rule `json:"any,omitempty"`
+	Group Group  `json:"group,omitempty"`
+	Rules []Rule `json:"rules,omitempty"`
 
 	Field string `json:"field,omitempty"`
 	Op    Op     `json:"op,omitempty"`
 	Value string `json:"value,omitempty"`
 }
 
-// check — правило понятно. Пустая группа — ошибка: «все заметки» по недосмотру
-// хуже, чем ни одной.
-func (r *Rule) check() error {
-	parts := 0
-	for _, on := range []bool{len(r.All) > 0, len(r.Any) > 0, r.Field != "" || r.Op != "" || r.Value != ""} {
-		if on {
-			parts++
+// Group — как соединены проверки группы.
+type Group string
+
+const (
+	All  Group = "all"  // все сразу
+	Any  Group = "any"  // хотя бы одна
+	None Group = "none" // ни одной
+)
+
+// Ops — проверки, у которых есть смысл для поля вида k, в порядке меню.
+func Ops(field string, k Kind) []Op {
+	if field == FileFolder {
+		return []Op{In, Is, Not}
+	}
+	switch k {
+	case Number:
+		return []Op{Is, Not, More, AtLeast, Less, AtMost, Empty, Filled}
+	case Date:
+		return []Op{Is, More, AtLeast, Less, AtMost, Empty, Filled}
+	case Check:
+		return []Op{Is}
+	case Choice:
+		return []Op{Is, Not, Empty, Filled}
+	case Multi:
+		return []Op{Contains, Lacks, Empty, Filled}
+	}
+	return []Op{Is, Not, Contains, Lacks, Empty, Filled}
+}
+
+// Active — действует ли правило: дописано ли оно.
+func (r Rule) Active() bool {
+	if r.Group != "" {
+		return slices.ContainsFunc(r.Rules, Rule.Active)
+	}
+	return r.Field != "" && r.Op != "" && (r.Value != "" || r.Op == Empty || r.Op == Filled)
+}
+
+func checkRules(list []Rule) error {
+	for _, r := range list {
+		if err := r.check(); err != nil {
+			return err
 		}
 	}
-	if parts != 1 {
-		return errors.New("rule: one of all, any or field is needed")
-	}
-	for _, list := range [][]Rule{r.All, r.Any} {
-		for i := range list {
-			if err := list[i].check(); err != nil {
-				return err
-			}
+	return nil
+}
+
+// check — правило понятно; недописанное — не ошибка.
+func (r Rule) check() error {
+	switch r.Group {
+	case All, Any, None:
+		if r.Field != "" || r.Op != "" || r.Value != "" {
+			return errors.New("rule: both a group and a check")
 		}
+		return checkRules(r.Rules)
+	case "":
+	default:
+		return fmt.Errorf("rule: unknown group %q", r.Group)
 	}
-	if len(r.All)+len(r.Any) > 0 {
-		return nil
+	if len(r.Rules) > 0 {
+		return errors.New("rule: rules without a group")
 	}
-	if r.Field == "" {
-		return errors.New("rule: no field")
-	}
-	if strings.HasPrefix(r.Field, FilePrefix) && r.Field != FileName && r.Field != FileFolder && r.Field != FileExt {
+	if strings.HasPrefix(r.Field, FilePrefix) && r.Field != FileName && !slices.Contains(fileFields, r.Field) {
 		return fmt.Errorf("rule: unknown field %q", r.Field)
 	}
 	switch r.Op {
-	case Is, Not, Contains, Lacks, Less, AtMost, More, AtLeast, Empty, Filled:
+	case "", Is, Not, Contains, Lacks, Less, AtMost, More, AtLeast, Empty, Filled:
 	case In:
 		if r.Field != FileFolder {
 			return fmt.Errorf("rule: %q is for %s only", In, FileFolder)
@@ -85,67 +124,103 @@ func (r *Rule) check() error {
 	return nil
 }
 
-func (r *Rule) clone() *Rule {
-	if r == nil {
-		return nil
+func cloneRules(list []Rule) []Rule {
+	out := slices.Clone(list)
+	for i := range out {
+		out[i].Rules = cloneRules(out[i].Rules)
 	}
-	out := *r
-	out.All, out.Any = slices.Clone(r.All), slices.Clone(r.Any)
-	for _, list := range [][]Rule{out.All, out.Any} {
-		for i := range list {
-			list[i] = *list[i].clone()
-		}
-	}
-	return &out
+	return out
 }
 
-// follow — папки правила переехали.
-func (r *Rule) follow(moved func(string) string) bool {
-	if r == nil {
-		return false
-	}
+// followRules — папки в правилах переехали.
+func followRules(list []Rule, moved func(string) string) bool {
 	changed := false
-	for _, list := range [][]Rule{r.All, r.Any} {
-		for i := range list {
-			changed = list[i].follow(moved) || changed
-		}
-	}
-	if r.Field == FileFolder && (r.Op == In || r.Op == Is || r.Op == Not) && r.Value != "" {
-		if to := moved(r.Value); to != r.Value {
-			r.Value, changed = to, true
+	for i := range list {
+		r := &list[i]
+		changed = followRules(r.Rules, moved) || changed
+		if r.Field == FileFolder && r.Value != "" {
+			if to := moved(r.Value); to != r.Value {
+				r.Value, changed = to, true
+			}
 		}
 	}
 	return changed
 }
 
-// Match — заметка подходит под правило.
-func (r Rule) Match(n Note) bool {
-	if len(r.All) > 0 {
-		return !slices.ContainsFunc(r.All, func(x Rule) bool { return !x.Match(n) })
+// renameRules — поле сменило имя; to == "" — поля больше нет, проверки по нему
+// уходят.
+func renameRules(list []Rule, from, to string) []Rule {
+	out := list[:0:0]
+	for _, r := range list {
+		r.Rules = renameRules(r.Rules, from, to)
+		if r.Group == "" && r.Field == from {
+			if to == "" {
+				continue
+			}
+			r.Field = to
+		}
+		out = append(out, r)
 	}
-	if len(r.Any) > 0 {
-		return slices.ContainsFunc(r.Any, func(x Rule) bool { return x.Match(n) })
+	return out
+}
+
+// presets — проверки «равно», которые обязаны выполняться: у новой строки эти
+// значения заполняются сами.
+func presets(list []Rule) []Rule {
+	var out []Rule
+	for _, r := range list {
+		switch {
+		case r.Group == All || r.Group == Any && len(r.Rules) == 1:
+			out = append(out, presets(r.Rules)...)
+		case r.Group == "" && r.Active() && (r.Op == Is || r.Op == Contains) && !strings.HasPrefix(r.Field, FilePrefix):
+			out = append(out, r)
+		}
 	}
-	v := n.field(r.Field)
+	return out
+}
+
+// lookup — строка, какой её видят правила: значение поля и его вид.
+type lookup struct {
+	get  func(field string) Value
+	kind func(field string) Kind
+}
+
+// match — выполняются все правила списка.
+func match(list []Rule, l lookup) bool {
+	return !slices.ContainsFunc(list, func(r Rule) bool { return r.Active() && !r.match(l) })
+}
+
+func (r Rule) match(l lookup) bool {
+	yes := func(x Rule) bool { return x.Active() && x.match(l) }
+	switch r.Group {
+	case All:
+		return match(r.Rules, l)
+	case Any:
+		return slices.ContainsFunc(r.Rules, yes)
+	case None:
+		return !slices.ContainsFunc(r.Rules, yes)
+	}
+	v := l.get(r.Field)
 	switch r.Op {
 	case Empty:
 		return v.Empty()
 	case Filled:
 		return !v.Empty()
 	case In:
-		return r.Value == "" || inside(n.folder(), r.Value)
+		return !v.Empty() && (r.Value == Root || inside(v[0], r.Value))
 	case Is:
 		return r.is(v)
 	case Not:
 		return !r.is(v)
 	case Contains:
-		return r.contains(v)
+		return r.contains(v, l.kind(r.Field) == Multi)
 	case Lacks:
-		return !r.contains(v)
+		return !r.contains(v, l.kind(r.Field) == Multi)
 	}
 	if len(v) != 1 || v.Empty() { // сравнивать нечего
 		return false
 	}
+	v = r.day(v)
 	// Вид — по самим значениям: у свойства заметки столбца может и не быть.
 	// Число с текстом и дата с числом не сравниваются.
 	want := Value{r.Value}
@@ -173,42 +248,59 @@ func (r Rule) Match(n Note) bool {
 	return false
 }
 
+// day — правило называет день, а у значения есть и время: сравнивать только
+// дни.
+func (r Rule) day(v Value) Value {
+	want, ok := ParseDate(r.Value)
+	d, ok2 := ParseDate(v[0])
+	if !ok || !ok2 || want.Time || !d.Time {
+		return v
+	}
+	d.Time = false
+	return Value{d.String()}
+}
+
 // is — значение ровно такое, без учёта регистра; числа — по величине (8 и 8.0).
 func (r Rule) is(v Value) bool {
-	if r.Value == "" {
-		return v.Empty()
+	if v.Empty() {
+		return r.Value == "false" // галочка, которую не ставили
 	}
 	if len(v) != 1 {
 		return false
 	}
+	v = r.day(v)
 	x, ok := number(v[0])
 	y, ok2 := number(r.Value)
 	return ok && ok2 && x == y || fold(v[0]) == fold(r.Value)
 }
 
-func (r Rule) contains(v Value) bool {
+// contains — у текста — часть, у списка — один из него целиком.
+func (r Rule) contains(v Value, list bool) bool {
 	want := fold(r.Value)
 	if r.Field == "tags" { // метка #книга — и #книга/роман; решётка не важна
 		want = strings.TrimPrefix(want, "#")
 		return slices.ContainsFunc(v, func(s string) bool { return inside(strings.TrimPrefix(fold(s), "#"), want) })
 	}
-	if len(v) > 1 {
+	if list || len(v) > 1 {
 		return slices.ContainsFunc(v, func(s string) bool { return fold(s) == want })
 	}
 	return len(v) == 1 && strings.Contains(fold(v[0]), want)
 }
 
-// Note — заметка, какой её видит правило: путь от корня и свойства.
+// Note — заметка: путь от корня, свойства, когда создана и изменена.
 type Note struct {
-	Path  string
-	Props Props
+	Path             string
+	Props            Props
+	Created, Changed time.Time
 }
+
+func (n Note) isNote() bool { return strings.EqualFold(path.Ext(n.Path), ".md") }
 
 func (n Note) folder() string {
 	if d := path.Dir(n.Path); d != "." {
 		return d
 	}
-	return ""
+	return Root
 }
 
 func (n Note) name() string {
@@ -216,13 +308,21 @@ func (n Note) name() string {
 }
 
 func (n Note) field(f string) Value {
+	at := func(t time.Time) Value {
+		if t.IsZero() {
+			return nil
+		}
+		return Value{Day{t.Year(), t.Month(), t.Day(), true, t.Hour(), t.Minute()}.String()}
+	}
 	switch f {
 	case FileName:
 		return Value{n.name()}
 	case FileFolder:
 		return Value{n.folder()}
-	case FileExt:
-		return Value{strings.TrimPrefix(path.Ext(n.Path), ".")}
+	case FileCreated:
+		return at(n.Created)
+	case FileChanged:
+		return at(n.Changed)
 	}
 	v, _ := n.Props.Get(f)
 	return v

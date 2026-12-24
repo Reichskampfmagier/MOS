@@ -43,10 +43,14 @@ func (v Value) String() string { return strings.Join(v, ", ") }
 
 // MarshalJSON — одно значение строкой, несколько — списком.
 func (v Value) MarshalJSON() ([]byte, error) {
+	var b strings.Builder
+	var err error
 	if len(v) == 1 {
-		return json.Marshal(v[0])
+		err = line(&b, v[0])
+	} else {
+		err = line(&b, []string(v))
 	}
-	return json.Marshal([]string(v))
+	return []byte(b.String()), err
 }
 
 func (v *Value) UnmarshalJSON(data []byte) error {

@@ -1,11 +1,10 @@
 // Package database — базы данных Lagezentrum (.database): столбцы, записи
-// внутри базы, правила, по которым в неё попадают заметки, и свойства самих
-// заметок.
+// внутри базы, источники, из которых в неё попадают заметки, виды и свойства
+// самих заметок.
 //
-// Строка базы — либо запись, которая целиком живёт в файле базы, либо
-// заметка, подошедшая под правило: её значения — свойства в начале файла
-// (props.go). К записи можно привязать файл (Record.File): например, к книге —
-// конспект.
+// Строка базы — либо запись, которая целиком живёт в файле базы, либо заметка
+// из папки-источника: её значения — свойства в начале файла (props.go). Запись
+// может стать заметкой (ToNote).
 //
 // Пакет не читает и не пишет диск: он получает текст и возвращает текст.
 // Файлами занимается программа — у неё защита записи, корзина и отмена. Из
@@ -31,10 +30,15 @@ const Version = 1
 
 // Database — содержимое файла .database.
 type Database struct {
-	Columns []Column
-	Rule    *Rule // какие заметки попадают в базу; nil — никакие
-	Records []Record
+	Columns  []Column
+	Sources  []Source // откуда заметки (source.go); пусто — только записи
+	NewFiles string   // папка-источник для новых заметок; "" — спрашивать
+	Views    []View   // хотя бы один (view.go)
+	Records  []Record
 }
+
+// New — пустая база.
+func New() Database { return Database{Views: []View{{Name: FirstView}}} }
 
 // Column — столбец. Name — он же имя свойства у заметок.
 type Column struct {
@@ -48,17 +52,16 @@ type Column struct {
 type Record struct {
 	ID     string           `json:"id"`
 	Name   string           `json:"name"`
-	File   string           `json:"file,omitempty"` // привязанный файл, путь от корня базы знаний
 	Values map[string]Value `json:"values,omitempty"`
 }
 
 // Parse — разобрать файл базы. Пустой файл — пустая база (так выглядит только
 // что созданная). Непонятное — ошибка, а не потеря.
 func Parse(text string) (Database, error) {
-	var db Database
 	if strings.TrimSpace(text) == "" {
-		return db, nil
+		return New(), nil
 	}
+	var db Database
 	var v struct {
 		Version int `json:"version"`
 	}
@@ -69,10 +72,12 @@ func Parse(text string) (Database, error) {
 		return db, fmt.Errorf("database version %d, supported %d", v.Version, Version)
 	}
 	var f struct {
-		Version int      `json:"version"`
-		Columns []Column `json:"columns"`
-		Rule    *Rule    `json:"rule"`
-		Records []Record `json:"records"`
+		Version  int      `json:"version"`
+		Columns  []Column `json:"columns"`
+		Sources  []Source `json:"sources"`
+		NewFiles string   `json:"newFiles"`
+		Views    []View   `json:"views"`
+		Records  []Record `json:"records"`
 	}
 	d := json.NewDecoder(strings.NewReader(text))
 	d.DisallowUnknownFields()
@@ -82,12 +87,15 @@ func Parse(text string) (Database, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return db, errors.New("not a database: text after the end")
 	}
-	db = Database{f.Columns, f.Rule, f.Records}
+	db = Database{f.Columns, f.Sources, f.NewFiles, f.Views, f.Records}
+	if len(db.Views) == 0 {
+		db.Views = New().Views
+	}
 	return db, db.check()
 }
 
-// check — база цела: имена столбцов и ID записей не повторяются, правило
-// понятно.
+// check — база цела: имена столбцов и ID записей не повторяются, источники и
+// виды понятны.
 func (db Database) check() error {
 	seen := map[string]bool{}
 	for _, c := range db.Columns {
@@ -109,13 +117,13 @@ func (db Database) check() error {
 		}
 		ids[r.ID] = true
 	}
-	if db.Rule != nil {
-		return db.Rule.check()
+	if err := db.checkSources(); err != nil {
+		return err
 	}
-	return nil
+	return db.checkViews()
 }
 
-// Format — файл базы. Каждый столбец и каждая запись — своей строкой: файл
+// Format — файл базы. Каждый столбец, вид и каждая запись — своей строкой: файл
 // читается глазами, а изменение одной записи — это изменение одной строки.
 func (db Database) Format() (string, error) {
 	if err := db.check(); err != nil {
@@ -126,11 +134,19 @@ func (db Database) Format() (string, error) {
 	if err := lines(&b, db.Columns); err != nil {
 		return "", err
 	}
-	if db.Rule != nil {
-		b.WriteString(",\n\"rule\": ")
-		if err := line(&b, db.Rule); err != nil {
+	b.WriteString(",\n\"sources\": ")
+	if err := lines(&b, db.Sources); err != nil {
+		return "", err
+	}
+	if db.NewFiles != "" {
+		b.WriteString(",\n\"newFiles\": ")
+		if err := line(&b, db.NewFiles); err != nil {
 			return "", err
 		}
+	}
+	b.WriteString(",\n\"views\": ")
+	if err := lines(&b, db.Views); err != nil {
+		return "", err
 	}
 	b.WriteString(",\n\"records\": ")
 	if err := lines(&b, db.Records); err != nil {
@@ -172,7 +188,15 @@ func line(b *strings.Builder, x any) error {
 
 // Clone — независимая копия: правки одной не видны в другой (отмена).
 func (db Database) Clone() Database {
-	out := Database{Columns: slices.Clone(db.Columns), Rule: db.Rule.clone(), Records: slices.Clone(db.Records)}
+	out := db
+	out.Columns, out.Records = slices.Clone(db.Columns), slices.Clone(db.Records)
+	out.Sources, out.Views = slices.Clone(db.Sources), slices.Clone(db.Views)
+	for i := range out.Sources {
+		out.Sources[i].Rules = cloneRules(out.Sources[i].Rules)
+	}
+	for i := range out.Views {
+		out.Views[i] = out.Views[i].clone()
+	}
 	for i := range out.Columns {
 		out.Columns[i].Options = slices.Clone(out.Columns[i].Options)
 	}
@@ -220,8 +244,9 @@ func checkName(name string) error {
 
 // Все правки ниже меняют саму базу; прежнюю для отмены даёт Clone.
 
-// AddColumn — новый столбец справа.
-func (db *Database) AddColumn(c Column) error {
+// AddColumn — новый столбец: в виде view — последним из показанных, в
+// остальных спрятан.
+func (db *Database) AddColumn(c Column, view int) error {
 	if err := checkName(c.Name); err != nil {
 		return err
 	}
@@ -232,12 +257,19 @@ func (db *Database) AddColumn(c Column) error {
 		return fmt.Errorf("unknown kind %q", c.Kind)
 	}
 	db.Columns = append(slices.Clone(db.Columns), c)
+	v := &db.Views[view]
+	at := len(v.Fields)
+	for at > 0 && v.Fields[at-1].Hidden {
+		at--
+	}
+	v.Fields = slices.Insert(slices.Clone(v.Fields), at, Field{Name: c.Name})
 	return nil
 }
 
-// RenameColumn — новое имя столбца, вместе со значениями записей. Свойства
-// заметок остаются под прежним именем: это другие файлы, решает программа.
-func (db *Database) RenameColumn(from, to string) error {
+// RenameColumn — новое имя столбца, вместе со значениями записей и видами.
+// Свойства в самих заметках меняет программа; notes — она их меняет, тогда и
+// условия источников говорят уже о новом имени.
+func (db *Database) RenameColumn(from, to string, notes bool) error {
 	i := db.column(from)
 	if i < 0 {
 		return fmt.Errorf("no column %q", from)
@@ -263,11 +295,38 @@ func (db *Database) RenameColumn(from, to string) error {
 			r.Values[to] = v
 		}
 	}
+	db.renamed(from, to, notes)
 	return nil
 }
 
-// RemoveColumn — убрать столбец и его значения у записей.
-func (db *Database) RemoveColumn(name string) error {
+// renamed — столбец from в видах и условиях теперь зовётся to; "" — его нет.
+func (db *Database) renamed(from, to string, notes bool) {
+	for i := range db.Views {
+		v := &db.Views[i]
+		v.Filter = renameRules(v.Filter, from, to)
+		for j := range v.Fields {
+			if v.Fields[j].Name == from {
+				v.Fields[j].Name = to
+			}
+		}
+		for j := range v.Sort {
+			if v.Sort[j].Field == from {
+				v.Sort[j].Field = to
+			}
+		}
+		v.Fields = slices.DeleteFunc(v.Fields, func(f Field) bool { return f.Name == "" })
+		v.Sort = slices.DeleteFunc(v.Sort, func(l Level) bool { return l.Field == "" })
+	}
+	for i := range db.Sources {
+		if notes {
+			db.Sources[i].Rules = renameRules(db.Sources[i].Rules, from, to)
+		}
+	}
+}
+
+// RemoveColumn — убрать столбец, его значения у записей, сортировку и условия
+// по нему; notes — как у RenameColumn.
+func (db *Database) RemoveColumn(name string, notes bool) error {
 	i := db.column(name)
 	if i < 0 {
 		return fmt.Errorf("no column %q", name)
@@ -276,20 +335,57 @@ func (db *Database) RemoveColumn(name string) error {
 	for _, r := range db.Records {
 		delete(r.Values, name)
 	}
+	db.renamed(name, "", notes)
 	return nil
 }
 
-// AddRecord — новая запись в конце; возвращает её ID.
-func (db *Database) AddRecord(name string) string {
+// AddRecord — новая запись в конце; возвращает её ID. Чего требует фильтр вида
+// view словами «равно», заполняется сразу.
+func (db *Database) AddRecord(name string, view int) string {
 	id := rand.Text()[:12]
 	for db.record(id) >= 0 {
 		id = rand.Text()[:12]
 	}
 	db.Records = append(slices.Clone(db.Records), Record{ID: id, Name: name})
+	i := len(db.Records) - 1
+	db.fill(db.Views[view].Filter, func(f string) Value { return db.Records[i].Values[f] }, func(f string, v Value) {
+		if db.column(f) >= 0 {
+			_ = db.Set(id, f, v...) // не подходит виду — останется пустым
+		}
+	})
 	return id
 }
 
-// RemoveRecord — убрать запись; привязанный файл не трогает.
+// fill — заполнить у новой строки то, чего правила требуют словами «равно»
+// (у списка — «содержит»). Уже заполненное не меняется, список дополняется.
+func (db Database) fill(rules []Rule, get func(string) Value, set func(string, Value)) {
+	for _, r := range presets(rules) {
+		v, list := get(r.Field), db.kind(r.Field) == Multi
+		switch {
+		case r.Op == Contains && !list: // часть текста — ещё не значение
+		case list && !slices.Contains(v, r.Value) && (r.Op == Contains || v.Empty()):
+			set(r.Field, append(slices.Clone(v), r.Value))
+		case !list && v.Empty():
+			set(r.Field, Value{r.Value})
+		}
+	}
+}
+
+// kind — вид поля: столбца или сведений о файле; чужое свойство — текст.
+func (db Database) kind(field string) Kind {
+	if i := db.column(field); i >= 0 {
+		return db.Columns[i].Kind
+	}
+	switch field {
+	case FileCreated, FileChanged:
+		return Date
+	case "tags":
+		return Multi
+	}
+	return Text
+}
+
+// RemoveRecord — убрать запись.
 func (db *Database) RemoveRecord(id string) error {
 	i := db.record(id)
 	if i < 0 {
@@ -299,22 +395,13 @@ func (db *Database) RemoveRecord(id string) error {
 	return nil
 }
 
-// SetName и SetFile — имя записи и привязанный файл ("" — отвязать).
+// SetName — имя записи.
 func (db *Database) SetName(id, name string) error {
 	i := db.record(id)
 	if i < 0 {
 		return fmt.Errorf("no record %q", id)
 	}
 	db.Records[i].Name = name
-	return nil
-}
-
-func (db *Database) SetFile(id, file string) error {
-	i := db.record(id)
-	if i < 0 {
-		return fmt.Errorf("no record %q", id)
-	}
-	db.Records[i].File = file
 	return nil
 }
 
@@ -343,8 +430,8 @@ func (db *Database) Set(id, column string, input ...string) error {
 	return nil
 }
 
-// Follow — файлы переехали (откуда, куда; папка — со всем внутри):
-// привязанные файлы и папки в правиле идут за ними. true — база изменилась.
+// Follow — файлы переехали (откуда, куда; папка — со всем внутри): источники,
+// папка новых файлов и папки в условиях идут за ними. true — база изменилась.
 func (db *Database) Follow(moves [][2]string) bool {
 	moved := func(p string) string {
 		for _, m := range moves {
@@ -354,16 +441,11 @@ func (db *Database) Follow(moves [][2]string) bool {
 		}
 		return p
 	}
-	changed := false
-	for i, r := range db.Records {
-		if r.File == "" {
-			continue
-		}
-		if to := moved(r.File); to != r.File {
-			db.Records[i].File, changed = to, true
-		}
+	changed := db.followSources(moved)
+	for i := range db.Views {
+		changed = followRules(db.Views[i].Filter, moved) || changed
 	}
-	return db.Rule.follow(moved) || changed
+	return changed
 }
 
 // inside — путь p это dir или лежит в нём.
