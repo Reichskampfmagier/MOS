@@ -84,7 +84,7 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 	}
 	for i := t.top; i < t.count() && len(rows) < l.h; i++ {
 		under := len(rows) < l.h-1 // у нижней строки окна линия — сама рамка
-		rows = append(rows, t.line(st, spans, w, i, m.focus == focusEditor && i == t.row, under))
+		rows = append(rows, t.line(st, spans, w, i, m.focus == focusEditor && t.picked && i == t.row, under))
 	}
 	return m.cellOverlay(st, t, l, fitRows(rows, w, l.h))
 }

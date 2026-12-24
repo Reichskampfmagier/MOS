@@ -143,6 +143,8 @@ func TestTableKeys(t *testing.T) {
 			m = drive(t, m, k)
 		}
 	}
+	press(tea.KeyPressMsg{Code: tea.KeyDown}) // первая стрелка — на первую ячейку
+	at(0, 0)
 	press(tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyRight})
 	at(1, 1)
 	press(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift}, tea.KeyPressMsg{Code: tea.KeyEnd}, tea.KeyPressMsg{Code: tea.KeyRight})
@@ -184,6 +186,7 @@ func TestTableKeys(t *testing.T) {
 // ошибка вместо таблицы, исправили — снова таблица.
 func TestTableReread(t *testing.T) {
 	m := tableModel(t, 130, 14)
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	write := func(p, s string) {
 		if err := os.WriteFile(filepath.Join(m.base, p), []byte(s), 0o600); err != nil {
@@ -233,7 +236,7 @@ func TestTableTabs(t *testing.T) {
 	if lv.m.focus != focusEditor || !tabsIs(lv.m, db) {
 		t.Fatal(lv.m.focus, lv.m.tabs)
 	}
-	lv.typ(enterKey) // Дюна — в новой вкладке
+	lv.typ(enterKey, tea.KeyPressMsg{Code: tea.KeyDown}, enterKey) // выбрать первую — Дюну; она — в новой вкладке
 	lv.pump("заметка", tabsAre("Книги/Дюна.md", db, "Книги/Дюна.md"))
 	lv.wants("заметка", "*Дюна.md")
 	lv.typ(ctrlDigit('1'))
@@ -274,7 +277,8 @@ func TestTableTabs(t *testing.T) {
 	lv.pump("новая строка", func(m model) bool { return strings.HasPrefix(rowNames(m), "Новая") })
 
 	// Базу переименовали — вкладка и курсор те же; сменили окончание — текст.
-	lv.typ(tea.KeyPressMsg{Code: tea.KeyDown})
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	lv.typ(down, down, down) // первая — на первую строку
 	lv.update(lv.m.renameTest(db, "Полка.database")())
 	lv.pump("переименована", func(m model) bool { return shown(m) && m.table() == "Полка.database" && m.shownTable().row == 2 })
 	lv.update(lv.m.renameTest("Полка.database", "Полка.md")())

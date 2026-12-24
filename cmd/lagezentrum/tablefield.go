@@ -94,8 +94,8 @@ func (t *table) closeCell() {
 	}
 	t.field = nil
 	if f.key == "" {
-		t.key = f.back
-		t.moveTo(max(t.rowAt(t.key), 0), t.col)
+		t.picked = f.back != "" // до неё ничего не было выбрано — и теперь тоже
+		t.moveTo(max(t.rowAt(f.back), 0), t.col)
 	} else if len(t.db.Views[t.view].Filter) > 0 {
 		t.build()
 	}
@@ -118,7 +118,7 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 	switch k {
 	case "ctrl+a":
 		cmd = m.openCell(t, &cellField{name: database.FileName, back: t.key})
-		t.moveTo(len(t.rows), 0)
+		t.pick(len(t.rows), 0)
 	case "ctrl+n":
 		if t.row < len(t.rows) {
 			r := t.rows[t.row]
@@ -267,7 +267,7 @@ func (m model) saveName(t *table, name string) (model, tea.Cmd, bool) {
 	if f.key == "" {
 		t.closeCell()
 		id, view := database.NewID(), t.db.Views[t.view].Name
-		t.key, t.col = "#"+id, 0
+		t.picked, t.key, t.col = true, "#"+id, 0
 		t.keep = append(t.keep, t.key)
 		m, cmd := m.tableDo(t, tableOp{key: t.key, field: f.name, change: func(db *database.Database) error {
 			return db.InsertRecord(id, name, db.ViewAt(view))

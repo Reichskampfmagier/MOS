@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,13 @@ func shelf(t *testing.T, w, h int) model {
 	m.set.HideSide = true  // меню — side_test.go
 	m.setup.ticking = true // без тиков мигания: каждый — ожидание
 	m.tabs, m.nums = []string{"Полка.database"}, []int{1}
-	return drive(t, m, nil)
+	m = drive(t, m, nil)
+	if tb := m.shownTable(); tb.picked {
+		t.Fatal("у открытой таблицы уже выбрана ячейка")
+	} else if len(tb.rows) > 0 {
+		tb.pick(0, 0) // без выделения — TestTableUnpick
+	}
+	return m
 }
 
 func put(t testing.TB, base, p, text string) {
@@ -106,7 +113,7 @@ func on(t *testing.T, m model, row, col string) model {
 			if col == "" {
 				c = 0
 			}
-			tb.moveTo(i, c)
+			tb.pick(i, c)
 			return m
 		}
 	}
@@ -781,5 +788,118 @@ func TestTableX(t *testing.T) {
 	m = drive(t, m, tea.KeyPressMsg{Code: 'ч', Text: "Ч", ShiftedCode: 'Ч', BaseCode: 'x', Mod: tea.ModShift})
 	if m.shownTable().ask != "" || m.editing() == nil {
 		t.Fatal("заглавная не начала набор")
+	}
+}
+
+// Esc снимает выделение. Появляется оно от стрелки — на первой ячейке — или от
+// клика; пока его нет, действовать не над чем.
+func TestTableUnpick(t *testing.T) {
+	m := shelf(t, 130, 20)
+	none := func(when string) {
+		t.Helper()
+		if tb := m.shownTable(); tb.picked || tb.key != "" || tb.ask != "" || tb.field != nil {
+			t.Fatalf("%s: %v %q %q %v", when, tb.picked, tb.key, tb.ask, tb.field)
+		}
+	}
+	at := func(when string, row, col int) {
+		t.Helper()
+		if tb := m.shownTable(); !tb.picked || tb.row != row || tb.col != col {
+			t.Fatalf("%s: %v %d:%d", when, tb.picked, tb.row, tb.col)
+		}
+	}
+	lit := func() bool { // видна ли подсветка: таблица с фокусом и без него
+		a := m.tableRows(m.st, m.layout())
+		b := m
+		b.focus = focusTree
+		return !slices.Equal(a, b.tableRows(m.st, m.layout()))
+	}
+	m = tkeys(t, m, "down right")
+	if !lit() {
+		t.Fatal("выделения не видно")
+	}
+	m = tkeys(t, m, "x esc") // сначала — вопрос, потом выделение
+	at("esc снял только вопрос", 1, 1)
+	m = tkeys(t, m, "enter esc")
+	at("esc закрыл только поле", 1, 1)
+	m = tkeys(t, m, "esc")
+	none("esc")
+	if lit() {
+		t.Fatal("выделение осталось на экране")
+	}
+	before := get(t, m.base, "Полка.database")
+	m = tkeys(t, m, "enter x enter ctrl+n ctrl+c ctrl+v 'я esc backspace")
+	none("клавиши без выделения")
+	if m.focus != focusEditor || m.tree.create || m.tree.confirm != "" || get(t, m.base, "Полка.database") != before {
+		t.Fatal("клавиша без выделения что-то сделала")
+	}
+	for _, k := range []string{"up", "down", "left", "right"} {
+		m = tkeys(t, m, k)
+		at(k, 0, 0)
+		m = tkeys(t, m, "backspace")
+		none("backspace")
+	}
+	// Клик выбирает ту ячейку, по которой щёлкнули; сразу после Esc он не второй.
+	click := tea.MouseClickMsg{X: m.layout().editX + 2, Y: 1 + tableHead + 1, Button: tea.MouseLeft}
+	m = drive(t, m, click)
+	at("клик", 1, 0)
+	m = tkeys(t, m, "esc")
+	m = drive(t, m, click)
+	at("клик после esc", 1, 0)
+	if m.table() == "" || m.shownTable().field != nil {
+		t.Fatal("клик после esc сработал как двойной")
+	}
+	// Новая запись: передумали — снова ничего; отмена удаления показывает строку.
+	m = tkeys(t, m, "esc ctrl+a 'нет esc")
+	none("новая запись, esc")
+	m = tkeys(t, m, "ctrl+a 'Новая enter")
+	if tb := m.shownTable(); !tb.picked || tb.rows[tb.row].Name != "Новая" {
+		t.Fatal("новая запись не выбрана")
+	}
+	m = tkeys(t, m, "x enter esc")
+	none("удалили и сняли")
+	m = tkeys(t, m, "ctrl+z")
+	if tb := m.shownTable(); !tb.picked || tb.rows[tb.row].Name != "Новая" {
+		t.Fatal("отмена не показала строку")
+	}
+	// Правка ещё пишется или файл перечитан — выделение само не появляется.
+	m = tkeys(t, m, "esc")
+	put(t, m.base, "Книги/Ещё.md", "---\nоценка: 1\n---\n")
+	m = drive(t, m, tableChangedMsg{base: m.base})
+	none("перечитали")
+}
+
+// Без выделения таблица остаётся прокрученной, и колесо её листает.
+func TestTableUnpickScroll(t *testing.T) {
+	m := shelf(t, 70, 14)
+	for i := range 20 {
+		put(t, m.base, fmt.Sprintf("Книги/Том %02d.md", i), "")
+	}
+	m = drive(t, m, tableChangedMsg{base: m.base})
+	tb := m.shownTable()
+	if l := m.layout(); l.small || len(tb.rows) < 20 {
+		t.Fatal(l.small, len(tb.rows))
+	}
+	m = tkeys(t, m, "shift+down end")
+	top, left := tb.top, tb.left
+	if top == 0 || left == 0 {
+		t.Fatal(top, left)
+	}
+	m = tkeys(t, m, "esc")
+	if tb.top != top || tb.left != left {
+		t.Fatalf("esc прокрутил таблицу: %d:%d, было %d:%d", tb.top, tb.left, top, left)
+	}
+	x := m.layout().editX + 2
+	wheel := func(b tea.MouseButton) { m = drive(t, m, tea.MouseWheelMsg{X: x, Y: 1 + tableHead, Button: b}) }
+	for range 9 {
+		wheel(tea.MouseWheelUp)
+		wheel(tea.MouseWheelLeft)
+	}
+	if tb.top != 0 || tb.left != 0 || tb.picked {
+		t.Fatal(tb.top, tb.left, tb.picked)
+	}
+	wheel(tea.MouseWheelDown)
+	wheel(tea.MouseWheelRight)
+	if tb.top != 3 || tb.left != 1 || tb.picked {
+		t.Fatal(tb.top, tb.left, tb.picked)
 	}
 }

@@ -36,6 +36,7 @@ type table struct {
 	total  int
 	widths []int // по содержимому, без полей
 
+	picked    bool   // ячейка выбрана; нет — курсора нет, пока не щёлкнут или не нажмут стрелку
 	row, col  int    // курсор
 	key       string // его строка: после перечитывания он на ней же
 	top, left int    // первая видимая строка и первый видимый столбец после имени
@@ -148,6 +149,13 @@ func (t *table) build() {
 	}
 	t.checkField()
 	t.checkSide()
+	switch {
+	case t.adding():
+	case len(t.rows) == 0:
+		t.picked = false
+	case t.key != "" && t.rowAt(t.key) >= 0: // ключ без курсора — отмена: показать, что вернулось
+		t.picked = true
+	}
 	if t.adding() {
 		t.row = len(t.rows)
 	} else if i := t.rowAt(t.key); i >= 0 {
@@ -189,8 +197,24 @@ func (t *table) column(field string) int {
 	return -1
 }
 
-// moveTo — курсор на ячейку (в пределах).
+// pick — выбрать ячейку.
+func (t *table) pick(row, col int) {
+	t.picked = true
+	t.moveTo(row, col)
+}
+
+// unpick — ничего не выбрано; таблица остаётся прокрученной, как была.
+func (t *table) unpick() {
+	t.picked = false
+	t.moveTo(0, 0)
+}
+
+// moveTo — курсор на ячейку (в пределах); ничего не выбрано — его нет.
 func (t *table) moveTo(row, col int) {
+	if !t.picked {
+		t.row, t.col, t.key = 0, 0, ""
+		return
+	}
 	t.row = max(min(row, t.count()-1), 0)
 	t.col = max(min(col, len(t.fields)), 0)
 	t.key = ""
@@ -229,10 +253,13 @@ func (t *table) spans(w int) []tableSpan {
 	return out
 }
 
-// fit — прокрутка такая, чтобы курсор был виден в таблице w×h.
+// fit — прокрутка такая, чтобы курсор, если он есть, был виден в таблице w×h.
 func (t *table) fit(w, h int) {
 	h = max(h-tableHead, 1)
-	t.top = max(min(t.top, t.row, t.count()-h), t.row-h+1, 0)
+	t.top = max(min(t.top, t.count()-h), 0)
+	if t.picked {
+		t.top = max(min(t.top, t.row), t.row-h+1)
+	}
 	t.left = max(min(t.left, len(t.fields)-1), 0)
 	if t.col > 0 {
 		t.left = min(t.left, t.col-1)
@@ -279,8 +306,25 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true // любая другая клавиша только снимает вопрос
 	}
+	if !t.picked {
+		switch k {
+		case "up", "down", "left", "right", "ctrl+up", "ctrl+down", "shift+up", "shift+down", "pgup", "pgdown", "home", "end":
+			if len(t.rows) > 0 { // первая клавиша — на первую ячейку
+				t.pick(0, 0)
+			}
+			return m, nil, true
+		case "enter", "alt+enter", "ctrl+enter", "x", "ctrl+n", "ctrl+c", "ctrl+v":
+			return m, nil, true // не над чем
+		}
+	}
 	page := max(m.layout().h-tableHead, 1)
 	switch k {
+	case "esc", "backspace":
+		if !t.picked || m.help { // Esc сначала закрывает подсказки
+			return m, nil, false
+		}
+		m.err = ""
+		t.unpick()
 	case "up":
 		t.moveTo(t.row-1, t.col)
 	case "down":
@@ -410,8 +454,8 @@ func (m model) tableClick(row, col int) (model, tea.Cmd) {
 	if col < 0 { // правее столбцов — строка та же
 		col = t.col
 	}
-	again := row == t.row && col == t.col && now.Sub(t.click) <= DoubleClick
-	t.moveTo(row, col)
+	again := t.picked && row == t.row && col == t.col && now.Sub(t.click) <= DoubleClick
+	t.pick(row, col)
 	t.click = now
 	if again {
 		t.click = time.Time{}
@@ -441,9 +485,13 @@ func (m model) tableWheel(ms tea.Mouse) model {
 	case tea.MouseWheelDown:
 		t.top = max(min(t.top+3, len(t.rows)-h), 0)
 	case tea.MouseWheelLeft:
-		t.moveTo(t.row, t.col-1)
+		if t.moveTo(t.row, t.col-1); !t.picked {
+			t.left = max(t.left-1, 0)
+		}
 	case tea.MouseWheelRight:
-		t.moveTo(t.row, t.col+1)
+		if t.moveTo(t.row, t.col+1); !t.picked {
+			t.left++ // лишнее уберёт fit
+		}
 	}
 	t.moveTo(max(min(t.row, t.top+h-1), t.top), t.col)
 	return m
@@ -457,10 +505,16 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 		return t.field.hints(), true
 	case t != nil && t.ask != "":
 		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
+	case t != nil && t.err == "" && !t.picked:
+		h = []theme.KeyHint{{Key: "↑↓←→", Do: "select"}}
+		if m.set.Write {
+			h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "new"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
+		}
+		return h, false
 	case !m.set.Write || t == nil || t.err != "":
-		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open"}}, false
+		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open"}, {Key: "esc", Do: "unselect"}}, false
 	}
 	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open/edit"}, {Key: "ctrl+a", Do: "new"},
 		{Key: "ctrl+n", Do: "rename"}, {Key: "x", Do: "delete"}, {Key: "ctrl+c/v", Do: "copy/paste"},
-		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}}, false
+		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "esc", Do: "unselect"}}, false
 }
