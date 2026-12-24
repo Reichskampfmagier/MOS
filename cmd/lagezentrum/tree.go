@@ -137,6 +137,10 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 	}
 	seen := map[string]bool{} // один файл — одно место
 	good := func(p string) bool {
+		if p == graphTab && !seen[p] {
+			seen[p] = true
+			return true
+		}
 		if !clean(p) || seen[p] {
 			return false
 		}
@@ -148,7 +152,7 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 		if t.Num < 1 || t.Num > 9 || (len(nums) > 0 && t.Num <= nums[len(nums)-1]) {
 			continue
 		}
-		if isTable(t.File) || isTable(t.Pair) { // таблица — всегда одна во вкладке
+		if ownTab(t.File) || ownTab(t.Pair) { // таблица и граф — всегда одни во вкладке
 			t.Pair = ""
 		}
 		first, second := good(t.File), good(t.Pair)

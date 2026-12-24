@@ -81,7 +81,7 @@ func (m model) table() string {
 
 // textFile — что показать Neovim во вкладке i: у таблицы и пустой — ничего.
 func (m model) textFile(i int) string {
-	if p := m.active(i); !isTable(p) {
+	if p := m.active(i); !ownTab(p) {
 		return p
 	}
 	return ""

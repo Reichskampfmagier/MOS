@@ -214,6 +214,9 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 	if m.table() != "" {
 		left = m.tableItems(st)
 	}
+	if m.graphOn() {
+		left = m.graphItems(st)
+	}
 	if msg, ok := m.msgInLine(st, left); ok {
 		return left, []string{msg}
 	}
@@ -294,6 +297,8 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = fitRows(rows, l.editW, l.h)
 	} else if m.table() != "" {
 		rows = m.tableRows(st, l) // tableview.go
+	} else if m.graphOn() {
+		rows = m.graphRows(st, l) // graph.go
 	} else if m.scr != nil && (m.file != "" || l.two) {
 		rows = make([]string, l.h)
 		x := l.editX

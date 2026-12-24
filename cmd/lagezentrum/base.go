@@ -306,6 +306,7 @@ func (m model) baseClosed() model {
 	m.filesWatch, m.files, m.fileLoad = nil, nil, filesLoad{}
 	m.links, m.missing, m.trails, m.link = nil, nil, nil, linkPress{}
 	noteLinks.reset("")
+	m.graph.clear()
 	return m
 }
 

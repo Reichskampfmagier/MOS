@@ -55,7 +55,8 @@ func main() {
 			}
 		}
 		fmt.Print(fm.logoPics.Forget(), fm.sortPics.Forget(), fm.markPics.Forget(), fm.headPics.pics.Forget(), fm.dropPic.forget()) // картинки больше не нужны терминалу
-		if cmd := fm.saveTree(); cmd != nil {                                                                                       // раскрытые папки и курсор — в базу
+		fmt.Print(fm.graph.forget())
+		if cmd := fm.saveTree(); cmd != nil { // раскрытые папки и курсор — в базу
 			if msg, _ := cmd().(treeSavedMsg); msg.err != nil {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: tree: "+msg.err.Error()))
 			}

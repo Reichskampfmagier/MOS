@@ -46,13 +46,16 @@ const TabNameMin = 6
 
 // tabsKey — сочетание вкладок: работает при любом фокусе.
 func tabsKey(k string) bool {
-	return k == "ctrl+w" || len(k) == len("ctrl+1") && strings.HasPrefix(k, "ctrl+") && k[5] >= '1' && k[5] <= '9'
+	return k == "ctrl+w" || k == "ctrl+y" || len(k) == len("ctrl+1") && strings.HasPrefix(k, "ctrl+") && k[5] >= '1' && k[5] <= '9'
 }
 
 // tabName — подпись вкладки: имя файла, заметка — без «.md»; пустая — «—».
 func tabName(p string) string {
 	if p == "" {
 		return "—"
+	}
+	if p == graphTab {
+		return "graph"
 	}
 	n := filepath.Base(p)
 	if strings.HasSuffix(strings.ToLower(n), ".md") {
@@ -131,8 +134,8 @@ func (m model) openFile(p string) model {
 		return m
 	}
 	i := m.tabAt(p)
-	if i < 0 && isTable(p) && m.pair().file != "" {
-		return m.openNew(p) // в половину двойной вкладки таблица не встаёт
+	if i < 0 && ownTab(p) && m.pair().file != "" {
+		return m.openNew(p) // в половину двойной вкладки таблица и граф не встают
 	}
 	if i < 0 {
 		m = m.replace(p, m.rightHalf())
@@ -242,6 +245,9 @@ func (m model) closeTab(i int) model {
 		return m.ask(closeTabLua, m.fullPath(h.file), "", false)
 	}
 	file := m.tabs[i]
+	if file == graphTab {
+		m.graph.moved = false // в следующий раз — весь граф
+	}
 	m = m.dropTab(i).forget(file) // закрыли — своя версия записана (closeTabLua)
 	next := ""                    // что показать вместо закрытого файла, "" — пустой буфер
 	if wasCur && len(m.tabs) > 0 && m.textFile(m.tab) != "" {
@@ -330,6 +336,7 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 	}
 	m.bornFollow(moves, gone)   // born.go
 	m.trailsFollow(moves, gone) // links.go
+	m.graph.follow(moves)       // graph.go
 	closedCur := false
 	for _, f := range m.openFiles() {
 		if f != "" && slices.ContainsFunc(gone, func(p string) bool { return under(f, p) }) {
@@ -347,6 +354,9 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 func (m model) tabKey(k string) (model, tea.Cmd) {
 	if k == "ctrl+w" {
 		return m.closeTab(m.curTab()), nil
+	}
+	if k == "ctrl+y" {
+		return m.openGraph(), nil // graph.go
 	}
 	n := int(k[5] - '0')
 	i := slices.Index(m.nums, n)

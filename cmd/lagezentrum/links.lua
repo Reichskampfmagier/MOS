@@ -30,6 +30,7 @@ vim.keymap.set({'n', 'i', 'x', 's'}, '<C-LeftMouse>', '<LeftMouse>')
 local came = {}
 function _G.lagezentrum_came(step, head)
 	came[step] = {buf = api.nvim_get_current_buf(), seq = fn.undotree().seq_cur, view = left}
+	left = nil -- ушли не по ссылке (граф) — вспоминать нечего
 	vim.g.lagezentrum_step = step
 	head = vim.trim(head:match('[^#]*$'))
 	if head == '' then return end

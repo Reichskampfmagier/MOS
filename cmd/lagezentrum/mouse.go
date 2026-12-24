@@ -110,6 +110,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
 		return m.treeClick(i, ms.Mod) // tree.go
 	}
+	if m.graphDown(ms) { // graph.go
+		return m, nil
+	}
 	if col, w, ok := m.tableEdge(ms.X, ms.Y); ok { // table.go
 		t := m.shownTable()
 		t.drag, t.dragW, t.was = col+1, w, w
@@ -193,6 +196,9 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f == focusEditor && m.shownTable() != nil && !m.menu && !m.help {
 		return m.tableWheel(ms), nil // table.go
 	}
+	if m.graphWheel(ms) { // graph.go
+		return m, nil
+	}
 	l, row, col, ok := m.gridAt(ms.X, ms.Y)
 	if !ok {
 		return m, nil
@@ -235,6 +241,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
 		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil
 	}
+	if m.graph.press.on {
+		return m, m.graphMotion(ms) // graph.go
+	}
 	if m.pressed { // выделение; за краем текста — у края
 		if !m.press.left(ms) {
 			return m, nil
@@ -264,6 +273,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		// той же — набор в редакторе не сбивается.
 		m.focus = focusTree
 	}
+	m.graphMotion(ms)
 	m.sideHover(ms.X, ms.Y) // side.go
 	m.mouseY = ms.Y
 	return m.treeHover(ms.X, ms.Y), nil // tree.go
@@ -293,6 +303,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.tree.press != "" {
 		return m.treeDrop(ms.Mod.Contains(tea.ModAlt)) // tree.go; Alt — вложить слоем
+	}
+	if m.graph.press.on {
+		return m.graphUp() // graph.go
 	}
 	if m.pressed {
 		m.pressed = false

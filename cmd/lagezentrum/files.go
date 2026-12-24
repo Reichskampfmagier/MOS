@@ -146,6 +146,7 @@ func (m model) filesRead(msg filesReadMsg) (model, tea.Cmd) {
 		warm = func() tea.Msg { noteLinks.load(base, notes); return nil }
 	}
 	m.files, m.fileLoad.busy = msg.files, false
+	m.graph.stale = true // и ссылки могли измениться
 	m.tellMissing()
 	if len(m.fileLoad.dirs) == 0 {
 		return m, warm

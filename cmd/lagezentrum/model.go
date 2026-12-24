@@ -96,13 +96,14 @@ type model struct {
 	link        linkPress         // кнопку нажали на ссылке
 	trails      map[int][]visit   // переходы по ссылкам, по номерам вкладок
 	steps       int               // номер последнего перехода
+	graph       *graph            // граф базы (graph.go)
 	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, graph: newGraph()}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -197,7 +198,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
-	return m.syncSize(), tea.Batch(cmd, flick, table, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
+	m, graph := m.syncGraph()
+	return m.syncSize(), tea.Batch(cmd, flick, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
 }
 
 // isAlt — сама клавиша Alt.
@@ -225,6 +227,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.markPics.Delivered(msg) // метки дерева (treemarks.go)
 		m.dropPic.delivered(msg)
 		m.headPics.pics.Delivered(msg) // заголовки (heads.go)
+		return m, m.graphDrawn(msg)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -267,6 +270,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.offer(string(msg))
 	case filesReadMsg:
 		return m.filesRead(msg) // files.go
+	case graphDataMsg:
+		return m.graphRead(msg) // graph.go
+	case graphSimMsg:
+		return m.graphMoved(msg)
 	case filesChangedMsg:
 		if m.open && msg.base == m.base {
 			return m.loadFiles(msg.dirs...)
@@ -459,6 +466,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			return mm, cmd
 		}
 	}
+	if m.focus == focusEditor && m.graphOn() && (m.scr == nil || !m.scr.cmdLineOn()) {
+		if mm, cmd, ok := m.graphKey(k); ok { // graph.go
+			return mm, cmd
+		}
+	}
 	if t := m.shownTable(); m.focus == focusSide && t != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.sideKey(t, k) // side.go
 	}
@@ -560,12 +572,18 @@ func (m model) hints() []theme.KeyHint {
 		}
 		h = append(h, th...)
 	}
+	if m.focus == focusEditor && m.graphOn() {
+		h = append(h, graphHints()...)
+	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})
 	}
 	if l := m.layout(); l.tree || l.side {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
+	}
+	if !m.graphOn() {
+		h = append(h, theme.KeyHint{Key: "ctrl+y", Do: "graph"})
 	}
 	if len(m.tabs) > 1 {
 		h = append(h, theme.KeyHint{Key: "ctrl+1…9", Do: "tab"})

@@ -123,7 +123,7 @@ func (m model) dropFile(p string) model {
 func (m model) showCode(i int) (string, []any) {
 	first, h := m.tabs[i], m.pairs[m.tabs[i]]
 	args := []any{"", "", h.right}
-	if first != "" && !isTable(first) { // под таблицей — пустой буфер
+	if first != "" && !ownTab(first) { // под таблицей и графом — пустой буфер
 		args[0] = m.fullPath(first)
 	}
 	if h.file != "" {
@@ -153,7 +153,7 @@ func (m model) openNew(p string) model {
 // ничего; рядом ставить не с чем — открывается один.
 func (m model) openPair(p string) model {
 	cur := m.curTab()
-	if isTable(p) || m.table() != "" { // таблица рядом ни с чем не стоит
+	if ownTab(p) || m.table() != "" || m.graphOn() { // таблица и граф рядом ни с чем не стоят
 		return m.openNew(p)
 	}
 	if cur < 0 || m.tabs[cur] == "" {
