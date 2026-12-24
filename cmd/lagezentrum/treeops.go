@@ -18,15 +18,16 @@ import (
 	"magicos/internal/theme"
 )
 
-// Операции в дереве — как в ex, все с модификаторами:
+// Операции в дереве — как в ex:
 //   - Ctrl+A — меню создания (типы файлов, icons.go, и папка), имя — полем прямо в дереве;
 //   - Ctrl+N — переименовать (поле на месте строки);
-//   - Alt+X — удалить: у строки «delete?», подтверждает Enter;
+//   - X — удалить: у строки «delete?», подтверждает Enter;
 //   - Ctrl+X, Ctrl+V — вырезать и вставить (перенос); мышью — перетащить;
 //   - Space — выделить: удаление и перенос берут всё выделенное (select.go);
 //   - Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть отменённое.
 //
-// Эти сочетания работают и из редактора: фокус переходит на дерево.
+// Сочетания работают и из редактора: фокус переходит на дерево. X — буква, она
+// удаляет, только когда фокус на дереве.
 //
 // Каждое действие — запись журнала (journal.go), удалённое — в корзине
 // базы (trash.go). Новое место — папка под курсором, а если курсор на
@@ -80,7 +81,7 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		mm, cmd := m.createKey(k)
 		return mm, cmd, true
 	case t.confirm != "":
-		if k == "alt+x" {
+		if k == "x" {
 			return m, nil, true // повторное нажатие ничего не меняет
 		}
 		paths := t.pend
@@ -113,7 +114,7 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		t.field = &field{what: "rename", dir: parentOf(cur.path), old: cur.path, ext: ext,
 			text: []rune(name), pos: len([]rune(name)), picked: time.Now()}
 		return m, m.startTick(), true
-	case "alt+x":
+	case "x":
 		t.askDelete(i) // select.go
 	case "ctrl+x":
 		t.cut = t.targets(i)
@@ -446,7 +447,7 @@ func (m model) redoOp() (model, tea.Cmd) {
 // переходит на дерево). Открыт файл — часть из них достаётся тексту
 // (textKeys).
 var treeKeys = map[string]bool{
-	"ctrl+a": true, "ctrl+n": true, "alt+x": true, "ctrl+s": true,
+	"ctrl+a": true, "ctrl+n": true, "ctrl+s": true,
 	"ctrl+x": true, "ctrl+v": true, "ctrl+z": true, "ctrl+shift+z": true,
 }
 

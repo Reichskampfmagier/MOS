@@ -327,7 +327,7 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 	i := s.index(rows)
 	r := rows[i]
 	if s.ask {
-		if k == "alt+x" {
+		if k == "x" {
 			return m, nil // повторное нажатие ничего не меняет
 		}
 		s.ask = false
@@ -377,7 +377,7 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 		return m.sideAdd(t, r)
 	case "ctrl+n":
 		return m.sideRename(t, r)
-	case "alt+x":
+	case "x":
 		return m.sideAsk(t, r)
 	case "alt+up":
 		return m.sideMove(t, r, -1)
@@ -504,7 +504,7 @@ func (m model) sideMove(t *table, r sideRow, d int) (model, tea.Cmd) {
 	return m, nil
 }
 
-// sideAsk — Alt+X: вопрос у строки. Столбец, у которого есть свойства в заметках,
+// sideAsk — X: вопрос у строки. Столбец, у которого есть свойства в заметках,
 // спрашивает и о них.
 func (m model) sideAsk(t *table, r sideRow) (model, tea.Cmd) {
 	m.err = ""
@@ -1123,7 +1123,7 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		}
 		if r.kind == rowView || r.kind == rowLevel || r.kind == rowOption || r.kind == rowColumn || r.kind == rowRule || r.kind == rowGroup || r.kind == rowSource {
 			if own || r.kind == rowLevel {
-				h = append(h, theme.KeyHint{Key: "alt+x", Do: "delete"})
+				h = append(h, theme.KeyHint{Key: "x", Do: "delete"})
 			}
 			h = append(h, theme.KeyHint{Key: "alt+↑↓", Do: "reorder"})
 		}

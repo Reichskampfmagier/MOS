@@ -452,6 +452,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
 		return m.treeKey(msg)
 	}
+	if k == "alt+x" { // удаление строки таблицы; для Neovim это Esc и x — стёрло бы знак
+		return m, nil
+	}
 	switch k {
 	case "alt+left":
 		m.moveFocus(-1)
@@ -512,7 +515,7 @@ func (m model) hints() []theme.KeyHint {
 			theme.KeyHint{Key: "space", Do: "select"},
 			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "alt+enter", Do: "new tab"},
 			theme.KeyHint{Key: "ctrl+enter", Do: "side by side"}, theme.KeyHint{Key: "ctrl+a", Do: "new"},
-			theme.KeyHint{Key: "ctrl+n", Do: "rename"}, theme.KeyHint{Key: "alt+x", Do: "delete"},
+			theme.KeyHint{Key: "ctrl+n", Do: "rename"}, theme.KeyHint{Key: "x", Do: "delete"},
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
 			theme.KeyHint{Key: "ctrl+s", Do: "sort"})

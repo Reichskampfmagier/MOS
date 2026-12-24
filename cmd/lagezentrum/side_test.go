@@ -173,7 +173,7 @@ func TestSideViews(t *testing.T) {
 	if m.shownTable().name != "потом" {
 		t.Fatal("имя вида после отмены и возврата:", m.shownTable().name)
 	}
-	m = tkeys(t, m, "alt+x alt+x")
+	m = tkeys(t, m, "x x")
 	if !strings.Contains(menuText(m), "delete?") {
 		t.Fatal(menuText(m))
 	}
@@ -181,11 +181,11 @@ func TestSideViews(t *testing.T) {
 	if len(disk(t, m).Views) != 2 {
 		t.Fatal("удалено без подтверждения")
 	}
-	m = tkeys(t, m, "alt+x enter")
+	m = tkeys(t, m, "x enter")
 	if len(disk(t, m).Views) != 1 || m.shownTable().name != "all" {
 		t.Fatal(m.err)
 	}
-	m = tkeys(t, row(t, m, "v:all"), "alt+x")
+	m = tkeys(t, row(t, m, "v:all"), "x")
 	if m.err == "" || m.shownTable().side.ask {
 		t.Fatal("последний вид")
 	}
@@ -217,7 +217,7 @@ func TestSideSort(t *testing.T) {
 		t.Fatal("несуществующий столбец")
 	}
 	m = tkeys(t, m, "esc")
-	m = tkeys(t, row(t, m, "s:file.name"), "alt+x enter")
+	m = tkeys(t, row(t, m, "s:file.name"), "x enter")
 	if d := disk(t, m).Views[0].Sort; len(d) != 1 || d[0].Field != "оценка" {
 		t.Fatal(d)
 	}
@@ -267,7 +267,7 @@ func TestSideColumns(t *testing.T) {
 	m = tkeys(t, row(t, m, "c:статус"), "right")
 	m = tkeys(t, row(t, m, "o:статус\x00хочу"), "ctrl+a 'бросил enter")
 	m = tkeys(t, row(t, m, "o:статус\x00бросил"), "alt+up")
-	m = tkeys(t, row(t, m, "o:статус\x00хочу"), "alt+x enter")
+	m = tkeys(t, row(t, m, "o:статус\x00хочу"), "x enter")
 	for _, c := range disk(t, m).Columns {
 		if c.Name == "статус" && strings.Join(c.Options, " ") != "читаю бросил готово" {
 			t.Fatal(c.Options)
@@ -276,7 +276,7 @@ func TestSideColumns(t *testing.T) {
 	// Имя и сведения о файле не меняются.
 	n := len(m.shownTable().log.undo)
 	for _, k := range []string{"c:file.name", "c:file.folder"} {
-		m = tkeys(t, row(t, m, k), "ctrl+n alt+x")
+		m = tkeys(t, row(t, m, k), "ctrl+n x")
 		if m.sideInput() != nil || m.shownTable().side.ask {
 			t.Fatal(k)
 		}
@@ -341,7 +341,7 @@ func TestSideNotes(t *testing.T) {
 	}
 	m = tkeys(t, m, "ctrl+z")
 	// Удаление: непонятое свойство не удаляется.
-	m = tkeys(t, row(t, m, "c:автор"), "alt+x")
+	m = tkeys(t, row(t, m, "c:автор"), "x")
 	if !strings.Contains(menuText(m), "delete in 3 notes?") {
 		t.Fatal(menuText(m))
 	}
@@ -354,7 +354,7 @@ func TestSideNotes(t *testing.T) {
 		t.Fatal(get(t, b, "Книги/Дюна.md"), m.err)
 	}
 	// Базу изменили снаружи — отмена не трогает и заметки.
-	m = tkeys(t, row(t, m, "c:автор"), "alt+x enter")
+	m = tkeys(t, row(t, m, "c:автор"), "x enter")
 	now := get(t, b, "Книги/Дюна.md")
 	put(t, b, "Полка.database", get(t, b, "Полка.database")+"\n")
 	m = tkeys(t, m, "ctrl+z")
@@ -362,7 +362,7 @@ func TestSideNotes(t *testing.T) {
 		t.Fatal(m.err)
 	}
 	// Свойства ни у кого нет — вопрос простой.
-	m = tkeys(t, row(t, m, "c:жанр"), "alt+x")
+	m = tkeys(t, row(t, m, "c:жанр"), "x")
 	if !m.shownTable().side.ask {
 		t.Fatal(menuText(m))
 	}
@@ -378,7 +378,7 @@ func TestSideRead(t *testing.T) {
 	m.set.Write = false
 	was := get(t, m.base, "Полка.database")
 	m = tkeys(t, row(t, m, "columns"), "enter")
-	m = tkeys(t, row(t, m, "c:автор"), "enter ctrl+a ctrl+n alt+x enter alt+down ctrl+z")
+	m = tkeys(t, row(t, m, "c:автор"), "enter ctrl+a ctrl+n x enter alt+down ctrl+z")
 	m = tkeys(t, row(t, m, "s:file.name"), "enter")
 	if get(t, m.base, "Полка.database") != was || m.sideInput() != nil || strings.Contains(menuText(m), "+ ") {
 		t.Fatal("в read что-то изменилось")
@@ -486,7 +486,7 @@ func TestSideSizes(t *testing.T) {
 	for w := MinW; w < 160; w += 9 {
 		for _, h := range []int{MinH, 14, 40} {
 			m := withMenu(t, w, h)
-			for _, keys := range []string{"shift+down", "enter shift+down", "enter 'длинное_имя_столбца,_длиннее_самого_меню_раза_в_два", "enter", "down down", "esc up", "right", "down enter", "esc down enter '12", "esc up up ctrl+n", "esc alt+x", "alt+x", "esc shift+up", "esc"} {
+			for _, keys := range []string{"shift+down", "enter shift+down", "enter 'длинное_имя_столбца,_длиннее_самого_меню_раза_в_два", "enter", "down down", "esc up", "right", "down enter", "esc down enter '12", "esc up up ctrl+n", "esc x", "x", "esc shift+up", "esc"} {
 				m = tkeys(t, m, keys)
 				for i, r := range strings.Split(m.render(), "\n")[:h-1] {
 					if lipgloss.Width(r) != w {

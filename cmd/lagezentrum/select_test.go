@@ -73,7 +73,7 @@ func TestSelectDelete(t *testing.T) {
 	m = dkeys(t, at(t, m, "Папка"), rightKey, space)
 	m = dkeys(t, at(t, m, "Папка/внутри.md"), ctrlSpace)
 	m = dkeys(t, at(t, m, "Б.md"), ctrlSpace)
-	m = dkeys(t, at(t, m, "Папка"), altX)
+	m = dkeys(t, at(t, m, "Папка"), keyX)
 	if !strings.Contains(strings.Join(treeText(m), "\n"), "delete 3?") || !slices.Equal(m.tree.pend, []string{"Папка", "Б.md"}) {
 		t.Fatalf("вопрос: %q, удалит %q", treeText(m), m.tree.pend)
 	}
@@ -90,7 +90,7 @@ func TestSelectDelete(t *testing.T) {
 		t.Fatalf("отмена: %q", m.err)
 	}
 	m = dkeys(t, at(t, m, "Б.md"), space)
-	m = dkeys(t, at(t, m, "а.md"), altX)
+	m = dkeys(t, at(t, m, "а.md"), keyX)
 	if m.tree.cur != "Б.md" || m.tree.confirm != "Б.md" {
 		t.Fatalf("вопрос об одной: у %q", m.tree.confirm)
 	}

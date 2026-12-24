@@ -63,7 +63,7 @@ func TestPassbaseMenu(t *testing.T) {
 	if m.tree.field != nil || m.tree.create || !strings.Contains(m.err, "мои.passbase") {
 		t.Errorf("вторая: поле %v, ошибка %q", m.tree.field, m.err)
 	}
-	m = dkeys(t, at(t, m, "мои.passbase"), tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt}, enterKey)
+	m = dkeys(t, at(t, m, "мои.passbase"), keyX, enterKey)
 	m.focus = focusTree
 	if m = dkeys(t, m, ctrlA, p); m.tree.field == nil {
 		t.Errorf("после удаления: %q", m.err)

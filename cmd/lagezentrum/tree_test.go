@@ -491,7 +491,7 @@ func TestTreeHover(t *testing.T) {
 	if m.tree.cur != "Б.md" {
 		t.Fatalf("ниже строк: %q", m.tree.cur)
 	}
-	m = drive(t, m, altX)
+	m = drive(t, m, keyX)
 	hover(4, 1)
 	if m.tree.cur != "Б.md" || m.tree.confirm != "Б.md" {
 		t.Fatalf("вопрос: курсор %q, про %q", m.tree.cur, m.tree.confirm)

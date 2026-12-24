@@ -274,14 +274,14 @@ func TestTabsFollowFiles(t *testing.T) {
 	// Удалить текущий — вкладка закрыта, текущая — соседняя слева (крайняя).
 	lv.m.focus = focusTree
 	lv.m.tree.cur = "Другая/б.md"
-	lv.typ(altX, enterKey)
+	lv.typ(keyX, enterKey)
 	lv.pump("б удалена", func(m model) bool {
 		return tabsAre("ая.md", "эн.md", "ая.md")(m) && m.tab == 1 && screenHas("а-текст")(m)
 	})
 	// Удалить не текущий — его вкладка закрыта, текущая та же.
 	lv.m.focus = focusTree
 	lv.m.tree.cur = "эн.md"
-	lv.typ(altX, enterKey)
+	lv.typ(keyX, enterKey)
 	lv.pump("эн удалена", func(m model) bool { return tabsAre("ая.md", "ая.md")(m) && slices.Equal(m.nums, []int{2}) })
 	lv.wait(AutosaveDelay + 300*time.Millisecond)
 	if has(t, filepath.Join(b, "эн.md")) || has(t, filepath.Join(b, "Другая", "б.md")) {

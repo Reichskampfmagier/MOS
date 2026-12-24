@@ -79,7 +79,7 @@ func TestFilter(t *testing.T) {
 	if f := disk(t, m).Views[0].Filter; f[0].Field != "куплено" || f[0].Value != "true" || section(m, "filter") != "    куплено is ●\n    + add" {
 		t.Fatal(f, section(m, "filter"))
 	}
-	m = tkeys(t, m, "alt+x")
+	m = tkeys(t, m, "x")
 	if !strings.Contains(menuText(m), "delete?") {
 		t.Fatal(menuText(m))
 	}
@@ -136,7 +136,7 @@ func TestFilterGroups(t *testing.T) {
 	if m.shownTable().side.cur != filterKey(1) {
 		t.Fatal("← из условия — к его группе:", m.shownTable().side.cur)
 	}
-	m = tkeys(t, m, "alt+x enter")
+	m = tkeys(t, m, "x enter")
 	if d := disk(t, m).Views[0].Filter; len(d) != 1 {
 		t.Fatal(d)
 	}
@@ -146,7 +146,7 @@ func TestFilterGroups(t *testing.T) {
 	}
 	m.set.Write = false
 	was := get(t, m.base, "Полка.database")
-	m = tkeys(t, row(t, m, filterKey(1)), "enter alt+up alt+x enter ctrl+a")
+	m = tkeys(t, row(t, m, filterKey(1)), "enter alt+up x enter ctrl+a")
 	if get(t, m.base, "Полка.database") != was || m.sideInput() != nil {
 		t.Fatal("read")
 	}
@@ -219,7 +219,7 @@ func TestSource(t *testing.T) {
 	if d := disk(t, m); d.Sources[0].Folder != "Архив" || d.NewFiles != "Архив" || len(d.Sources[0].Rules) != 1 || m.shownTable().side.cur != sourceKey("Архив") {
 		t.Fatal(d.Sources, d.NewFiles, m.err)
 	}
-	m = tkeys(t, m, "alt+x enter")
+	m = tkeys(t, m, "x enter")
 	if d := disk(t, m); len(d.Sources) != 1 || d.NewFiles != "" || rowNames(m) != "Аэлита, Дюна, Мы" {
 		t.Fatal(d.Sources, rowNames(m))
 	}
@@ -336,7 +336,7 @@ func TestRulesSizes(t *testing.T) {
 		for _, h := range []int{MinH, 14, 40} {
 			m := withMenu(t, w, h)
 			m = tkeys(t, m, "home down enter")
-			for _, keys := range []string{"ctrl+a", "'any enter", "'any enter", "'all enter", "'none enter", "'автор enter", "enter", "'очень_длинное_значение_условия,_длиннее_меню enter", "up enter", "esc alt+x", "esc shift+down enter", "down enter", "enter", "right enter", "esc shift+down enter", "esc shift+up"} {
+			for _, keys := range []string{"ctrl+a", "'any enter", "'any enter", "'all enter", "'none enter", "'автор enter", "enter", "'очень_длинное_значение_условия,_длиннее_меню enter", "up enter", "esc x", "esc shift+down enter", "down enter", "enter", "right enter", "esc shift+down enter", "esc shift+up"} {
 				m = tkeys(t, m, keys)
 				for i, r := range strings.Split(m.render(), "\n")[:h-1] {
 					if lipgloss.Width(r) != w {

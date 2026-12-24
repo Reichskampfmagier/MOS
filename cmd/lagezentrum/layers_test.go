@@ -215,7 +215,7 @@ func TestLayersParentOps(t *testing.T) {
 	m = dkeys(t, m, ctrlZ)
 	// Удаление — в корзину вместе со слоями; отмена — назад оба.
 	m = at(t, m, "день.md")
-	m = dkeys(t, m, altX, enterKey)
+	m = dkeys(t, m, keyX, enterKey)
 	if has(t, filepath.Join(b, "день.md")) || has(t, filepath.Join(b, "день.md.layers")) {
 		t.Fatalf("удаление: %q", m.err)
 	}

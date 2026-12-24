@@ -17,7 +17,7 @@ var (
 	ctrlX = tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}
 	ctrlV = tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl}
 	ctrlZ = tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl}
-	altX  = tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt}
+	keyX  = tea.KeyPressMsg{Code: 'x', Text: "x"}
 )
 
 // at — курсор дерева на путь p.
@@ -153,14 +153,14 @@ func TestTreeRename(t *testing.T) {
 	}
 }
 
-// Удаление: Alt+X — «delete?» у строки; второй Alt+X ничего не меняет;
+// Удаление: X — «delete?» у строки; второй X ничего не меняет;
 // другая клавиша — снимает вопрос; Enter — в корзину базы, курсор на
 // соседней строке; Ctrl+Z — на место.
 func TestTreeDelete(t *testing.T) {
 	b := treeBase(t)
 	m := treeModel(t, b)
 	m = at(t, m, "Б.md")
-	m = dkeys(t, m, altX)
+	m = dkeys(t, m, keyX)
 	if !strings.Contains(strings.Join(treeText(m), "\n"), "delete?") {
 		t.Fatalf("нет вопроса: %q", treeText(m))
 	}
@@ -168,12 +168,12 @@ func TestTreeDelete(t *testing.T) {
 	if m.tree.confirm != "" || m.tree.cur != "Б.md" || !has(t, filepath.Join(b, "Б.md")) {
 		t.Fatal("другая клавиша не только сняла вопрос")
 	}
-	m = dkeys(t, m, altX, altX, enterKey)
+	m = dkeys(t, m, keyX, keyX, enterKey)
 	if has(t, filepath.Join(b, "Б.md")) || !has(t, filepath.Join(b, TrashDir, "files", "Б.md")) || m.tree.cur != "журнал.brht" {
 		t.Fatalf("удаление: курсор %q, ошибка %q", m.tree.cur, m.err)
 	}
 	m = at(t, m, "Папка")
-	m = dkeys(t, m, altX, enterKey)
+	m = dkeys(t, m, keyX, enterKey)
 	if has(t, filepath.Join(b, "Папка")) {
 		t.Fatal("папка не удалена")
 	}
@@ -294,7 +294,7 @@ func TestTreeOpsFollowOpen(t *testing.T) {
 	}
 	lv.m.focus = focusTree
 	lv.m.tree.cur = "новое.md"
-	lv.typ(altX, enterKey)
+	lv.typ(keyX, enterKey)
 	lv.pump("закрыт", func(m model) bool { return m.file == "" })
 	lv.wait(AutosaveDelay + 300*1e6)
 	if has(t, filepath.Join(b, "новое.md")) {
@@ -322,7 +322,7 @@ func TestTreeRedo(t *testing.T) {
 	m = dkeys(t, m, txt("В")...)
 	m = dkeys(t, m, enterKey)
 	m = at(t, m, "В.md")
-	m = dkeys(t, m, altX, enterKey)
+	m = dkeys(t, m, keyX, enterKey)
 	m = dkeys(t, m, ctrlZ, ctrlZ, ctrlZ)
 	if has(t, filepath.Join(b, "Новая")) || !has(t, filepath.Join(b, "Б.md")) {
 		t.Fatal("не отменилось")
@@ -349,7 +349,7 @@ func TestTreeRedo(t *testing.T) {
 		t.Fatal("повторённое не отменилось")
 	}
 	m = at(t, m, "а.md")
-	m = dkeys(t, m, altX, enterKey)
+	m = dkeys(t, m, keyX, enterKey)
 	m = dkeys(t, m, ctrlShiftZ)
 	if m.err != "nothing to redo" || !has(t, filepath.Join(b, "В.md")) {
 		t.Fatalf("после нового действия: %q", m.err)
@@ -361,7 +361,7 @@ func TestTreeRedo(t *testing.T) {
 func TestTreeKeysFromEditor(t *testing.T) {
 	b := treeBase(t)
 	m := treeModel(t, b)
-	for _, k := range []tea.KeyPressMsg{ctrlA, ctrlN, altX, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}, ctrlX} {
+	for _, k := range []tea.KeyPressMsg{ctrlA, ctrlN, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}, ctrlX} {
 		m.focus = focusEditor
 		m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, nil
 		m = dkeys(t, m, k)
@@ -370,6 +370,15 @@ func TestTreeKeysFromEditor(t *testing.T) {
 		}
 	}
 	m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, nil
+	m.focus = focusEditor
+	if m = dkeys(t, m, keyX); m.focus != focusEditor || m.tree.confirm != "" {
+		t.Error("x из редактора — удаление")
+	}
+	m.focus = focusTree
+	if m = dkeys(t, m, tea.KeyPressMsg{Code: 'ч', Text: "ч"}); m.tree.confirm == "" {
+		t.Error("ч в дереве не спросила об удалении")
+	}
+	m = dkeys(t, m, esc)
 	m.set.HideTree = true
 	m.focus = focusEditor
 	m = dkeys(t, m, ctrlA)
@@ -397,5 +406,20 @@ func TestTreeMarkPictures(t *testing.T) {
 		if w := ansi.StringWidth(line); w != m.width {
 			t.Fatalf("строка %d шириной %d", i, w)
 		}
+	}
+}
+
+// В редакторе x — буква, а прежнее Alt+X не делает ничего: ни вопроса, ни Esc для
+// Neovim.
+func TestNvimPlainX(t *testing.T) {
+	lv := newLive(t, "один\n", 80, 12)
+	lv.pump("текст", screenHas("один"))
+	lv.write()
+	lv.settle()
+	mode := lv.m.scr.mode
+	lv.typ(keyX, keyed("alt+x"), keyX)
+	lv.pump("набрано", func(model) bool { return lv.buf() == "xxодин" })
+	if lv.m.scr.mode != mode || lv.m.focus != focusEditor || lv.m.tree.confirm != "" {
+		t.Fatal(lv.m.scr.mode, lv.m.focus, lv.m.tree.confirm)
 	}
 }
