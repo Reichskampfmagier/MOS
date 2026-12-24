@@ -135,12 +135,7 @@ func (db Database) ToNote(id, folder string) (file, text string, err error) {
 	}
 	set := func(name string, kind Kind, v Value) {
 		if err == nil && !v.Empty() {
-			if !kind.Fits(v) { // столбцу сменили вид: записанное переходит как есть
-				if kind = Text; len(v) > 1 {
-					kind = Multi
-				}
-			}
-			text, err = SetProp(text, name, kind, v)
+			text, err = SetProp(text, name, kind.KindFor(v), v) // столбцу сменили вид: записанное переходит как есть
 		}
 	}
 	for _, c := range db.Columns {

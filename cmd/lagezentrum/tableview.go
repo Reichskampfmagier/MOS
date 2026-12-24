@@ -70,16 +70,25 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 		if t.total > 0 {
 			word = "no matches"
 		}
-		rows = append(rows, " "+st.Dim.Render(word))
+		word = " " + st.Dim.Render(word)
+		if m.set.Write {
+			word += st.Hint.Render(" · ctrl+a new")
+		}
+		if !t.adding() {
+			rows = append(rows, word)
+		}
 	}
-	for i := t.top; i < len(t.rows) && len(rows) < l.h; i++ {
+	for i := t.top; i < t.count() && len(rows) < l.h; i++ {
 		rows = append(rows, t.line(st, spans, w, i, m.focus == focusEditor && i == t.row))
 	}
-	return fitRows(rows, w, l.h)
+	return m.cellOverlay(st, t, l, fitRows(rows, w, l.h))
 }
 
 // tableSep — линия между столбцами: тусклее линий рамки.
-func tableSep(st theme.Styles) lipgloss.Style {
+func tableSep(st theme.Styles, dragged bool) lipgloss.Style {
+	if dragged { // её тянут — ярче
+		return lipgloss.NewStyle().Foreground(st.Gray[2])
+	}
 	return lipgloss.NewStyle().Foreground(st.Shade(st.Line))
 }
 
@@ -150,7 +159,7 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 	used := 0
 	for i, s := range spans {
 		if i > 0 {
-			b.WriteString(tableSep(st).Render("│"))
+			b.WriteString(tableSep(st, t.drag-1 == spans[i-1].col).Render("│"))
 			used++
 		}
 		title := nameTitle
@@ -204,17 +213,24 @@ func (t *table) place(s string, at tableSpan) string {
 // фоне поярче.
 func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor bool) string {
 	var b strings.Builder
-	r, used := t.rows[i], 0
-	for i, s := range spans {
-		if i > 0 {
-			sep := tableSep(st)
+	used := 0
+	var r database.Row // строка новой записи пуста
+	if i < len(t.rows) {
+		r = t.rows[i]
+	}
+	for j, s := range spans {
+		if j > 0 {
+			sep := tableSep(st, t.drag-1 == spans[j-1].col)
 			if cursor {
 				sep = sep.Background(st.Tint[theme.Inactive])
 			}
 			b.WriteString(sep.Render("│"))
 			used++
 		}
-		text, odd := t.cell(r, s.col)
+		text, odd := "", false
+		if i < len(t.rows) {
+			text, odd = t.cell(r, s.col)
+		}
 		style := st.Row
 		switch {
 		case odd:
@@ -243,7 +259,7 @@ func (m model) tableItems(st theme.Styles) []string {
 	item := func(s string) string { return " " + st.Row.Render(s) + " " }
 	left := []string{item(safeName(filepath.Clean(m.table())))}
 	if t := m.shownTable(); t != nil && t.ready && t.err == "" {
-		left = append(left, item(safeName(t.db.Views[t.view].Name)), item(fmt.Sprintf("%d / %d", len(t.rows), t.total)))
+		left = append(left, item(modeName(m.set.Write)), item(safeName(t.db.Views[t.view].Name)), item(fmt.Sprintf("%d / %d", len(t.rows), t.total)))
 	}
 	return left
 }

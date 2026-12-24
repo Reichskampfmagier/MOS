@@ -7,6 +7,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -15,6 +16,9 @@ import (
 
 // TestFile — заметка с пробными метками (marks.go).
 const TestFile = "test.md"
+
+// QuitWait — сколько выход ждёт записи правок.
+const QuitWait = 3 * time.Second
 
 // MaxFPS — частота кадров: наибольшая, какую позволяет Bubble Tea.
 const MaxFPS = 120
@@ -58,6 +62,7 @@ func main() {
 		}
 		fm.watch.Close()
 		fm.tableWatch.Close()
+		fm.jobs.wait(QuitWait) // правки таблиц — на диск
 		if fm.ed != nil {
 			fm.ed.save() // до остановки: запросы выполняются по очереди
 			fm.ed.stop()

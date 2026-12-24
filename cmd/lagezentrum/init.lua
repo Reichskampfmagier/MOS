@@ -251,6 +251,33 @@ function _G.lagezentrum_save()
 		end
 	end
 end
+-- lagezentrum_reread — файл (список его имён) записала таблица
+-- (tableedit.go), правок в буфере нет: взять с диска только изменившиеся
+-- строки. Перечитать буфер целиком — значит потерять место курсора в нём.
+function _G.lagezentrum_reread(names)
+	for _, b in ipairs(vim.api.nvim_list_bufs()) do
+		local name = vim.api.nvim_buf_get_name(b)
+		if vim.api.nvim_buf_is_loaded(b) and vim.tbl_contains(names, name) then
+			local new = vim.fn.readfile(name)
+			if vim.bo[b].fileformat == 'dos' then
+				for i, l in ipairs(new) do new[i] = l:gsub('\r$', '') end
+			end
+			if vim.bo[b].bomb and new[1] then new[1] = new[1]:gsub('^\239\187\191', '') end
+			local old = vim.api.nvim_buf_get_lines(b, 0, -1, true)
+			local n = math.min(#old, #new)
+			local head, tail = 0, 0
+			while head < n and old[head + 1] == new[head + 1] do head = head + 1 end
+			while tail < n - head and old[#old - tail] == new[#new - tail] do tail = tail + 1 end
+			local can = vim.bo[b].modifiable
+			vim.bo[b].modifiable = true
+			vim.api.nvim_buf_set_lines(b, head, #old - tail, true, vim.list_slice(new, head + 1, #new - tail))
+			vim.bo[b].modifiable, vim.bo[b].modified = can, false
+			own[b] = true -- время файла — запомнить, а не спорить
+			pcall(vim.cmd, 'silent! checktime ' .. b)
+			own[b] = nil
+		end
+	end
+end
 -- lagezentrum_resolve — конфликт файла path решён: reload — взять версию с
 -- диска, иначе — записать свою поверх.
 function _G.lagezentrum_resolve(path, reload)

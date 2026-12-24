@@ -298,6 +298,10 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 		}
 	}
 	m.pairs = pairs
+	for _, t := range m.tables {
+		t.follow(moves)
+		m.jobs.add(func() { t.log.follow(moves) })
+	}
 	for p := range m.conflicts {
 		for _, mv := range moves {
 			if under(p, mv[0]) {

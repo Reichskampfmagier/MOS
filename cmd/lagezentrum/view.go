@@ -108,7 +108,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 		top = m.tableCross(st, top, "┬", at)
 		if m.scr == nil || !m.scr.cmdLineOn() {
-			if len(t.rows)-t.top >= l.h-tableHead { // строки доходят до низа
+			if t.count()-t.top >= l.h-tableHead { // строки доходят до низа
 				bottom = m.tableCross(st, bottom, "┴", at)
 			}
 		}

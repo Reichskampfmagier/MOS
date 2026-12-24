@@ -1,0 +1,719 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/database"
+	"magicos/internal/theme"
+)
+
+// Правка ячейки. Поле — прямо в ней: Enter сохраняет, Esc оставляет как было,
+// Tab сохраняет и переходит к соседней. Набранное не подходит столбцу — поле
+// остаётся открытым, внизу ошибка словом. Ушли из ячейки мышью или сочетанием —
+// набранное сохраняется.
+//
+// У choice и multi под ячейкой список: набранное его сужает, чего в нём нет —
+// добавит «+ слово». У multi Enter ставит и снимает отметку, список остаётся.
+//
+// Так же вводится имя: новой записи (строка внизу) и переименованной строки.
+// Править можно только в write.
+
+// cellField — что вводится. Ячейка — по строке и столбцу, а не по номерам: пока
+// набирают, строки могут переставиться.
+type cellField struct {
+	key    string // строка; "" — новая запись
+	name   string // столбец; database.FileName — имя
+	kind   database.Kind
+	was    string // текст, с которого начали
+	text   []rune
+	pos    int
+	picked time.Time
+	back   string // новая запись: где был курсор
+
+	pick bool     // список (choice, multi)
+	all  []string // из чего выбирать
+	sel  int
+}
+
+// CellMax — самое длинное значение, которое набирают в ячейке.
+const CellMax = 4096
+
+// CellW — поле не уже этого: в узкой ячейке набранного не видно. Лишнее ложится
+// поверх соседних.
+const CellW = 24
+
+// editing — таблица на экране, где что-то вводится; nil — нигде.
+func (m model) editing() *table {
+	if t := m.shownTable(); m.open && t != nil && t.field != nil {
+		return t
+	}
+	return nil
+}
+
+// leavesCell — сочетание, которым уходят из ячейки.
+func leavesCell(k string) bool {
+	return tabsKey(k) || k == "ctrl+q" || k == "ctrl+i" || k == "alt+left" || k == "alt+right" || k == "alt+v"
+}
+
+// checkField — строка или столбец поля пропали снаружи: вводить некуда.
+func (t *table) checkField() {
+	f := t.field
+	if f == nil || f.key != "" && t.rowAt(f.key) < 0 || t.column(f.name) < 0 {
+		t.field = nil
+		return
+	}
+	if f.key != "" {
+		t.key, t.col = f.key, t.column(f.name)
+	}
+}
+
+// open — начать ввод.
+func (m *model) openCell(t *table, f *cellField) tea.Cmd {
+	m.err = ""
+	f.picked = time.Now()
+	f.pos = len(f.text)
+	t.field = f
+	return m.startTick()
+}
+
+// closeCell — конец ввода; строки, видные только из-за него, уходят.
+func (t *table) closeCell() {
+	f := t.field
+	if f == nil {
+		return
+	}
+	t.field = nil
+	if f.key == "" {
+		t.key = f.back
+		t.moveTo(max(t.rowAt(t.key), 0), t.col)
+	} else if len(t.db.Views[t.view].Filter) > 0 {
+		t.build()
+	}
+}
+
+// editKey — клавиша правки: новая запись, имя, удаление, буфер, отмена или буква
+// на значении — сразу править, заменяя старое.
+func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
+	if k == "ctrl+c" {
+		if s := t.copied(); s != "" {
+			m.err = ""
+			return m, copyText(s), true
+		}
+		return m, nil, true
+	}
+	if !m.set.Write {
+		return m, nil, false
+	}
+	var cmd tea.Cmd
+	switch k {
+	case "ctrl+a":
+		cmd = m.openCell(t, &cellField{name: database.FileName, back: t.key})
+		t.moveTo(len(t.rows), 0)
+	case "ctrl+n":
+		if t.row < len(t.rows) {
+			r := t.rows[t.row]
+			cmd = m.openCell(t, &cellField{key: r.Key(), name: database.FileName, was: r.Name, text: []rune(r.Name)})
+			t.checkField()
+		}
+	case "alt+x":
+		if t.row < len(t.rows) {
+			t.ask = "delete?"
+			if t.rows[t.row].File != "" {
+				t.ask = "delete file?"
+			}
+		}
+	case "ctrl+v":
+		p := t.pasteHere("")
+		if p.name == database.FileName {
+			return m, nil, true
+		}
+		cmd = pasteCell(p)
+	case "ctrl+z":
+		m, cmd = m.tableDo(t, tableOp{back: true})
+	case "ctrl+shift+z":
+		m, cmd = m.tableDo(t, tableOp{again: true})
+	default:
+		if t.col == 0 || msg.Text == "" || msg.Text == ":" || msg.Text == " " || msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 || t.fixed(t.col) {
+			return m, nil, false
+		}
+		m, cmd = m.editCell(t, msg.Text)
+	}
+	return m, cmd, true
+}
+
+// fixed — столбец говорит о файле: не правится.
+func (t *table) fixed(col int) bool {
+	return col > 0 && strings.HasPrefix(t.fields[col-1].Name, database.FilePrefix)
+}
+
+// editCell — править значение под курсором: галочку — переключить, у choice и
+// multi — список, у остальных — поле. typed — с какой буквы начали: она заменяет
+// старое.
+func (m model) editCell(t *table, typed string) (model, tea.Cmd) {
+	if !m.set.Write || t.col == 0 || t.row >= len(t.rows) || t.fixed(t.col) {
+		return m, nil
+	}
+	r, name, kind := t.rows[t.row], t.fields[t.col-1].Name, t.kinds[t.col-1]
+	if r.Locked[name] {
+		m.err = errInTheNote.Error()
+		return m, nil
+	}
+	v := r.Values[name]
+	f := &cellField{key: r.Key(), name: name, kind: kind, text: []rune(typed)}
+	switch kind {
+	case database.Check:
+		if typed != "" {
+			return m, nil
+		}
+		on := "true"
+		if v.String() == on {
+			on = "false"
+		}
+		return m.setCell(t, r.Key(), name, database.Value{on}, "")
+	case database.Choice, database.Multi:
+		f.pick, f.all = true, t.db.Choices(name, t.notes)
+		f.sel = f.start(v)
+	default:
+		if f.was = cellText(kind, v); typed == "" {
+			f.text = []rune(f.was)
+		}
+	}
+	return m, m.openCell(t, f)
+}
+
+// cellText — значение, как его набирают и копируют.
+func cellText(kind database.Kind, v database.Value) string {
+	if kind == database.Date && !v.Empty() && kind.Fits(v) {
+		s, _ := dateText(v[0])
+		return s
+	}
+	return v.String()
+}
+
+// setCell — новое значение ячейки; option — новый вариант столбца.
+func (m model) setCell(t *table, key, name string, v database.Value, option string) (model, tea.Cmd) {
+	i := t.rowAt(key)
+	if i < 0 {
+		m.err = errRowGone.Error()
+		return m, nil
+	}
+	r := t.rows[i]
+	if sameValue(r.Values[name], v) && !r.Locked[name] {
+		return m, nil
+	}
+	o := tableOp{key: key, field: name}
+	if r.File != "" {
+		o.note, o.prop, o.kind, o.value = r.File, name, t.db.KindOf(name), v
+	}
+	if option != "" || r.ID != "" {
+		o.change = func(db *database.Database) error {
+			if option != "" {
+				if err := db.AddOption(name, option); err != nil {
+					return err
+				}
+			}
+			if r.ID == "" {
+				return nil
+			}
+			return db.Set(r.ID, name, v...)
+		}
+	}
+	return m.tableDo(t, o)
+}
+
+// saveCell — сохранить набранное и закрыть поле; ok — false: не подходит, поле
+// осталось. Список просто закрывается: выбирают в нём Enter.
+func (m model) saveCell(t *table) (model, tea.Cmd, bool) {
+	f := t.field
+	m.err = ""
+	text := strings.TrimSpace(string(f.text))
+	switch {
+	case f.name == database.FileName:
+		return m.saveName(t, text)
+	case f.pick, string(f.text) == f.was:
+		t.closeCell()
+		return m, nil, true
+	}
+	v, err := f.kind.Read(string(f.text))
+	if err != nil {
+		m.err = err.Error()
+		return m, nil, false
+	}
+	t.closeCell()
+	m, cmd := m.setCell(t, f.key, f.name, v, "")
+	return m, cmd, true
+}
+
+// saveName — имя готово: новая запись или новое имя строки. Пустое — ничего.
+func (m model) saveName(t *table, name string) (model, tea.Cmd, bool) {
+	f := t.field
+	if name == "" || name == f.was {
+		t.closeCell()
+		return m, nil, true
+	}
+	if f.key == "" {
+		t.closeCell()
+		id, view := database.NewID(), t.db.Views[t.view].Name
+		t.key, t.col = "#"+id, 0
+		t.keep = append(t.keep, t.key)
+		m, cmd := m.tableDo(t, tableOp{key: t.key, field: f.name, change: func(db *database.Database) error {
+			return db.InsertRecord(id, name, db.ViewAt(view))
+		}})
+		return m, cmd, true
+	}
+	i := t.rowAt(f.key)
+	if i < 0 {
+		t.closeCell()
+		return m, nil, true
+	}
+	r := t.rows[i]
+	if r.File == "" {
+		t.closeCell()
+		m, cmd := m.tableDo(t, tableOp{key: f.key, field: f.name, change: func(db *database.Database) error { return db.SetName(r.ID, name) }})
+		return m, cmd, true
+	}
+	name += filepath.Ext(r.File)
+	err := checkName(name)
+	to := filepath.Join(parentOf(r.File), name)
+	if err == nil {
+		if _, serr := os.Lstat(filepath.Join(m.base, to)); serr == nil {
+			err = errExists
+		}
+	}
+	if err != nil {
+		m.err = err.Error()
+		return m, nil, false
+	}
+	t.closeCell()
+	m, cmd := m.tableDo(t, tableOp{key: f.key, field: f.name, file: func(base string) (treeOpMsg, []step, [][2]string, []string) {
+		steps, moves, err := moveWithLayers(base, r.File, to) // как в дереве
+		return treeOpMsg{err: err}, steps, moves, nil
+	}})
+	return m, cmd, true
+}
+
+// deleteRow — убрать строку под курсором: запись — из базы, заметку — в корзину.
+func (m model) deleteRow(t *table) (model, tea.Cmd) {
+	if t.row >= len(t.rows) {
+		return m, nil
+	}
+	r := t.rows[t.row]
+	o := tableOp{key: r.Key(), field: database.FileName}
+	if r.ID != "" {
+		o.change = func(db *database.Database) error { return db.RemoveRecord(r.ID) }
+	} else {
+		o.file = func(base string) (treeOpMsg, []step, [][2]string, []string) {
+			steps, gone, err := trashWithLayers(base, r.File)
+			return treeOpMsg{err: err}, steps, nil, gone
+		}
+	}
+	return m.tableDo(t, o)
+}
+
+// cellKey — клавиша, пока в ячейке что-то вводится.
+func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
+	f := t.field
+	switch k {
+	case "esc":
+		m.err = ""
+		t.closeCell()
+		return m, nil
+	case "home":
+		f.pos, f.picked = 0, time.Now()
+		return m, nil
+	case "end":
+		f.pos, f.picked = len(f.text), time.Now()
+		return m, nil
+	case "delete":
+		if f.pos < len(f.text) {
+			f.text = slices.Delete(f.text, f.pos, f.pos+1)
+			f.typed(t)
+		}
+		return m, nil
+	case "up", "down":
+		if n := len(f.items(t)); f.pick && n > 0 {
+			f.sel = (f.sel + n + map[string]int{"up": -1, "down": 1}[k]) % n
+		}
+		return m, nil
+	case "ctrl+c":
+		return m, copyText(string(f.text))
+	case "ctrl+v":
+		return m, pasteCell(t.pasteHere(""))
+	case "enter":
+		if f.pick {
+			return m.pickItem(t)
+		}
+		m, cmd, _ := m.saveCell(t)
+		return m, cmd
+	case "tab", "shift+tab":
+		return m.tabCell(t, map[string]int{"tab": 1, "shift+tab": -1}[k])
+	}
+	text, pos, ok := theme.EditCaret(msg, f.text, f.pos, CellMax)
+	if ok {
+		changed := string(text) != string(f.text) || len(text) != len(f.text)
+		f.text, f.pos, f.picked = text, pos, time.Now()
+		if changed || k == "backspace" || msg.Text != "" {
+			m.err = ""
+			f.typed(t)
+		}
+	}
+	return m, nil
+}
+
+// typed — набранное изменилось: в списке выбран первый подходящий.
+func (f *cellField) typed(t *table) {
+	f.picked = time.Now()
+	if f.pick {
+		f.sel = 0
+		if len(f.text) == 0 {
+			f.sel = f.start(t.valueOf(f))
+		}
+	}
+}
+
+// tabCell — сохранить и перейти на d столбцов: там — сразу править. Галочка и
+// сведения о файле поля не имеют: на первой курсор просто останавливается,
+// вторые пропускаются. Дальше столбцов нет — курсор остаётся.
+func (m model) tabCell(t *table, d int) (model, tea.Cmd) {
+	f := t.field
+	var saved tea.Cmd
+	if f.pick && len(f.text) > 0 {
+		m, saved = m.pickItem(t)
+		t.closeCell()
+	} else {
+		mm, cmd, ok := m.saveCell(t)
+		if !ok {
+			return mm, nil
+		}
+		m, saved = mm, cmd
+	}
+	if t.row >= len(t.rows) {
+		return m, saved
+	}
+	for c := t.col + d; c >= 0 && c <= len(t.fields); c += d {
+		if t.fixed(c) || c > 0 && t.rows[t.row].Locked[t.fields[c-1].Name] {
+			continue
+		}
+		t.moveTo(t.row, c)
+		if c == 0 || t.kinds[c-1] == database.Check {
+			return m, saved
+		}
+		m, cmd := m.editCell(t, "")
+		return m, tea.Batch(saved, cmd)
+	}
+	return m, saved
+}
+
+// tablePasteMsg — вставить text в ячейку, где нажали Ctrl+V.
+type tablePasteMsg struct {
+	t         *table
+	key, name string
+	field     bool // в поле, которое тогда было открыто
+	text      string
+}
+
+// pasteHere — вставка text туда, где сейчас курсор.
+func (t *table) pasteHere(text string) tablePasteMsg {
+	p := tablePasteMsg{t: t, key: t.key, name: database.FileName, text: text}
+	if t.col > 0 && t.col <= len(t.fields) {
+		p.name = t.fields[t.col-1].Name
+	}
+	if t.field != nil {
+		p.key, p.name, p.field = t.field.key, t.field.name, true
+	}
+	return p
+}
+
+// pasteCell — прочитать буфер обмена для вставки p.
+func pasteCell(p tablePasteMsg) tea.Cmd {
+	return func() tea.Msg {
+		text, err := clipPaste()
+		if err != nil {
+			return clipErrMsg{err}
+		}
+		p.text = text
+		return p
+	}
+}
+
+// tablePaste — вставить: в поле — у каретки, иначе — вместо значения.
+func (m model) tablePaste(p tablePasteMsg) (model, tea.Cmd) {
+	t := p.t
+	text := strings.TrimRight(strings.ReplaceAll(p.text, "\r", ""), "\n")
+	if t != m.shownTable() || !t.ready || t.err != "" || !m.set.Write || text == "" {
+		return m, nil
+	}
+	if f := t.field; f != nil {
+		if p.field && f.key == p.key && f.name == p.name {
+			in := []rune(strings.Join(strings.Fields(text), " "))
+			f.text = slices.Insert(f.text, f.pos, in[:min(len(in), max(CellMax-len(f.text), 0))]...)
+			f.pos = min(f.pos+len(in), len(f.text))
+			m.err = ""
+			f.typed(t)
+		}
+		return m, nil
+	}
+	c, i := t.column(p.name), t.rowAt(p.key)
+	if p.field || c < 1 || i < 0 || t.fixed(c) {
+		return m, nil
+	}
+	if t.rows[i].Locked[p.name] {
+		m.err = errInTheNote.Error()
+		return m, nil
+	}
+	in, kind := []string{strings.ReplaceAll(text, "\n", " ")}, t.kinds[c-1]
+	if kind == database.Multi {
+		in = strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '\n' })
+	}
+	v, err := kind.Read(in...)
+	if err != nil {
+		m.err = err.Error()
+		return m, nil
+	}
+	return m.setCell(t, p.key, p.name, v, "")
+}
+
+// copied — что скопирует Ctrl+C.
+func (t *table) copied() string {
+	if t.row >= len(t.rows) {
+		return ""
+	}
+	r := t.rows[t.row]
+	if t.col == 0 {
+		return r.Name
+	}
+	return cellText(t.kinds[t.col-1], r.Values[t.fields[t.col-1].Name])
+}
+
+// ——— Список под ячейкой ———
+
+// pickRow — строка списка: value — что выберут; add — такого ещё нет; none —
+// убрать значение.
+type pickRow struct {
+	value         string
+	on, add, none bool
+}
+
+// valueOf — что сейчас стоит в ячейке поля.
+func (t *table) valueOf(f *cellField) database.Value {
+	if i := t.rowAt(f.key); i >= 0 {
+		return t.rows[i].Values[f.name]
+	}
+	return nil
+}
+
+// start — с какой строки список открывается: у choice — с нынешнего значения.
+func (f *cellField) start(v database.Value) int {
+	if f.kind == database.Choice && !v.Empty() {
+		return max(slices.Index(f.all, v[0]), 0)
+	}
+	return 0
+}
+
+// items — строки списка: подходящие набранному; ничто с ним не совпало — ещё и
+// «+ набранное»; у choice со значением — «none», чтобы его убрать.
+func (f *cellField) items(t *table) []pickRow {
+	fold := func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "ё", "е") }
+	typed := strings.TrimSpace(string(f.text))
+	v, exact := t.valueOf(f), false
+	var out []pickRow
+	for _, s := range f.all {
+		if strings.Contains(fold(s), fold(typed)) {
+			out = append(out, pickRow{value: s, on: slices.Contains(v, s)})
+			exact = exact || fold(s) == fold(typed)
+		}
+	}
+	if typed != "" && !exact {
+		out = append(out, pickRow{value: typed, add: true})
+	}
+	if typed == "" && f.kind == database.Choice && !v.Empty() {
+		out = append(out, pickRow{none: true})
+	}
+	return out
+}
+
+// pickItem — Enter в списке.
+func (m model) pickItem(t *table) (model, tea.Cmd) {
+	f := t.field
+	list := f.items(t)
+	if f.sel >= len(list) {
+		t.closeCell()
+		return m, nil
+	}
+	it := list[f.sel]
+	option := ""
+	if it.add {
+		option = it.value
+	}
+	if f.kind == database.Choice {
+		v := database.Value{it.value}
+		if it.none {
+			v = nil
+		}
+		t.closeCell()
+		return m.setCell(t, f.key, f.name, v, option)
+	}
+	v := slices.Clone(t.valueOf(f))
+	if i := slices.Index(v, it.value); i >= 0 {
+		v = slices.Delete(v, i, i+1)
+	} else {
+		v = append(v, it.value)
+	}
+	if it.add {
+		f.all = append(slices.Clone(f.all), it.value)
+	}
+	if len(f.text) > 0 { // набранное сделало своё дело: снова весь список, курсор — на выбранном
+		f.text, f.pos = nil, 0
+		f.sel = max(slices.Index(f.all, it.value), 0)
+	}
+	return m.setCell(t, f.key, f.name, v, option)
+}
+
+// PickW и PickH — самый большой список под ячейкой.
+const (
+	PickW = 40
+	PickH = 10
+)
+
+// pickBox — список окном: где его левый верхний угол в таблице и какая строка в
+// нём первая. Снизу не влезает — над ячейкой.
+func (m model) pickBox(st theme.Styles, t *table, l layout) (box []string, x, y, first int) {
+	f := t.field
+	list := f.items(t)
+	if len(list) == 0 {
+		return nil, 0, 0, 0
+	}
+	cx, cy, _ := t.cellPlace(l)
+	below, above := l.h-cy-1, cy
+	h := min(len(list), PickH, max(below, above)-2)
+	if h < 1 {
+		return nil, 0, 0, 0
+	}
+	first = max(min(f.sel-h/2, len(list)-h), 0)
+	inner := 12
+	for _, it := range list {
+		inner = max(inner, min(ansi.StringWidth(safeName(it.value))+5, PickW, l.editW-2))
+	}
+	var lines []string
+	for i := first; i < first+h; i++ {
+		it, bg, fg := list[i], lipgloss.NewStyle(), st.Gray[1]
+		mark := " "
+		if i == f.sel {
+			bg, fg, mark = bg.Background(st.Tint[theme.Inactive]), st.Gray[3], theme.GlyphCursor
+		}
+		state := theme.Inactive
+		if it.on {
+			state = theme.Active
+		}
+		glyph := bg.Foreground(st.Color(state)).Render(theme.Glyph(state))
+		name := safeName(it.value)
+		switch {
+		case it.add:
+			glyph = bg.Foreground(fg).Render("+")
+		case it.none:
+			glyph, name = bg.Render(" "), "none"
+		}
+		name = ansi.Truncate(name, inner-5, "…")
+		name += strings.Repeat(" ", max(inner-4-ansi.StringWidth(name), 0))
+		lines = append(lines, bg.Render(" ")+bg.Foreground(st.Gray[3]).Render(mark)+glyph+bg.Foreground(fg).Render(" "+name))
+	}
+	box = strings.Split(st.Panel(inner+2, st.FrameLine(inner), lines, st.FrameLine(inner)), "\n")
+	x, y = max(min(cx, l.editW-inner-2), 0), cy+1
+	if below < h+2 && above > below {
+		y = cy - len(box)
+	}
+	return box, x, y, first
+}
+
+// cellPlace — где поле в таблице: столбец, строка и ширина.
+func (t *table) cellPlace(l layout) (x, y, w int) {
+	y = tableHead + t.row - t.top
+	for _, s := range t.spans(l.editW) {
+		if s.col == t.col {
+			w := max(s.w, min(CellW, l.editW))
+			w = min(max(w, ansi.StringWidth(safeName(string(t.field.text)))+3), l.editW)
+			return max(min(s.x, l.editW-w), 0), y, w
+		}
+	}
+	return 0, y, min(CellW, l.editW)
+}
+
+// cellOverlay — поле и список поверх строк таблицы; вопрос — у строки курсора.
+func (m model) cellOverlay(st theme.Styles, t *table, l layout, rows []string) []string {
+	if t.ask != "" && t.row < len(t.rows) {
+		chip := " " + st.Chip(theme.Alert, t.ask) + " "
+		w := lipgloss.Width(chip)
+		x := max(min(t.spans(l.editW)[0].w, l.editW-w), 0)
+		return overlay(rows, []string{chip}, x, tableHead+t.row-t.top, l.editW)
+	}
+	if t.field == nil {
+		return rows
+	}
+	x, y, w := t.cellPlace(l)
+	rows = overlay(rows, []string{t.field.line(st, m.now, w)}, x, y, l.editW)
+	if t.field.pick {
+		if box, x, y, _ := m.pickBox(st, t, l); box != nil {
+			rows = overlay(rows, box, x, y, l.editW)
+		}
+	}
+	return rows
+}
+
+// line — поле шириной w: набранное и каретка; длинное сдвигается так, чтобы
+// каретка была видна.
+func (f *cellField) line(st theme.Styles, now time.Time, w int) string {
+	bg := lipgloss.NewStyle().Background(st.MarkBg[theme.Inactive])
+	room := max(w-3, 1) // поля по знаку и каретка
+	before, after := safeName(string(f.text[:f.pos])), safeName(string(f.text[f.pos:]))
+	keep := min(ansi.StringWidth(after), room/2)
+	if n := ansi.StringWidth(before); n > room-keep {
+		before = ansi.TruncateLeft(before, n-(room-keep)+1, "…")
+	}
+	after = ansi.Truncate(after, max(room-ansi.StringWidth(before), 0), "…")
+	text := bg.Foreground(st.Gray[3])
+	s := text.Render(" "+before) + bg.Foreground(st.Blink(now, f.picked)).Render(theme.GlyphCaret) + text.Render(after)
+	return s + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(s), 0)))
+}
+
+// clickCell — щелчок, пока идёт ввод: по строке списка — выбрать её, по самому
+// полю — ничего; мимо — набранное сохраняется, и щелчок идёт дальше (done —
+// false). Не подходит столбцу — поле остаётся.
+func (m model) clickCell(t *table, ms tea.Mouse) (_ model, _ tea.Cmd, done bool) {
+	l := m.layout()
+	x, y := ms.X-l.editX, ms.Y-1
+	if t.field.pick {
+		if box, bx, by, first := m.pickBox(m.st, t, l); box != nil && x >= bx && x < bx+lipgloss.Width(box[0]) && y >= by && y < by+len(box) {
+			if y > by && y < by+len(box)-1 {
+				t.field.sel = first + y - by - 1
+				m, cmd := m.pickItem(t)
+				return m, cmd, true
+			}
+			return m, nil, true
+		}
+	}
+	if fx, fy, fw := t.cellPlace(l); y == fy && x >= fx && x < fx+fw {
+		return m, nil, true
+	}
+	m, cmd, ok := m.saveCell(t)
+	return m, cmd, !ok
+}
+
+// hints — подсказки, пока идёт ввод.
+func (f *cellField) hints() []theme.KeyHint {
+	next := theme.KeyHint{Key: "tab", Do: "next"}
+	switch {
+	case f.kind == database.Multi:
+		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "toggle"}, {Key: "esc", Do: "close"}, next}
+	case f.pick:
+		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "pick"}, {Key: "esc", Do: "cancel"}, next}
+	}
+	return []theme.KeyHint{{Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"}, next}
+}

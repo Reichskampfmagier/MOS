@@ -91,7 +91,7 @@ func TestTableView(t *testing.T) {
 	if !strings.Contains(frame[0], "─┬─") {
 		t.Errorf("линии столбцов не входят в рамку: %q", frame[0])
 	}
-	if low := frame[len(frame)-2]; !strings.Contains(low, " Книги.database ─ reading ─ 4 / 4 ") {
+	if low := frame[len(frame)-2]; !strings.Contains(low, " Книги.database ─ read ─ reading ─ 4 / 4 ") {
 		t.Errorf("нижняя линия: %q", low)
 	}
 }
@@ -343,6 +343,20 @@ func TestTableBig(t *testing.T) {
 	took("то же ещё раз", 50*time.Millisecond, func() { mm, _ = mm.(model).Update(msg) })
 	took("клавиша", BigLimit, func() { mm, _ = mm.(model).Update(tea.KeyPressMsg{Code: tea.KeyPgDown}) })
 	took("кадр", 50*time.Millisecond, func() { mm.(model).render() })
+	big := mm.(model)
+	big.set.Write = true
+	big.shownTable().moveTo(5000, 2)
+	var cmd tea.Cmd
+	mm, _ = big.Update(txt("7")[0])
+	took("правка заметки", 300*time.Millisecond, func() { mm, cmd = mm.(model).Update(enterKey) })
+	took("запись и чтение (в фоне)", 2*time.Second, func() { mm = drive(t, mm.(model), firstMsg(cmd)) })
+	if big.shownTable().pending != 0 {
+		t.Error("правка не записана")
+	}
+	mm, _ = mm.(model).Update(keyed("ctrl+a"))
+	mm, _ = mm.(model).Update(txt("я")[0])
+	took("новая запись", 300*time.Millisecond, func() { mm, _ = mm.(model).Update(enterKey) })
+	mm.(model).jobs.wait(time.Second)
 }
 
 // Стрелки сортировки: картинкой, когда она уже у терминала; картинки у
@@ -363,4 +377,13 @@ func TestSortPairPicture(t *testing.T) {
 			t.Errorf("строка %d шириной %d", i, lipgloss.Width(r))
 		}
 	}
+}
+
+// firstMsg — ответ команды; в пачке — первой её части.
+func firstMsg(cmd tea.Cmd) tea.Msg {
+	msg := cmd()
+	if b, ok := msg.(tea.BatchMsg); ok {
+		return firstMsg(b[0])
+	}
+	return msg
 }

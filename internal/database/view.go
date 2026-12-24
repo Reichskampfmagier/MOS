@@ -13,6 +13,8 @@ type View struct {
 	Fields []Field `json:"fields,omitempty"` // столбцы по порядку; кого нет — спрятан, в конце (Database.Fields)
 	Sort   []Level `json:"sort,omitempty"`
 	Filter []Rule  `json:"filter,omitempty"` // условия, все сразу
+
+	NameWidth int `json:"nameWidth,omitempty"` // ширина столбца с именем; 0 — по содержимому
 }
 
 // Field — столбец в виде: имя столбца базы либо сведения о файле (FileFolder,
@@ -62,6 +64,9 @@ func (db Database) checkViews() error {
 		if db.view(v.Name) != i {
 			return fmt.Errorf("view %q twice", v.Name)
 		}
+		if v.NameWidth < 0 {
+			return fmt.Errorf("view %q: bad width", v.Name)
+		}
 		seen := map[string]bool{}
 		for _, f := range v.Fields {
 			if db.column(f.Name) < 0 && !slices.Contains(fileFields, f.Name) || seen[f.Name] || f.Width < 0 {
@@ -99,6 +104,28 @@ func (db Database) Fields(i int) []Field {
 		add(name)
 	}
 	return out
+}
+
+// ViewAt — номер вида name; его уже нет — первый.
+func (db Database) ViewAt(name string) int { return max(db.view(name), 0) }
+
+// SetWidth — ширина столбца field (или имени, FileName) в виде i; 0 — по
+// содержимому.
+func (db *Database) SetWidth(i int, field string, w int) error {
+	db.Views = slices.Clone(db.Views)
+	v := &db.Views[i]
+	if field == FileName {
+		v.NameWidth = w
+		return nil
+	}
+	v.Fields = slices.Clone(v.Fields)
+	for j := range v.Fields {
+		if v.Fields[j].Name == field {
+			v.Fields[j].Width = w
+			return nil
+		}
+	}
+	return fmt.Errorf("no column %q", field)
 }
 
 // AddView — новый вид в конце, копия вида from; возвращает его номер.

@@ -58,6 +58,12 @@ func (m model) textKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 // набранный.
 func (m model) paste(text string) (model, tea.Cmd) {
 	cmdline := m.scr != nil && m.scr.cmdLineOn()
+	if t := m.shownTable(); t != nil && !cmdline {
+		if m.open && m.focus == focusEditor && !m.menu {
+			return m.tablePaste(t.pasteHere(text)) // tablefield.go
+		}
+		return m, nil
+	}
 	if m.open && m.focus == focusEditor && !m.menu && !m.format.open && !m.inConflict() && m.ed != nil && !m.nvimDown &&
 		(cmdline || m.set.Write && m.file != "") {
 		m.ed.paste(text)

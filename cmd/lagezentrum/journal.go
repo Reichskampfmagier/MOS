@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -82,13 +83,19 @@ func (j journalData) save(base string) error {
 // journalPush — записать действие в журнал базы. Старше JournalMax —
 // забываются.
 func journalPush(base string, steps ...step) error {
+	return journalAdd(base, time.Now(), steps...)
+}
+
+// journalAdd — journalPush с временем действия: по нему действие потом находит
+// отмена таблицы (journalTake).
+func journalAdd(base string, at time.Time, steps ...step) error {
 	j, err := loadJournal(base)
 	if err != nil {
 		j = journalData{} // битый журнал не мешает работать
 	}
 	broken := err != nil
 	j.Redo = nil // новое действие: отменённое уже не вернуть
-	j.add(record{Steps: steps, Time: time.Now()})
+	j.add(record{Steps: steps, Time: at})
 	if err := j.save(base); err != nil {
 		return err
 	}
@@ -191,6 +198,35 @@ func journalUndo(base string) ([]step, error) {
 		return done, err
 	}
 	return done, sweepTrash(base, j)
+}
+
+// journalTake — отменить действие, сделанное в at, где бы в журнале оно ни
+// стояло, и убрать его оттуда: у таблицы своя история (tableedit.go). Ответ —
+// отменённые шаги.
+func journalTake(base string, at time.Time) ([]step, error) {
+	j, err := loadJournal(base)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(j.Records, func(r record) bool { return r.Time.Equal(at) })
+	if i < 0 {
+		return nil, errNothingToUndo // уже отменили в дереве
+	}
+	r := &j.Records[i]
+	var done []step
+	for len(r.Steps) > 0 {
+		s := r.Steps[len(r.Steps)-1]
+		if err := undoStep(base, s); err != nil {
+			if len(done) > 0 {
+				j.save(base)
+			}
+			return done, fmt.Errorf("cannot undo: %w", err)
+		}
+		done = append(done, s)
+		r.Steps = r.Steps[:len(r.Steps)-1]
+	}
+	j.Records = slices.Delete(j.Records, i, i+1)
+	return done, j.save(base)
 }
 
 var errNothingToRedo = errors.New("nothing to redo")

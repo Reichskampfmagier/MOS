@@ -84,13 +84,14 @@ type model struct {
 	load        tableLoad         // их чтение (tabledata.go)
 	noteCache   *noteCache        // свойства заметок
 	tableWatch  *treeWatch        // inotify папок базы на экране; nil — её нет
+	jobs        *jobs             // запись правок таблиц, по порядку (tableedit.go)
 	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -259,6 +260,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.opDone(msg) // treeops.go
 	case tableReadMsg:
 		return m.tableRead(msg) // tabledata.go
+	case tableDoneMsg:
+		return m.tableDone(msg) // tableedit.go
+	case tablePasteMsg:
+		return m.tablePaste(msg) // tablefield.go
 	case tableChangedMsg:
 		if msg.base == m.base {
 			return m.readShown()
@@ -363,6 +368,14 @@ func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
 // key — нажатая клавиша.
 func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	k := theme.Key(msg)
+	if t := m.editing(); t != nil && !m.help && leavesCell(k) { // из ячейки уходят — набранное сохраняется
+		mm, saved, ok := m.saveCell(t)
+		if !ok && k != "ctrl+q" {
+			return mm, nil // не подходит столбцу: поле открыто, внизу — почему
+		}
+		mm, cmd := mm.key(msg)
+		return mm, tea.Batch(saved, cmd)
+	}
 	switch k {
 	case "ctrl+q":
 		return m, tea.Quit
@@ -396,7 +409,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
 	if m.focus == focusEditor && m.table() != "" && (m.scr == nil || !m.scr.cmdLineOn()) {
-		if mm, cmd, ok := m.tableKey(k); ok { // table.go; остальное — общее, а «:» — командная строка
+		if mm, cmd, ok := m.tableKey(msg, k); ok { // table.go; остальное — общее, а «:» — командная строка
 			return mm, cmd
 		}
 	}
@@ -480,7 +493,11 @@ func (m model) hints() []theme.KeyHint {
 			theme.KeyHint{Key: "ctrl+s", Do: "sort"})
 	}
 	if m.focus == focusEditor && m.table() != "" {
-		h = append(h, tableHints()...)
+		th, own := m.tableHints()
+		if own {
+			return th
+		}
+		h = append(h, th...)
 	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},

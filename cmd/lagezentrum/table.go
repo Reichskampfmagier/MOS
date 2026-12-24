@@ -12,8 +12,8 @@ import (
 )
 
 // Таблица — вкладка с базой данных (.database) на месте редактора. План —
-// docs/specs/database.md. Пока — просмотр: ходить, прокручивать, открывать
-// заметки; правка — следующий этап.
+// docs/specs/database.md. Здесь — курсор, клавиши и мышь; правка ячеек —
+// tablefield.go, запись на диск — tableedit.go, вид — tableview.go.
 //
 // Файл базы Neovim не открывает: под таблицей у него пустой буфер, как у пустой
 // вкладки. Таблица занимает вкладку целиком, в двойной вкладке её не бывает.
@@ -38,6 +38,18 @@ type table struct {
 	key       string // его строка: после перечитывания он на ней же
 	top, left int    // первая видимая строка и первый видимый столбец после имени
 	click     time.Time
+
+	field *cellField // что сейчас вводится (tablefield.go)
+	ask   string     // вопрос у строки курсора: «delete?»
+	keep  []string   // только что созданные строки: видны и мимо фильтра
+	drag  int        // тянут правую границу столбца drag-1; 0 — нет
+	dragW int        // её ширина сейчас и до того
+	was   int
+
+	log     tableLog // история правок (tableedit.go)
+	pending int      // сколько правок ещё пишется
+	edits   int      // сколько их было всего
+	dirty   bool     // правка не записалась: на экране не то, что на диске
 }
 
 // Самые широкие столбцы, пока ширину не выбрали.
@@ -73,14 +85,16 @@ func (m model) textFile(i int) string {
 func (m model) shownTable() *table { return m.tables[m.table()] }
 
 func (t *table) fail(err error) {
-	*t = table{ready: true, err: safeName(err.Error()), key: t.key, row: t.row, col: t.col}
+	t.ready, t.err, t.text, t.dirty = true, safeName(err.Error()), "", false
+	t.rows, t.total, t.fields, t.widths = nil, 0, nil, nil
+	t.field, t.ask, t.drag = nil, "", 0
 }
 
 // build — строки, столбцы и их ширина для вида t.view.
 func (t *table) build() {
 	t.ready, t.err = true, ""
 	t.view = min(t.view, len(t.db.Views)-1)
-	t.rows, t.total = t.db.Rows(t.view, t.notes)
+	t.rows, t.total = t.db.Rows(t.view, t.notes, t.shownAlways()...)
 	t.fields, t.kinds, t.widths = nil, nil, []int{ansi.StringWidth(nameTitle)}
 	for _, f := range t.db.Fields(t.view) {
 		if !f.Hidden {
@@ -102,16 +116,49 @@ func (t *table) build() {
 		}
 	}
 	t.widths[0] = min(t.widths[0], TableNameMax)
+	if w := t.db.Views[t.view].NameWidth; w > 0 {
+		t.widths[0] = w
+	}
 	for i, f := range t.fields {
 		if t.widths[i+1] = min(t.widths[i+1], TableColMax); f.Width > 0 {
 			t.widths[i+1] = f.Width
 		}
 	}
-	if i := slices.IndexFunc(t.rows, func(r database.Row) bool { return r.Key() == t.key }); i >= 0 {
+	if t.drag > len(t.widths) {
+		t.drag = 0
+	} else if t.drag > 0 {
+		t.widths[t.drag-1] = t.dragW
+	}
+	t.checkField()
+	if t.adding() {
+		t.row = len(t.rows)
+	} else if i := t.rowAt(t.key); i >= 0 {
 		t.row = i
+	} else {
+		t.ask = "" // строки, о которой спрашивали, больше нет
 	}
 	t.moveTo(t.row, t.col)
 }
+
+// rowAt — где строка key; -1 — её нет.
+func (t *table) rowAt(key string) int {
+	return slices.IndexFunc(t.rows, func(r database.Row) bool { return r.Key() == key })
+}
+
+// shownAlways — строки, которых фильтр не прячет: созданные здесь и та, что
+// правится.
+func (t *table) shownAlways() []string {
+	if t.field != nil && t.field.key != "" {
+		return append(slices.Clone(t.keep), t.field.key)
+	}
+	return t.keep
+}
+
+// adding — внизу строка с именем новой записи.
+func (t *table) adding() bool { return t.field != nil && t.field.key == "" }
+
+// count — сколько строк на экране, вместе с новой.
+func (t *table) count() int { return len(t.rows) + btoi(t.adding()) }
 
 // column — какой по счёту столбец поля; -1 — не показан.
 func (t *table) column(field string) int {
@@ -126,7 +173,7 @@ func (t *table) column(field string) int {
 
 // moveTo — курсор на ячейку (в пределах).
 func (t *table) moveTo(row, col int) {
-	t.row = max(min(row, len(t.rows)-1), 0)
+	t.row = max(min(row, t.count()-1), 0)
 	t.col = max(min(col, len(t.fields)), 0)
 	t.key = ""
 	if t.row < len(t.rows) {
@@ -146,7 +193,11 @@ func (t *table) spans(w int) []tableSpan {
 	}
 	name := t.widths[0] + 2
 	if len(t.fields) > 0 {
-		name = min(name, max(w*2/5, 12))
+		wide := w * 2 / 5
+		if t.drag == 1 || t.db.Views[t.view].NameWidth > 0 { // ширину выбрали
+			wide = w * 4 / 5
+		}
+		name = min(name, max(wide, 12))
 	}
 	out := []tableSpan{{0, 0, min(name, w)}}
 	for x, c := out[0].w+1, 1+t.left; c < len(t.widths); c++ {
@@ -163,7 +214,7 @@ func (t *table) spans(w int) []tableSpan {
 // fit — прокрутка такая, чтобы курсор был виден в таблице w×h.
 func (t *table) fit(w, h int) {
 	h = max(h-tableHead, 1)
-	t.top = max(min(t.top, t.row, len(t.rows)-h), t.row-h+1, 0)
+	t.top = max(min(t.top, t.row, t.count()-h), t.row-h+1, 0)
 	t.left = max(min(t.left, len(t.fields)-1), 0)
 	if t.col > 0 {
 		t.left = min(t.left, t.col-1)
@@ -185,15 +236,30 @@ func (t *table) fit(w, h int) {
 	}
 }
 
-// tableOff — сочетания дерева и текста, которым в таблице пока нечего делать:
-// в дерево из неё они не уходят.
+// tableOff — сочетания дерева и текста: в дерево из таблицы они не уходят, даже
+// когда делать им нечего.
 func tableOff(k string) bool { return treeKeys[k] || textKeys[k] }
 
 // tableKey — клавиша таблицы; ok — клавиша была для неё.
-func (m model) tableKey(k string) (model, tea.Cmd, bool) {
+func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 	t := m.shownTable()
-	if t == nil {
+	if t == nil || !t.ready || t.err != "" {
 		return m, nil, tableOff(k)
+	}
+	if t.field != nil {
+		m, cmd := m.cellKey(t, msg, k) // tablefield.go
+		return m, cmd, true
+	}
+	if t.ask != "" {
+		if k == "alt+x" {
+			return m, nil, true // повторное нажатие ничего не меняет
+		}
+		t.ask = ""
+		if k == "enter" {
+			m, cmd := m.deleteRow(t)
+			return m, cmd, true
+		}
+		return m, nil, true // любая другая клавиша только снимает вопрос
 	}
 	page := max(m.layout().h-tableHead, 1)
 	switch k {
@@ -226,7 +292,14 @@ func (m model) tableKey(k string) (model, tea.Cmd, bool) {
 			m, cmd := m.tableOpen(t)
 			return m, cmd, true
 		}
+		if k == "enter" {
+			m, cmd := m.editCell(t, "")
+			return m, cmd, true
+		}
 	default:
+		if mm, cmd, ok := m.editKey(t, msg, k); ok {
+			return mm, cmd, true
+		}
 		return m, nil, tableOff(k)
 	}
 	return m, nil, true
@@ -259,9 +332,60 @@ func (m model) tableAt(x, y int) (row, col int, ok bool) {
 	return row, col, row < len(t.rows)
 }
 
+// ColMin и ColMax — пределы ширины столбца, которую тянут мышью.
+const (
+	ColMin = 3
+	ColMax = 200
+)
+
+// tableEdge — граница столбца под мышью: какого и его ширина. Тянуть её можно
+// только в write: ширина записана в базе.
+func (m model) tableEdge(x, y int) (col, w int, ok bool) {
+	t, l := m.drawnTable(), m.layout()
+	if t == nil || l.small || m.menu || !m.set.Write || y < 1 || y > l.h || y >= 1+tableHead+max(len(t.rows)-t.top, 0) {
+		return 0, 0, false
+	}
+	for _, s := range t.spans(l.editW) {
+		if x-l.editX == s.x+s.w && x < l.editX+l.editW {
+			return s.col, s.w - 2, true
+		}
+	}
+	return 0, 0, false
+}
+
+// dragEdge — границу тянут: столбец до знака x.
+func (m model) dragEdge(t *table, x int) {
+	l := m.layout()
+	for _, s := range t.spans(l.editW) {
+		if s.col == t.drag-1 {
+			t.dragW = max(min(x-l.editX-s.x-2, l.editW-s.x-2, ColMax), ColMin)
+			t.widths[s.col] = t.dragW
+		}
+	}
+}
+
+// dropEdge — границу отпустили: ширина записывается в вид.
+func (m model) dropEdge(t *table) (model, tea.Cmd) {
+	col, w := t.drag-1, t.dragW
+	field := database.FileName
+	if col > 0 {
+		field = t.fields[col-1].Name
+	}
+	t.drag = 0
+	if w == t.was {
+		t.build() // щёлкнули, но не тянули
+		return m, nil
+	}
+	view := t.db.Views[t.view].Name
+	return m.tableDo(t, tableOp{key: t.key, field: field, change: func(db *database.Database) error {
+		return db.SetWidth(db.ViewAt(view), field, w)
+	}})
+}
+
 // tableClick — клик: курсор на ячейку; второй по имени — открыть, как Enter.
 func (m model) tableClick(row, col int) (model, tea.Cmd) {
 	t, now := m.shownTable(), time.Now()
+	t.ask = ""
 	if col < 0 { // правее столбцов — строка та же
 		col = t.col
 	}
@@ -273,6 +397,7 @@ func (m model) tableClick(row, col int) (model, tea.Cmd) {
 		if col == 0 {
 			return m.tableOpen(t)
 		}
+		return m.editCell(t, "")
 	}
 	return m, nil
 }
@@ -281,6 +406,9 @@ func (m model) tableClick(row, col int) (model, tea.Cmd) {
 // видимом.
 func (m model) tableWheel(ms tea.Mouse) model {
 	t := m.shownTable()
+	if t.field != nil {
+		return m
+	}
 	h := max(m.layout().h-tableHead, 1)
 	button := ms.Button
 	if ms.Mod.Contains(tea.ModShift) {
@@ -300,7 +428,18 @@ func (m model) tableWheel(ms tea.Mouse) model {
 	return m
 }
 
-// tableHints — подсказки таблицы.
-func tableHints() []theme.KeyHint {
-	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open"}}
+// tableHints — подсказки таблицы; own — только они: идёт ввод или стоит вопрос.
+func (m model) tableHints() (h []theme.KeyHint, own bool) {
+	t := m.shownTable()
+	switch {
+	case t != nil && t.field != nil:
+		return t.field.hints(), true
+	case t != nil && t.ask != "":
+		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
+	case !m.set.Write || t == nil || t.err != "":
+		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open"}}, false
+	}
+	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open/edit"}, {Key: "ctrl+a", Do: "new"},
+		{Key: "ctrl+n", Do: "rename"}, {Key: "alt+x", Do: "delete"}, {Key: "ctrl+c/v", Do: "copy/paste"},
+		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}}, false
 }

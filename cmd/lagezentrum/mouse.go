@@ -65,6 +65,20 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if ms.Button != tea.MouseLeft {
 		return m, nil
 	}
+	var saved tea.Cmd
+	if t := m.editing(); t != nil {
+		mm, cmd, done := m.clickCell(t, ms) // tablefield.go
+		if done {
+			return mm, cmd
+		}
+		m, saved = mm, cmd // щёлкнули мимо: набранное сохранено
+	}
+	m, cmd := m.leftClick(ms)
+	return m, tea.Batch(saved, cmd)
+}
+
+// leftClick — нажата левая кнопка.
+func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	if l := m.layout(); !l.small && ms.X == l.border() && ms.Y <= l.h+1 {
 		m.drag = true
 		return m, nil
@@ -74,6 +88,11 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
 		return m.treeClick(i, ms.Mod) // tree.go
+	}
+	if col, w, ok := m.tableEdge(ms.X, ms.Y); ok { // table.go
+		t := m.shownTable()
+		t.drag, t.dragW, t.was = col+1, w, w
+		return m, nil
 	}
 	if row, col, ok := m.tableAt(ms.X, ms.Y); ok {
 		return m.tableClick(row, col) // table.go
@@ -162,6 +181,13 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.set.TreeW = dragTreeW(ms.X, m.width)
 		return m, nil
 	}
+	if t := m.shownTable(); t != nil && t.drag > 0 {
+		m.dragEdge(t, ms.X) // table.go
+		return m, nil
+	}
+	if m.editing() != nil {
+		return m, nil // набирают в ячейке: фокус за мышью не уходит
+	}
 	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
 		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil
 	}
@@ -211,6 +237,9 @@ func (p pressPlace) left(ms tea.Mouse) bool {
 // release — кнопку отпустили: выделение кончилось или новая ширина
 // дерева запоминается.
 func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
+	if t := m.shownTable(); t != nil && t.drag > 0 {
+		return m.dropEdge(t) // table.go
+	}
 	if m.tree.press != "" {
 		return m.treeDrop(ms.Mod.Contains(tea.ModAlt)) // tree.go; Alt — вложить слоем
 	}

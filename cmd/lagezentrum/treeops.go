@@ -65,6 +65,8 @@ type treeOpMsg struct {
 	expand string      // раскрыть папку
 	moves  [][2]string // что переехало (от корня базы): вкладки идут следом
 	gone   []string    // что пропало: вкладки закрываются
+	steps  []step      // что записано в журнал и когда (отмена таблицы)
+	at     time.Time
 }
 
 // opsKey — клавиши операций; ok — клавиша была для них.
@@ -391,22 +393,42 @@ func (m model) undoOp() (model, tea.Cmd) {
 	m.err = ""
 	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
 		done, err := journalUndo(base)
-		var moves [][2]string
-		var gone []string
-		r := treeOpMsg{err: err}
-		for _, s := range done {
-			switch s.Op {
-			case opMove:
-				moves = append(moves, [2]string{s.To, s.From})
-				r.cursor = s.From
-			case opCreate:
-				gone = append(gone, s.To)
-			case opTrash:
-				r.cursor = s.From
-			}
-		}
+		r, moves, gone := undone(done)
+		r.err = err
 		return r, nil, moves, gone
 	})
+}
+
+// undone — что изменила отмена шагов: курсор, что переехало и что пропало.
+func undone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
+	for _, s := range steps {
+		switch s.Op {
+		case opMove:
+			moves = append(moves, [2]string{s.To, s.From})
+			r.cursor = s.From
+		case opCreate:
+			gone = append(gone, s.To)
+		case opTrash:
+			r.cursor = s.From
+		}
+	}
+	return r, moves, gone
+}
+
+// redone — то же, когда шаги выполнены снова.
+func redone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
+	for _, s := range steps {
+		switch s.Op {
+		case opMove:
+			moves = append(moves, [2]string{s.From, s.To})
+			r.cursor = s.To
+		case opCreate:
+			r.cursor = s.To
+		case opTrash:
+			gone = append(gone, s.From)
+		}
+	}
+	return r, moves, gone
 }
 
 // redoOp — Ctrl+Shift+Z: вернуть отменённое.
@@ -414,20 +436,8 @@ func (m model) redoOp() (model, tea.Cmd) {
 	m.err = ""
 	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
 		done, err := journalRedo(base)
-		var moves [][2]string
-		var gone []string
-		r := treeOpMsg{err: err}
-		for _, s := range done {
-			switch s.Op {
-			case opMove:
-				moves = append(moves, [2]string{s.From, s.To})
-				r.cursor = s.To
-			case opCreate:
-				r.cursor = s.To
-			case opTrash:
-				gone = append(gone, s.From)
-			}
-		}
+		r, moves, gone := redone(done)
+		r.err = err
 		return r, nil, moves, gone
 	})
 }
@@ -447,56 +457,71 @@ type opFunc func(base string) (treeOpMsg, []step, [][2]string, []string)
 // runOp — выполнить операцию в фоне. С Neovim — в его очереди: сначала
 // сохранить правки, после — переименовать и закрыть буферы.
 func (m model) runOp(op opFunc) tea.Cmd {
-	base, ed, req := m.base, m.ed, m.req
+	base, ed, down := m.base, m.ed, m.nvimDown
 	if base == "" {
 		return nil
 	}
-	do := func(v *nvim.Nvim) treeOpMsg {
-		if v != nil {
-			// Пока идёт операция, сообщения Neovim о файлах вкладки не
-			// трогают (номер запроса -1, tabFile): вкладки обновит opDone.
-			v.ExecLua("vim.g.lagezentrum_req = -1; lagezentrum_save()", nil)
-			defer v.ExecLua(fmt.Sprintf("vim.g.lagezentrum_req = %d", req), nil)
-		}
-		r, steps, moves, gone := op(base)
-		r.moves, r.gone = moves, gone
-		left := slices.Clone(gone) // откуда ушли: пустая папка-спутник удаляется сама
-		for _, mv := range moves {
-			left = append(left, mv[0])
-		}
-		pruneLayers(base, left)
-		if len(steps) > 0 { // и когда вышло не всё: что сделано, то можно отменить
-			if err := journalPush(base, steps...); err != nil && r.err == nil {
-				r.err = fmt.Errorf("journal: %w", err)
-			}
-		}
-		if v != nil && (len(moves) > 0 || len(gone) > 0) {
-			if err := v.ExecLua(followLua, nil, bufPairs(base, moves), bufPaths(base, gone)); err != nil && r.err == nil {
-				r.err = fmt.Errorf("nvim: %w", err)
-			}
+	return func() tea.Msg {
+		r, ok := inNvim(ed, down, func(v *nvim.Nvim) treeOpMsg { return doOp(base, v, op) })
+		if !ok {
+			return treeOpMsg{err: errLost}
 		}
 		return r
 	}
-	if ed == nil || m.nvimDown {
-		return func() tea.Msg { return do(nil) }
+}
+
+// inNvim — выполнить do в очереди запросов Neovim и дождаться ответа; Neovim нет
+// или он завершился, не дойдя до do, — без него (v — nil). ok — false, если
+// Neovim не отвечает.
+func inNvim[T any](ed *editor, down bool, do func(v *nvim.Nvim) T) (r T, ok bool) {
+	if ed == nil || down {
+		return do(nil), true
 	}
-	return func() tea.Msg {
-		ch := make(chan treeOpMsg, 1)
-		if !ed.request(func(v *nvim.Nvim) error { ch <- do(v); return nil }) {
-			return treeOpMsg{err: errLost}
-		}
+	ch := make(chan T, 1)
+	if !ed.request(func(v *nvim.Nvim) error { ch <- do(v); return nil }) {
+		return r, false
+	}
+	select {
+	case r := <-ch:
+		return r, true
+	case <-ed.done: // Neovim завершился, не дойдя до операции
 		select {
 		case r := <-ch:
-			return r
-		case <-ed.done: // Neovim завершился, не дойдя до операции
-			select {
-			case r := <-ch:
-				return r
-			default:
-				return do(nil)
-			}
+			return r, true
+		default:
+			return do(nil), true
 		}
 	}
+}
+
+// doOp — сама операция: правки сохранить, выполнить, записать в журнал, буферы —
+// следом.
+func doOp(base string, v *nvim.Nvim, op opFunc) treeOpMsg {
+	if v != nil {
+		// Пока идёт операция, сообщения Neovim о файлах вкладки не
+		// трогают (номер запроса -1, tabFile): вкладки обновит opDone.
+		var req int
+		v.ExecLua("local r = vim.g.lagezentrum_req or 0; vim.g.lagezentrum_req = -1; lagezentrum_save(); return r", &req)
+		defer v.ExecLua("vim.g.lagezentrum_req = ...", nil, req)
+	}
+	r, steps, moves, gone := op(base)
+	r.moves, r.gone, r.steps, r.at = moves, gone, steps, time.Now()
+	left := slices.Clone(gone) // откуда ушли: пустая папка-спутник удаляется сама
+	for _, mv := range moves {
+		left = append(left, mv[0])
+	}
+	pruneLayers(base, left)
+	if len(steps) > 0 { // и когда вышло не всё: что сделано, то можно отменить
+		if err := journalAdd(base, r.at, steps...); err != nil && r.err == nil {
+			r.err = fmt.Errorf("journal: %w", err)
+		}
+	}
+	if v != nil && (len(moves) > 0 || len(gone) > 0) {
+		if err := v.ExecLua(followLua, nil, bufPairs(base, moves), bufPaths(base, gone)); err != nil && r.err == nil {
+			r.err = fmt.Errorf("nvim: %w", err)
+		}
+	}
+	return r
 }
 
 // bufNames — как Neovim может звать путь rel: через путь базы и через

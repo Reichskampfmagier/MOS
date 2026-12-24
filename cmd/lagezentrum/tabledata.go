@@ -151,6 +151,7 @@ type tableLoad struct {
 	path  string // какая база на экране: её папки слушаются
 	busy  bool
 	again bool
+	edits int // сколько правок было у таблицы, когда чтение началось
 }
 
 // readShown — прочитать базу на экране.
@@ -163,7 +164,10 @@ func (m model) readShown() (model, tea.Cmd) {
 		m.load.again = true
 		return m, nil
 	}
-	m.load.busy, m.load.again = true, false
+	m.load.busy, m.load.again, m.load.edits = true, false, 0
+	if t := m.tables[p]; t != nil {
+		m.load.edits = t.edits
+	}
 	if m.tableWatch == nil && m.out != nil {
 		if w, err := newTreeWatch(m.base, func(msg tea.Msg) { m.out.Send(tableChangedMsg(msg.(treeChangedMsg))) }); err == nil {
 			m.tableWatch = w
@@ -181,10 +185,14 @@ func (m model) tableRead(msg tableReadMsg) (model, tea.Cmd) {
 	}
 	m.load.busy = false
 	if t := m.tables[msg.path]; t != nil {
-		if msg.err != nil {
+		switch {
+		case t.pending > 0: // на экране уже новее, чем на диске: прочитаем, когда запишется (tableDone)
+		case t.edits != m.load.edits:
+			m.load.again = true
+		case msg.err != nil:
 			t.fail(msg.err)
-		} else if !t.ready || t.text != msg.text || !sameNotes(t.notes, msg.notes) {
-			t.text, t.db, t.notes = msg.text, msg.db, msg.notes
+		case !t.ready || t.err != "" || t.dirty || t.text != msg.text || !sameNotes(t.notes, msg.notes):
+			t.text, t.db, t.notes, t.dirty = msg.text, msg.db, msg.notes, false
 			t.build()
 		}
 	}

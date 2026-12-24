@@ -339,12 +339,23 @@ func (db *Database) RemoveColumn(name string, notes bool) error {
 	return nil
 }
 
-// AddRecord — новая запись в конце; возвращает её ID. Чего требует фильтр вида
-// view словами «равно», заполняется сразу.
+// NewID — номер для новой записи.
+func NewID() string { return rand.Text()[:12] }
+
+// AddRecord — новая запись в конце; возвращает её ID.
 func (db *Database) AddRecord(name string, view int) string {
-	id := rand.Text()[:12]
-	for db.record(id) >= 0 {
-		id = rand.Text()[:12]
+	id := NewID()
+	for db.InsertRecord(id, name, view) != nil {
+		id = NewID()
+	}
+	return id
+}
+
+// InsertRecord — новая запись id в конце. Чего требует фильтр вида view словами
+// «равно», заполняется сразу.
+func (db *Database) InsertRecord(id, name string, view int) error {
+	if id == "" || db.record(id) >= 0 {
+		return fmt.Errorf("record id %q is empty or taken", id)
 	}
 	db.Records = append(slices.Clone(db.Records), Record{ID: id, Name: name})
 	i := len(db.Records) - 1
@@ -353,7 +364,7 @@ func (db *Database) AddRecord(name string, view int) string {
 			_ = db.Set(id, f, v...) // не подходит виду — останется пустым
 		}
 	})
-	return id
+	return nil
 }
 
 // fill — заполнить у новой строки то, чего правила требуют словами «равно»
@@ -431,6 +442,50 @@ func (db *Database) Set(id, column string, input ...string) error {
 	}
 	db.Records[i].Values[column] = v
 	return nil
+}
+
+// AddOption — ещё один вариант столбца; уже есть — ничего.
+func (db *Database) AddOption(column, option string) error {
+	i := db.column(column)
+	if i < 0 {
+		return fmt.Errorf("no column %q", column)
+	}
+	if !slices.Contains(db.Columns[i].Options, option) {
+		db.Columns = slices.Clone(db.Columns)
+		db.Columns[i].Options = append(slices.Clone(db.Columns[i].Options), option)
+	}
+	return nil
+}
+
+// Choices — из чего выбирать в столбце: его варианты по порядку, за ними — что
+// уже стоит у записей и заметок.
+func (db Database) Choices(column string, notes []Note) []string {
+	var out, used []string
+	if i := db.column(column); i >= 0 {
+		out = slices.Clone(db.Columns[i].Options)
+	}
+	seen := map[string]bool{"": true}
+	for _, s := range out {
+		seen[s] = true
+	}
+	add := func(v Value) {
+		for _, s := range v {
+			if !seen[s] {
+				seen[s] = true
+				used = append(used, s)
+			}
+		}
+	}
+	for _, r := range db.Records {
+		add(r.Values[column])
+	}
+	for _, n := range notes {
+		if db.takes(n) {
+			add(n.field(column))
+		}
+	}
+	slices.SortFunc(used, compareText)
+	return append(out, used...)
 }
 
 // Follow — файлы переехали (откуда, куда; папка — со всем внутри): источники,

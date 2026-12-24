@@ -51,6 +51,18 @@ func (p Props) Get(name string) (v Value, ok bool) {
 	return nil, false
 }
 
+// With — те же свойства, но у name — значение v: каким станет SetProp, пока он
+// ещё не записан.
+func (p Props) With(name string, v Value) Props {
+	p.list = slices.Clone(p.list)
+	if i := p.index(name); i >= 0 {
+		p.list[i].value, p.list[i].opaque = v, false
+	} else {
+		p.list = append(p.list, prop{name: name, value: v})
+	}
+	return p
+}
+
 // Names — имена свойств по порядку.
 func (p Props) Names() []string {
 	var out []string
@@ -404,6 +416,18 @@ func SetProp(text, name string, kind Kind, v Value) (string, error) {
 		}
 		return s + nl, nil
 	})
+}
+
+// KindFor — вид, под которым значение v записывается как есть: k, а если оно
+// ему не подходит — текст или список.
+func (k Kind) KindFor(v Value) Kind {
+	switch {
+	case k.Fits(v):
+		return k
+	case len(v) > 1:
+		return Multi
+	}
+	return Text
 }
 
 // RemoveProp — текст заметки без свойства name.
