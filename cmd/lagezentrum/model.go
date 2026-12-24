@@ -86,6 +86,7 @@ type model struct {
 	load        tableLoad         // их чтение (tabledata.go)
 	noteCache   *noteCache        // свойства заметок
 	tableWatch  *treeWatch        // inotify папок базы на экране; nil — её нет
+	born        map[string]birth  // файлы, созданные в этот раз (born.go)
 	jobs        *jobs             // запись правок таблиц, по порядку (tableedit.go)
 	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
@@ -93,7 +94,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -315,6 +316,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	case nvimExitedMsg:
 		return m.exited(msg) // quit.go
+	case nvimUnbornMsg:
+		return m.unborn(msg) // born.go
 	case nvimConflictMsg:
 		return m.conflict(msg), nil // conflict.go
 	case nvimFileMsg:
@@ -452,7 +455,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
 		return m.treeKey(msg)
 	}
-	if k == "alt+x" { // удаление строки таблицы; для Neovim это Esc и x — стёрло бы знак
+	if k == "alt+x" { // ничего не значит; для Neovim это Esc и x — стёрло бы знак
 		return m, nil
 	}
 	switch k {

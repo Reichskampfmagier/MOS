@@ -40,6 +40,9 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 // sideLine — строка меню шириной w: курсор, треугольник, ● или ○, имя, справа —
 // значение.
 func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool) string {
+	if r.kind == rowLine {
+		return pad(strings.Repeat(" ", r.pad)+joint(st, strings.Repeat("─", max(w-r.pad-1, 0))), w)
+	}
 	s := st.List.File
 	switch {
 	case r.kind == rowSection:

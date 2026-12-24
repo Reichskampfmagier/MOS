@@ -68,6 +68,8 @@ type treeOpMsg struct {
 	gone   []string    // что пропало: вкладки закрываются
 	steps  []step      // что записано в журнал и когда (отмена таблицы)
 	at     time.Time
+	made   []string // созданные файлы (born.go)
+	tree   bool     // фокус — на дерево
 }
 
 // opsKey — клавиши операций; ok — клавиша была для них.
@@ -260,7 +262,7 @@ func (m model) fieldKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 				}
 				r := treeOpMsg{cursor: to}
 				if !dir {
-					r.open = to
+					r.open, r.made = to, []string{to}
 				}
 				return r, []step{{Op: opCreate, To: to, Dir: dir}}, nil, nil
 			})
@@ -425,6 +427,9 @@ func redone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
 			r.cursor = s.To
 		case opCreate:
 			r.cursor = s.To
+			if !s.Dir {
+				r.made = append(r.made, s.To)
+			}
 		case opTrash:
 			gone = append(gone, s.From)
 		}
@@ -615,6 +620,12 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	m = m.tabsFollow(msg.moves, msg.gone) // tabs.go
 	if was != (m.table() != "") {
 		m = m.openTab(m.curTab()) // сменилось окончание: таблица стала текстом или наоборот
+	}
+	for _, p := range msg.made {
+		m.born[p] = birth{}
+	}
+	if msg.tree && msg.err == nil && m.layout().tree {
+		m.focus = focusTree
 	}
 	t := &m.tree
 	if msg.expand != "" {

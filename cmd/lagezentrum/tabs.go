@@ -325,6 +325,7 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 			}
 		}
 	}
+	m.bornFollow(moves, gone) // born.go
 	closedCur := false
 	for _, f := range m.openFiles() {
 		if f != "" && slices.ContainsFunc(gone, func(p string) bool { return under(f, p) }) {

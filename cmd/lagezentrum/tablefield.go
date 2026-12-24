@@ -38,9 +38,11 @@ type cellField struct {
 	picked time.Time
 	back   string // новая запись: где был курсор
 
-	pick bool     // список (choice, multi)
-	all  []string // из чего выбирать
-	sel  int
+	pick   bool     // список (choice, multi)
+	ask    string   // список — вопрос о новом файле записи: askWhere, askType (tonote.go)
+	folder string   // и уже выбранная папка
+	all    []string // из чего выбирать
+	sel    int
 }
 
 // CellMax — самое длинное значение, которое набирают в ячейке.
@@ -123,7 +125,7 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 			cmd = m.openCell(t, &cellField{key: r.Key(), name: database.FileName, was: r.Name, text: []rune(r.Name)})
 			t.checkField()
 		}
-	case "alt+x":
+	case "x": // не буква: значение на x начинают с Enter
 		if t.row < len(t.rows) {
 			t.ask = "delete?"
 			if t.rows[t.row].File != "" {
@@ -236,6 +238,9 @@ func (m model) saveCell(t *table) (model, tea.Cmd, bool) {
 	m.err = ""
 	text := strings.TrimSpace(string(f.text))
 	switch {
+	case f.ask != "": // отвечает только Enter
+		t.closeCell()
+		return m, nil, true
 	case f.name == database.FileName:
 		return m.saveName(t, text)
 	case f.pick, string(f.text) == f.was:
@@ -384,6 +389,9 @@ func (f *cellField) typed(t *table) {
 // вторые пропускаются. Дальше столбцов нет — курсор остаётся.
 func (m model) tabCell(t *table, d int) (model, tea.Cmd) {
 	f := t.field
+	if f.ask != "" {
+		return m, nil
+	}
 	var saved tea.Cmd
 	if f.pick && len(f.text) > 0 {
 		m, saved = m.pickItem(t)
@@ -531,7 +539,7 @@ func (f *cellField) items(t *table) []pickRow {
 			exact = exact || fold(s) == fold(typed)
 		}
 	}
-	if typed != "" && !exact {
+	if typed != "" && !exact && f.ask == "" {
 		out = append(out, pickRow{value: typed, add: true})
 	}
 	if typed == "" && f.kind == database.Choice && !v.Empty() {
@@ -544,11 +552,21 @@ func (f *cellField) items(t *table) []pickRow {
 func (m model) pickItem(t *table) (model, tea.Cmd) {
 	f := t.field
 	list := f.items(t)
+	if f.ask != "" && f.sel >= len(list) {
+		return m, nil
+	}
 	if f.sel >= len(list) {
 		t.closeCell()
 		return m, nil
 	}
 	it := list[f.sel]
+	if f.ask != "" {
+		t.closeCell()
+		if f.ask == askType {
+			return m.makeNote(t, f.key, f.folder, it.value)
+		}
+		return m.makeNote(t, f.key, it.value, "")
+	}
 	option := ""
 	if it.add {
 		option = it.value
@@ -618,6 +636,8 @@ func (m model) pickBox(st theme.Styles, t *table, l layout) (box []string, x, y,
 		switch {
 		case it.add:
 			glyph = bg.Foreground(fg).Render("+")
+		case f.ask != "":
+			glyph = bg.Render(" ")
 		case it.none:
 			glyph, name = bg.Render(" "), "none"
 		}
@@ -658,7 +678,9 @@ func (m model) cellOverlay(st theme.Styles, t *table, l layout, rows []string) [
 		return rows
 	}
 	x, y, w := t.cellPlace(l)
-	rows = overlay(rows, []string{t.field.line(st, m.now, w)}, x, y, l.editW)
+	if t.field.ask == "" || len(t.field.text) > 0 { // пока ответ не ищут, видно имя записи
+		rows = overlay(rows, []string{t.field.line(st, m.now, w)}, x, y, l.editW)
+	}
 	if t.field.pick {
 		if box, x, y, _ := m.pickBox(st, t, l); box != nil {
 			rows = overlay(rows, box, x, y, l.editW)
@@ -710,6 +732,10 @@ func (m model) clickCell(t *table, ms tea.Mouse) (_ model, _ tea.Cmd, done bool)
 func (f *cellField) hints() []theme.KeyHint {
 	next := theme.KeyHint{Key: "tab", Do: "next"}
 	switch {
+	case f.ask == askWhere:
+		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "create here"}, {Key: "esc", Do: "cancel"}}
+	case f.ask != "":
+		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "create"}, {Key: "esc", Do: "cancel"}}
 	case f.kind == database.Multi:
 		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "toggle"}, {Key: "esc", Do: "close"}, next}
 	case f.pick:

@@ -157,6 +157,23 @@ vim.api.nvim_create_autocmd('FileChangedShell', {callback = function(ev)
 	vim.rpcnotify(0, 'lagezentrum', 'conflict', vim.api.nvim_buf_get_name(ev.buf))
 end})
 
+-- keepCreated — дата создания st прежнего файла from — пометкой новому файлу to
+-- (created.go): запись целиком — это новый файл, со своей датой.
+local ffi = require('ffi')
+ffi.cdef[[
+int setxattr(const char *path, const char *name, const void *value, size_t size, int flags);
+ssize_t getxattr(const char *path, const char *name, void *value, size_t size);
+]]
+local mark = 'user.lagezentrum.created'
+local function keepCreated(from, to, st)
+	local at = st.birthtime.sec > 0 and ('%d%09d'):format(st.birthtime.sec, st.birthtime.nsec) or nil
+	local buf = ffi.new('char[32]')
+	local n = tonumber(ffi.C.getxattr(from, mark, buf, 32))
+	local was = n > 0 and ffi.string(buf, n):match('^%d+$')
+	if was and (not at or tonumber(was) < tonumber(at)) then at = was end
+	if at then ffi.C.setxattr(to, mark, at, #at, 0) end
+end
+
 -- replace — записать буфер buf целиком в file: временный файл рядом,
 -- fsync, права прежнего файла, переименование, fsync папки.
 local function replace(buf, file, bang)
@@ -173,6 +190,7 @@ local function replace(buf, file, bang)
 	local ok, err = pcall(vim.cmd, 'silent keepalt noautocmd write! ' .. vim.fn.fnameescape(tmp))
 	if ok and st then
 		ok, err = uv.fs_chmod(tmp, st.mode % 4096)
+		pcall(keepCreated, target, tmp, st)
 	end
 	if ok then
 		ok, err = uv.fs_rename(tmp, target)

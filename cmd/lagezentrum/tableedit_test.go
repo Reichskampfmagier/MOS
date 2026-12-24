@@ -188,7 +188,7 @@ func TestTableEditCells(t *testing.T) {
 		}
 	}
 	// Папка файла не правится.
-	m = tkeys(t, on(t, m, "Дюна", "file.folder"), "enter 'x")
+	m = tkeys(t, on(t, m, "Дюна", "file.folder"), "enter 'z")
 	if m.editing() != nil {
 		t.Fatal("папка правится")
 	}
@@ -301,19 +301,22 @@ func TestTableNames(t *testing.T) {
 	m = tkeys(t, on(t, m, "Арракис", "оценка"), "'7 enter")
 
 	// Удаление: вопрос, повтор клавиши ничего не меняет, другая — снимает.
-	m = tkeys(t, m, "alt+x alt+x")
+	m = tkeys(t, m, "x x")
 	if s := strings.Join(tableText(m), "\n"); !strings.Contains(s, "delete file?") {
 		t.Fatal(s)
 	}
 	m = tkeys(t, m, "down")
+	if m.editing() != nil {
+		t.Fatal("x начал набор")
+	}
 	if m.shownTable().ask != "" || m.shownTable().row != 0 {
 		t.Fatal("вопрос не снят или курсор ушёл")
 	}
-	m = tkeys(t, m, "alt+x enter")
+	m = tkeys(t, m, "x enter")
 	if rowNames(m) != "Аэлита, Занято, Они" || len(m.tabs) != 1 {
 		t.Fatal(rowNames(m), m.tabs, m.err)
 	}
-	m = tkeys(t, on(t, m, "Они", ""), "alt+x enter")
+	m = tkeys(t, on(t, m, "Они", ""), "x enter")
 	if rowNames(m) != "Аэлита, Занято" {
 		t.Fatal(rowNames(m))
 	}
@@ -463,7 +466,7 @@ func TestTableLeaveCell(t *testing.T) {
 		t.Fatal("alt+left", m.focus)
 	}
 	m.focus = focusEditor
-	m = tkeys(t, on(t, m, "Мы", "оценка"), "'x alt+left")
+	m = tkeys(t, on(t, m, "Мы", "оценка"), "'z alt+left")
 	if m.focus != focusEditor || m.editing() == nil || m.err == "" {
 		t.Fatal("ушёл с неподходящим")
 	}
@@ -595,7 +598,7 @@ func TestTableOutside(t *testing.T) {
 func TestTableFieldSizes(t *testing.T) {
 	for w := MinW; w < 150; w += 9 {
 		for _, h := range []int{MinH, 9, 14} {
-			for _, keys := range []string{"ctrl+a 'очень_длинное_имя_новой_записи,_длиннее_столбца", "ctrl+n", "alt+x",
+			for _, keys := range []string{"ctrl+a 'очень_длинное_имя_новой_записи,_длиннее_столбца", "ctrl+n", "x",
 				"right 'текст_длиннее_этой_узкой_ячейки_и_даже_окна,_в_котором_она_стоит", "right right right right right enter", "right right right right right right 'нов", "end left left down down enter"} {
 				m := tkeys(t, shelf(t, w, h), keys)
 				rows := strings.Split(m.render(), "\n")
@@ -605,7 +608,7 @@ func TestTableFieldSizes(t *testing.T) {
 					}
 				}
 				s := ansi.Strip(strings.Join(rows, "\n"))
-				if m.editing() != nil && !strings.Contains(s, "▏") || strings.HasPrefix(keys, "alt+x") && !strings.Contains(s, "delete") {
+				if m.editing() != nil && !strings.Contains(s, "▏") || strings.HasPrefix(keys, "x") && !strings.Contains(s, "delete") {
 					t.Fatalf("%d×%d, %s: не видно\n%s", w, h, keys, s)
 				}
 			}
@@ -764,4 +767,19 @@ func rowValue(m model, row, col string) string {
 		}
 	}
 	return ""
+}
+
+// X удаляет и в русской раскладке; заглавная — уже набор.
+func TestTableX(t *testing.T) {
+	m := shelf(t, 130, 26)
+	m = on(t, m, "Мы", "автор")
+	m = drive(t, m, tea.KeyPressMsg{Code: 'ч', Text: "ч", BaseCode: 'x'})
+	if m.shownTable().ask != "delete?" || m.editing() != nil {
+		t.Fatal(m.shownTable().ask)
+	}
+	m = tkeys(t, m, "esc")
+	m = drive(t, m, tea.KeyPressMsg{Code: 'ч', Text: "Ч", ShiftedCode: 'Ч', BaseCode: 'x', Mod: tea.ModShift})
+	if m.shownTable().ask != "" || m.editing() == nil {
+		t.Fatal("заглавная не начала набор")
+	}
 }

@@ -285,6 +285,35 @@ func redoStep(base string, s step) (step, error) {
 	return s, fmt.Errorf("unknown step %q", s.Op)
 }
 
+// blank — в файле p только пустая строка: её оставляет Neovim, когда всё набранное
+// стёрли.
+func blank(p string) bool {
+	st, err := os.Stat(p)
+	if err != nil || st.Size() > 1 {
+		return false
+	}
+	data, err := os.ReadFile(p)
+	return err == nil && string(data) == "\n"
+}
+
+// journalUncreate — отменить создание файла rel: последнее действие — обычной
+// отменой (его можно вернуть), раньше — вынув из середины.
+func journalUncreate(base, rel string) ([]step, error) {
+	j, err := loadJournal(base)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(j.Records) - 1; i >= 0; i-- {
+		if s := j.Records[i].Steps; len(s) == 1 && s[0].Op == opCreate && s[0].To == rel {
+			if i == len(j.Records)-1 {
+				return journalUndo(base)
+			}
+			return journalTake(base, j.Records[i].Time)
+		}
+	}
+	return nil, errNothingToUndo
+}
+
 // undoStep — отменить шаг. Созданное удаляется, только пока оно пустое
 // (пустой файл, пустая папка): в корзину ему нельзя — её записи в
 // журнале не будет, а написанное в нём не пропадёт без следа.
@@ -303,7 +332,7 @@ func undoStep(base string, s step) error {
 			if list, err := os.ReadDir(p); err != nil || len(list) > 0 {
 				return fmt.Errorf("%s: not empty", s.To)
 			}
-		} else if st.Size() > 0 || !st.Mode().IsRegular() {
+		} else if !st.Mode().IsRegular() || st.Size() > 0 && !blank(p) {
 			return fmt.Errorf("%s: not empty", s.To)
 		}
 		return os.Remove(p)

@@ -102,10 +102,12 @@ const (
 	rowRule     // условие
 	rowGroup    // группа условий
 	rowSource   // папка-источник
-	rowNewFiles // где создавать заметки
+	rowNewFiles // где создавать файлы записей
+	rowNewType  // и какие
 	rowAdd      // «+ add»; name — раздел
 	rowItem     // пункт открытого списка
 	rowAsk      // вопрос над ним
+	rowLine     // линия: курсор её перешагивает
 )
 
 // sideRow — строка меню.
@@ -270,10 +272,19 @@ func (s *sideState) index(rows []sideRow) int {
 	return max(min(s.at, len(rows)-1), 0)
 }
 
-// moveTo — курсор на строку i (в пределах).
+// moveTo — курсор на строку i (в пределах); на линию он не встаёт — идёт дальше
+// туда же. Линия всегда между строками.
 func (s *sideState) moveTo(rows []sideRow, i int) {
 	if len(rows) > 0 {
-		s.at = max(min(i, len(rows)-1), 0)
+		i = max(min(i, len(rows)-1), 0)
+		if rows[i].kind == rowLine {
+			if i > s.at {
+				i++
+			} else {
+				i--
+			}
+		}
+		s.at = i
 		s.cur = rows[s.at].key
 	}
 }
@@ -421,7 +432,9 @@ func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
 	case rowGroup:
 		return m.changeGroup(t, r)
 	case rowNewFiles:
-		return m.changeNewFiles(t, r)
+		return m.changeNew(t, r, t.db.NewFiles, t.sources(), (*database.Database).SetNewFiles)
+	case rowNewType:
+		return m.changeNew(t, r, t.db.NewType, newTypes(), (*database.Database).SetNewType)
 	case rowLevel:
 		down := false
 		for _, l := range t.db.Views[t.view].Sort {
@@ -889,7 +902,7 @@ func (m model) sideAdd(t *table, r sideRow) (model, tea.Cmd) {
 		return m.addRule(t, r.where)
 	case r.kind == rowSection && r.name == sideFilter:
 		return m.addRule(t, ruleAt{})
-	case r.kind == rowSource, r.kind == rowNewFiles, r.name == sideSource && (r.kind == rowSection || r.kind == rowAdd):
+	case r.kind == rowSource, r.kind == rowNewFiles, r.kind == rowNewType, r.name == sideSource && (r.kind == rowSection || r.kind == rowAdd):
 		return m.addSource(t)
 	}
 	switch r.kind {
@@ -1026,7 +1039,7 @@ func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	t.side.ask = false
 	r, i, ok := m.sideAt(t, ms.X, ms.Y)
-	if !ok {
+	if !ok || r.kind == rowLine {
 		return m, nil
 	}
 	t.side.moveTo(t.sideRows(m.set.Write), i)
@@ -1055,7 +1068,7 @@ func (m model) sideHover(x, y int) {
 	if m.focus != focusSide || t == nil || t.side.ask || y == m.mouseY {
 		return
 	}
-	if _, i, ok := m.sideAt(t, x, y); ok {
+	if r, i, ok := m.sideAt(t, x, y); ok && r.kind != rowLine {
 		t.side.moveTo(t.sideRows(m.set.Write), i)
 	}
 }
@@ -1109,7 +1122,7 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		return nil, false
 	}
 	r := rows[s.index(rows)]
-	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowAdd: "add"}[r.kind]
+	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowAdd: "add"}[r.kind]
 	if do != "" && (m.set.Write || r.kind <= rowView || r.kind == rowSource) {
 		h = append(h, theme.KeyHint{Key: "enter", Do: do})
 	}

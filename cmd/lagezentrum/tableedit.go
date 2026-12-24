@@ -164,12 +164,13 @@ func sameValue(a, b database.Value) bool {
 }
 
 // tableAction — одно действие в истории таблицы: правки файлов либо шаги
-// журнала (переименование, корзина).
+// журнала (переименование, корзина), либо запись, ставшая заметкой.
 type tableAction struct {
 	edits      []textEdit
 	steps      []step
 	at         time.Time // запись журнала
 	undone     bool      // шаги отменены: их записи в журнале нет
+	note       *madeNote // созданная заметка (tonote.go); правка тогда одна — базы
 	many       bool      // первая правка — базы, остальные — её заметок: с какой-то не вышло — не беда
 	view       string    // над каким видом
 	key, field string    // ячейка: сюда вернётся курсор
@@ -186,6 +187,11 @@ func (h *tableLog) follow(moves [][2]string) {
 			for j := range list[i].edits {
 				e := &list[i].edits[j]
 				e.path = movedPath(e.path, moves)
+			}
+			if n := list[i].note; n != nil {
+				to := *n
+				to.path = movedPath(n.path, moves)
+				list[i].note = &to
 			}
 		}
 	}
@@ -216,6 +222,9 @@ type tableOp struct {
 
 	file opFunc
 
+	make, id, ftype string // запись id становится файлом вида ftype в папке make (tonote.go)
+	unmake          string // отменить создание этого файла, где бы в истории оно ни стояло (born.go)
+
 	view        string // над каким видом: отмена его покажет
 	back, again bool   // отменить, вернуть
 
@@ -229,6 +238,9 @@ type tableDoneMsg struct {
 	files      treeOpMsg // что стало с файлами
 	key, field string    // отмена: курсор — сюда
 	view       string    // и на этот вид
+	made       string    // созданная заметка: открыть её
+	path, born string    // база; созданный или возвращённый файл (born.go)
+	unmade     bool      // отменяли создание из редактора
 	err        error
 }
 
@@ -239,7 +251,9 @@ func (p partly) Error() string { return fmt.Sprintf("%d of %d notes", p.done, p.
 
 // run — выполнить действие над базой path.
 func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r tableDoneMsg) {
+	r.unmade = o.unmake != ""
 	var last tableAction
+	at := 0
 	from, to := &h.undo, &h.redo
 	if o.again {
 		from, to = to, from
@@ -252,7 +266,17 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 			}
 			return r
 		}
-		last = (*from)[len(*from)-1]
+		at = len(*from) - 1
+		if o.unmake != "" {
+			for at >= 0 && ((*from)[at].note == nil || (*from)[at].note.gone || (*from)[at].note.path != o.unmake) {
+				at--
+			}
+			if at < 0 {
+				r.err = errNothingToUndo
+				return r
+			}
+		}
+		last = (*from)[at]
 	}
 	do := func(v *nvim.Nvim) (r tableDoneMsg) {
 		var made tableAction
@@ -263,9 +287,13 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 				defer dbFiles.Unlock()
 			}
 			r, made = last.revert(base, v)
-			if r.err == nil || errors.As(r.err, &partly{}) || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo) { // это уже не отменить никогда
-				*from = (*from)[:len(*from)-1]
+			if r.err == nil || o.unmake == "" && (errors.As(r.err, &partly{}) || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo)) { // это уже не отменить никогда
+				*from = slices.Delete(*from, at, at+1)
 			}
+		case o.make != "":
+			dbFiles.Lock()
+			defer dbFiles.Unlock()
+			r, made = o.makeNote(base, path, v)
 		case o.file != nil:
 			r.files = doOp(base, v, o.file)
 			r.err = r.files.err
@@ -284,6 +312,9 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 			made.key, made.field = movedPath(last.key, r.files.moves), last.field
 			made.view = last.view
 			r.key, r.field, r.view = made.key, made.field, made.view
+			if n := made.note; n != nil && !n.gone {
+				r.key, r.born = n.path, n.path // запись снова стала заметкой
+			}
 			*to = append(*to, made)
 			return r
 		}
@@ -293,7 +324,7 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 		h.undo = h.undo[max(len(h.undo)-JournalMax, 0):]
 		return r
 	}
-	if o.note == "" && len(o.notes) == 0 && o.file == nil && len(last.steps) == 0 && !slices.ContainsFunc(last.edits, func(e textEdit) bool { return e.path != path }) {
+	if o.note == "" && len(o.notes) == 0 && o.file == nil && o.make == "" && last.note == nil && len(last.steps) == 0 && !slices.ContainsFunc(last.edits, func(e textEdit) bool { return e.path != path }) {
 		return do(nil) // только файл базы: Neovim его не открывает
 	}
 	r, ok := inNvim(ed, down, do)
@@ -470,6 +501,9 @@ func (a tableAction) revert(base string, v *nvim.Nvim) (r tableDoneMsg, made tab
 		}
 		return r, made
 	}
+	if a.note != nil {
+		return a.revertNote(base, v)
+	}
 	var list []textEdit
 	var texts []string
 	if a.many {
@@ -617,6 +651,12 @@ func writeIn(base, rel, text string) error {
 	if err != nil {
 		return err
 	}
+	return replaceFile(p, text, st.Mode().Perm(), os.Rename)
+}
+
+// replaceFile — записать text во временный файл рядом с p, на диск, и только потом
+// поставить на место (move).
+func replaceFile(p, text string, mode os.FileMode, move func(from, to string) error) error {
 	dir := filepath.Dir(p)
 	tmp, err := os.CreateTemp(dir, ".lagezentrum-*~")
 	if err != nil {
@@ -625,8 +665,9 @@ func writeIn(base, rel, text string) error {
 	defer os.Remove(tmp.Name())
 	_, err = tmp.WriteString(text)
 	if err == nil {
-		err = tmp.Chmod(st.Mode().Perm())
+		err = tmp.Chmod(mode)
 	}
+	keepCreated(p, tmp.Name()) // created.go
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -634,7 +675,7 @@ func writeIn(base, rel, text string) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), p)
+		err = move(tmp.Name(), p)
 	}
 	if err != nil {
 		return err
@@ -648,7 +689,10 @@ func writeIn(base, rel, text string) error {
 }
 
 // tableDo — действие над таблицей: на экране — сразу, на диске — в фоне.
-func (m model) tableDo(t *table, o tableOp) (model, tea.Cmd) {
+func (m model) tableDo(t *table, o tableOp) (model, tea.Cmd) { return m.tableDoAt(t, m.table(), o) }
+
+// tableDoAt — то же над базой path: она бывает и не на экране.
+func (m model) tableDoAt(t *table, path string, o tableOp) (model, tea.Cmd) {
 	m.err = ""
 	if o.change != nil {
 		db := t.db.Clone()
@@ -684,11 +728,11 @@ func (m model) tableDo(t *table, o tableOp) (model, tea.Cmd) {
 	}
 	t.pending++
 	t.edits++
-	base, path, ed, down := m.base, m.table(), m.ed, m.nvimDown
+	base, ed, down := m.base, m.ed, m.nvimDown
 	ch := make(chan tableDoneMsg, 1)
 	m.jobs.add(func() {
 		r := o.run(base, path, &t.log, ed, down)
-		r.base, r.t = base, t
+		r.base, r.path, r.t = base, path, t
 		ch <- r
 	})
 	return m, func() tea.Msg { return <-ch }
@@ -699,11 +743,15 @@ func (m model) tableDo(t *table, o tableOp) (model, tea.Cmd) {
 func (m model) tableDone(msg tableDoneMsg) (model, tea.Cmd) {
 	t := msg.t
 	t.pending--
+	t.dirty = true // на диске не то, что прочитано: сверить, даже если файл снова стал прежним
+	if t.pending == 0 {
+		t.making = ""
+	}
 	if !m.open || msg.base != m.base {
 		return m, nil
 	}
 	var cmd tea.Cmd
-	if f := msg.files; len(f.moves)+len(f.gone)+len(f.steps) > 0 || f.cursor != "" {
+	if f := msg.files; len(f.moves)+len(f.gone)+len(f.steps) > 0 || f.cursor != "" || msg.made != "" {
 		f.cursor = "" // курсор дерева — только если он был на этом файле
 		if p := movedPath(m.tree.cur, f.moves); p != m.tree.cur {
 			f.cursor = p
@@ -715,7 +763,17 @@ func (m model) tableDone(msg tableDoneMsg) (model, tea.Cmd) {
 	}
 	if msg.err != nil {
 		m.err = safeName(msg.err.Error())
-		t.dirty = true
+	}
+	if msg.born != "" {
+		m.born[msg.born] = birth{table: msg.path}
+	}
+	if msg.unmade && msg.err == nil && m.shownTable() != t && m.tables[msg.path] == t { // откуда создавали, туда и вернуться
+		m = m.openTab(m.tabAt(msg.path))
+	}
+	if msg.made != "" && m.shownTable() == t && m.ed != nil && !m.nvimDown {
+		m = m.openNew(msg.made)
+		m.ed.lua(toEndLua, msg.made)
+		return m, tea.Batch(cmd, m.saveTree())
 	}
 	if msg.view != "" {
 		t.name = msg.view // отменили не то, что видно, — показать, как прочитается

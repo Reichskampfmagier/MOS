@@ -303,6 +303,12 @@ func statEntry(path string, e *entry) {
 	if st.Mask&unix.STATX_BTIME != 0 {
 		e.btime = time.Unix(st.Btime.Sec, int64(st.Btime.Nsec))
 	}
+	if e.dir {
+		return
+	}
+	if at := createdMark(path); !at.IsZero() && (e.btime.IsZero() || at.Before(e.btime)) { // created.go
+		e.btime = at
+	}
 }
 
 // treeRead — папки прочитаны: в дерево. Исчезнувшая папка больше не

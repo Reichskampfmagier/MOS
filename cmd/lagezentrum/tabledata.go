@@ -83,7 +83,7 @@ func readTable(base, path string, cache *noteCache, watch *treeWatch) tea.Cmd {
 				case strings.HasPrefix(name, ".") || strings.HasSuffix(name, LayersExt):
 				case d.IsDir():
 					visit(p)
-				case strings.EqualFold(filepath.Ext(name), ".md"):
+				case database.IsNote(name):
 					files = append(files, p)
 				}
 			}

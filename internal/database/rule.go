@@ -294,7 +294,7 @@ type Note struct {
 	Created, Changed time.Time
 }
 
-func (n Note) isNote() bool { return strings.EqualFold(path.Ext(n.Path), ".md") }
+func (n Note) isNote() bool { return IsNote(n.Path) }
 
 func (n Note) folder() string {
 	if d := path.Dir(n.Path); d != "." {

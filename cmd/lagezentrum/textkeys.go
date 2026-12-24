@@ -48,6 +48,9 @@ func (m model) textKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 			m.ed.pasteClipboard()
 		}
 		return m, nil
+	case !cmdline && !m.set.Write && k == "ctrl+z":
+		m.ed.lua("lagezentrum_unborn()") // только создание файла (born.go)
+		return m, nil
 	case !cmdline && !m.set.Write && k != "ctrl+c" && k != "ctrl+a":
 		return m, nil
 	}

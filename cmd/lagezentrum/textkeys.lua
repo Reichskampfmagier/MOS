@@ -212,7 +212,16 @@ api.nvim_create_autocmd('InsertCharPre', {callback = function()
 end})
 -- Курсор после отмены — у конца того, что изменилось.
 local function lines() return api.nvim_buf_get_lines(0, 0, -1, true) end
+-- lagezentrum_unborn — в тексте отменять нечего: Lagezentrum решит, не отменить ли
+-- создание файла (born.go). Второе — набирали ли в нём что-то.
+function _G.lagezentrum_unborn()
+	local u = fn.undotree()
+	if u.seq_cur > 0 then return false end
+	vim.rpcnotify(0, 'lagezentrum', 'unborn', api.nvim_buf_get_name(0), u.seq_last > 0)
+	return true
+end
 function _G.lagezentrum_undo(cmd)
+	if cmd == 'undo' and lagezentrum_unborn() then return end
 	local old = lines()
 	vim.cmd('silent ' .. cmd)
 	local new = lines()

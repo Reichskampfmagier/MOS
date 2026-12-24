@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -175,8 +176,22 @@ func TestSource(t *testing.T) {
 	os.MkdirAll(filepath.Join(b, "Архив/Лес.md.layers"), 0o700)
 	os.MkdirAll(filepath.Join(b, "Архив/.скрытая"), 0o700)
 	m = tkeys(t, row(t, m, "source"), "enter")
-	if section(m, "source") != "  ▸ Книги\n    + add\n    new files            ask" {
+	if section(m, "source") != "  ▸ Книги\n    + add\n    ────────────────────────\n    new files            ask\n    file type            ask" {
 		t.Fatalf("%q", section(m, "source"))
+	}
+	// Линию курсор перешагивает, а щелчок по ней ничего не делает.
+	m = tkeys(t, row(t, m, "+source"), "down")
+	if cur := m.shownTable().side.cur; cur != "new" {
+		t.Fatal("вниз через линию:", cur)
+	}
+	line := slices.IndexFunc(m.shownTable().sideRows(true), func(r sideRow) bool { return r.kind == rowLine })
+	m, _ = m.sideClick(tea.Mouse{X: m.layout().sideX + 8, Y: line - m.shownTable().side.top + 1})
+	if s := m.shownTable().side; s.cur != "new" || s.input != nil {
+		t.Fatal("щелчок по линии:", s.cur)
+	}
+	m = tkeys(t, m, "up")
+	if cur := m.shownTable().side.cur; cur != "+source" {
+		t.Fatal("вверх через линию:", cur)
 	}
 	m = tkeys(t, m, "ctrl+a")
 	var names []string

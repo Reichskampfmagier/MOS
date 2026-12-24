@@ -165,7 +165,7 @@ func TestToNote(t *testing.T) {
 	db.Records[0].Values["оценка"] = Value{"много"} // столбцу сменили вид
 	db.Sources[0].Rules = []Rule{{Field: "тип", Op: Is, Value: "книга"}, {Field: "tags", Op: Contains, Value: "полка"}}
 	before, _ := db.Rows(0, nil)
-	file, text, err := db.ToNote(id, "Книги")
+	file, text, err := db.ToNote(id, "Книги", "note")
 	must(t, err)
 	if file != "Книги/Дюна.md" {
 		t.Fatal(file)
@@ -185,29 +185,48 @@ func TestToNote(t *testing.T) {
 	}
 
 	id = db.AddRecord("а", 0)
-	if file, text, err = db.ToNote(id, "Архив/Книги"); err != nil || file != "Архив/Книги/а.md" || text != "" {
+	if file, text, err = db.ToNote(id, "Архив/Книги", "note"); err != nil || file != "Архив/Книги/а.md" || text != "" {
 		t.Fatal(file, text, err)
 	}
 	for _, name := range []string{"", "а/б", ".а", "..", "а\nб", " а", strings.Repeat("я", 130)} {
 		must(t, db.SetName(id, name))
-		if _, _, err := db.ToNote(id, "Книги"); err != errFileName {
+		if _, _, err := db.ToNote(id, "Книги", "note"); err != errFileName {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
 	must(t, db.SetName(id, "а"))
 	db.Sources[0].Rules = append(db.Sources[0].Rules, Rule{Field: "оценка", Op: More, Value: "5"})
-	if _, _, err := db.ToNote(id, "Книги"); err != errOutside {
+	if _, _, err := db.ToNote(id, "Книги", "note"); err != errOutside {
 		t.Fatal(err)
 	}
-	if _, _, err := db.ToNote(id, "Другая"); err == nil {
+	if _, _, err := db.ToNote(id, "Другая", "note"); err == nil {
 		t.Fatal("не источник")
 	}
 	db.Sources = nil
-	if _, _, err := db.ToNote(id, "Книги"); err != errNoSource {
+	if _, _, err := db.ToNote(id, "Книги", "note"); err != errNoSource {
 		t.Fatal(err)
 	}
 	db.Sources = []Source{{Folder: Root}}
-	if file, _, err := db.ToNote(id, Root); err != nil || file != "а.md" {
+	for _, k := range FileTypes {
+		must(t, db.SetNewType(k.Name))
+		s, err := db.Format()
+		must(t, err)
+		back, err := Parse(s)
+		must(t, err)
+		if file, _, err := back.ToNote(id, Root, back.NewType); err != nil || file != "а"+k.Ext || !IsNote(file) {
+			t.Fatal(file, err)
+		}
+	}
+	if db.SetNewType("passbase") == nil || db.SetNewType("") != nil || IsNote("а.database") {
+		t.Fatal("вид файла")
+	}
+	if _, _, err := db.ToNote(id, Root, ""); err == nil {
+		t.Fatal("вид не выбран")
+	}
+	if _, err := Parse(`{"version":1,"newType":"нет"}`); err == nil {
+		t.Fatal("неизвестный вид")
+	}
+	if file, _, err := db.ToNote(id, Root, "note"); err != nil || file != "а.md" {
 		t.Fatal(file, err)
 	}
 }

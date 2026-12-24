@@ -193,6 +193,10 @@ func (e *editor) notify(args ...any) {
 		b, _ := args[1].(bool)
 		e.send(nvimSplitMsg(b))
 	}
+	if len(args) == 3 && args[0] == "unborn" {
+		typed, _ := args[2].(bool)
+		e.send(nvimUnbornMsg{toStr(args[1]), typed})
+	}
 	if len(args) == 2 && args[0] == "conflict" {
 		e.send(nvimConflictMsg{toStr(args[1])})
 	}

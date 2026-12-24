@@ -41,12 +41,13 @@ type table struct {
 	top, left int    // первая видимая строка и первый видимый столбец после имени
 	click     time.Time
 
-	field *cellField // что сейчас вводится (tablefield.go)
-	ask   string     // вопрос у строки курсора: «delete?»
-	keep  []string   // только что созданные строки: видны и мимо фильтра
-	drag  int        // тянут правую границу столбца drag-1; 0 — нет
-	dragW int        // её ширина сейчас и до того
-	was   int
+	field  *cellField // что сейчас вводится (tablefield.go)
+	ask    string     // вопрос у строки курсора: «delete?»
+	making string     // заметка, которую сейчас создают: файла ещё может не быть
+	keep   []string   // только что созданные строки: видны и мимо фильтра
+	drag   int        // тянут правую границу столбца drag-1; 0 — нет
+	dragW  int        // её ширина сейчас и до того
+	was    int
 
 	side sideState // боковое меню (side.go)
 
@@ -268,7 +269,7 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		return m, cmd, true
 	}
 	if t.ask != "" {
-		if k == "alt+x" {
+		if k == "x" {
 			return m, nil, true // повторное нажатие ничего не меняет
 		}
 		t.ask = ""
@@ -323,9 +324,12 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 }
 
 // tableOpen — открыть заметку строки под курсором — в новой вкладке, чтобы
-// таблица осталась; уже открыта — перейти к ней.
+// таблица осталась; уже открыта — перейти к ней. У записи — сначала создать её.
 func (m model) tableOpen(t *table) (model, tea.Cmd) {
-	if t.row >= len(t.rows) || t.rows[t.row].File == "" || m.ed == nil || m.nvimDown {
+	if t.row < len(t.rows) && t.rows[t.row].File == "" && m.set.Write {
+		return m.makeNote(t, t.rows[t.row].Key(), "", "") // tonote.go
+	}
+	if t.row >= len(t.rows) || t.rows[t.row].File == "" || t.rows[t.row].File == t.making || m.ed == nil || m.nvimDown {
 		return m, nil
 	}
 	m.err = ""
@@ -457,6 +461,6 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open"}}, false
 	}
 	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "open/edit"}, {Key: "ctrl+a", Do: "new"},
-		{Key: "ctrl+n", Do: "rename"}, {Key: "alt+x", Do: "delete"}, {Key: "ctrl+c/v", Do: "copy/paste"},
+		{Key: "ctrl+n", Do: "rename"}, {Key: "x", Do: "delete"}, {Key: "ctrl+c/v", Do: "copy/paste"},
 		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}}, false
 }

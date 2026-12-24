@@ -24,6 +24,7 @@ import (
 //	  ▾ Книги
 //	        + rule        условия источника — такие же
 //	    + add
+//	    ────────────────
 //	    new files    ask  где создавать заметки
 //
 // Условие вводится по частям: поле, сравнение, значение. На диск оно ложится
@@ -99,14 +100,27 @@ func (t *table) sourceRows(add func(sideRow), write bool) {
 	if write {
 		add(sideRow{kind: rowAdd, key: "+" + sideSource, name: sideSource, depth: 1, pad: 5, text: "+ add", dim: true})
 	}
-	add(sideRow{kind: rowNewFiles, key: "new", depth: 1, pad: 5, text: "new files", value: newFilesLabel(t.db.NewFiles)})
+	if write || len(t.db.Sources) > 0 { // сверху — источники, ниже — новые файлы
+		add(sideRow{kind: rowLine, key: "line", depth: 1, pad: 5})
+	}
+	add(sideRow{kind: rowNewFiles, key: "new", depth: 1, pad: 5, text: "new files", value: orAsk(t.db.NewFiles)})
+	add(sideRow{kind: rowNewType, key: "type", depth: 1, pad: 5, text: "file type", value: orAsk(t.db.NewType)})
 }
 
-func newFilesLabel(folder string) string {
-	if folder == "" {
+func orAsk(s string) string {
+	if s == "" {
 		return "ask"
 	}
-	return folder
+	return s
+}
+
+// newTypes — какими бывают файлы записей.
+func newTypes() []string {
+	var out []string
+	for _, t := range database.FileTypes {
+		out = append(out, t.Name)
+	}
+	return out
 }
 
 // countOf — «1 rule», «2 rules», ни одного — none.
@@ -531,21 +545,22 @@ func (m model) changeSource(t *table, r sideRow) (model, tea.Cmd) {
 	})
 }
 
-// changeNewFiles — где создавать заметки: в одном из источников или спрашивать.
-func (m model) changeNewFiles(t *table, r sideRow) (model, tea.Cmd) {
+// changeNew — где (или какими) создавать файлы записей: одно из list или
+// спрашивать; now — что стоит сейчас.
+func (m model) changeNew(t *table, r sideRow, now string, list []string, set func(*database.Database, string) error) (model, tea.Cmd) {
 	in := &sideInput{at: r.key}
-	for i, f := range append([]string{""}, t.sources()...) {
-		on := f == t.db.NewFiles
-		in.list = append(in.list, sideItem{name: f, label: safeName(newFilesLabel(f)), state: true, on: on})
+	for i, f := range append([]string{""}, list...) {
+		on := f == now
+		in.list = append(in.list, sideItem{name: f, label: safeName(orAsk(f)), state: true, on: on})
 		if on {
 			in.sel = i
 		}
 	}
 	in.done = func(m model, _, pick string) (model, tea.Cmd, bool) {
-		if pick == t.db.NewFiles {
+		if pick == now {
 			return m, nil, true
 		}
-		m, cmd := m.baseDo(t, func(db *database.Database) error { return db.SetNewFiles(pick) })
+		m, cmd := m.baseDo(t, func(db *database.Database) error { return set(db, pick) })
 		return m, cmd, true
 	}
 	return m, m.openInput(t, in)

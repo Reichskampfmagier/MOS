@@ -32,7 +32,8 @@ const Version = 1
 type Database struct {
 	Columns  []Column
 	Sources  []Source // откуда заметки (source.go); пусто — только записи
-	NewFiles string   // папка-источник для новых заметок; "" — спрашивать
+	NewFiles string   // папка-источник для новых файлов; "" — спрашивать
+	NewType  string   // их вид (FileTypes); "" — спрашивать
 	Views    []View   // хотя бы один (view.go)
 	Records  []Record
 }
@@ -76,6 +77,7 @@ func Parse(text string) (Database, error) {
 		Columns  []Column `json:"columns"`
 		Sources  []Source `json:"sources"`
 		NewFiles string   `json:"newFiles"`
+		NewType  string   `json:"newType"`
 		Views    []View   `json:"views"`
 		Records  []Record `json:"records"`
 	}
@@ -87,7 +89,7 @@ func Parse(text string) (Database, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return db, errors.New("not a database: text after the end")
 	}
-	db = Database{f.Columns, f.Sources, f.NewFiles, f.Views, f.Records}
+	db = Database{f.Columns, f.Sources, f.NewFiles, f.NewType, f.Views, f.Records}
 	if len(db.Views) == 0 {
 		db.Views = New().Views
 	}
@@ -141,6 +143,12 @@ func (db Database) Format() (string, error) {
 	if db.NewFiles != "" {
 		b.WriteString(",\n\"newFiles\": ")
 		if err := line(&b, db.NewFiles); err != nil {
+			return "", err
+		}
+	}
+	if db.NewType != "" {
+		b.WriteString(",\n\"newType\": ")
+		if err := line(&b, db.NewType); err != nil {
 			return "", err
 		}
 	}
