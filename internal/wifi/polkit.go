@@ -2,6 +2,7 @@ package wifi
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 
@@ -32,7 +33,10 @@ func (w *watcher) readSecret(name string) ([]byte, error) {
 		out := &bytes.Buffer{}
 		c := exec.Command("pkexec", "--disable-internal-agent", helperPath, name)
 		c.Stdout = out
-		err := c.Run()
+		err := runHelper(c, askLimit)
+		if errors.Is(err, errTimeout) {
+			return err
+		}
 		pass = bytes.Clone(out.Bytes())
 		b := out.Bytes()
 		for i := range b {

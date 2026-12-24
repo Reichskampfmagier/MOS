@@ -291,7 +291,7 @@ func TestRescanAndScroll(t *testing.T) {
 	}
 
 	// Терминал впритык: видно 2 строки списка, курсор не уходит из вида.
-	height := 1 + antRows + 1 + 2 + 1 + theme.BottomGap + 1 // и строка приглашения оболочки
+	height := 1 + antRows + 1 + 2 + 1
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: height})
 	m = mm.(model)
 	if m.visibleRows() != 2 {
@@ -302,7 +302,7 @@ func TestRescanAndScroll(t *testing.T) {
 	if !strings.Contains(text, " corp ") || strings.Contains(text, " home ") {
 		t.Fatalf("scroll:\n%s", text)
 	}
-	if n := len(frame(m)); n != height-1 {
+	if n := len(frame(m)); n != height {
 		t.Fatalf("frame is %d lines for a %d-line terminal", n, height)
 	}
 }
@@ -321,6 +321,7 @@ func TestListWhenOff(t *testing.T) {
 func TestAgent(t *testing.T) {
 	a := &agent{
 		pending:  map[string]string{},
+		asked:    map[string]bool{},
 		register: func() error { return nil },
 		owner:    func() string { return ":1.7" },
 		nameOf:   func(dbus.ObjectPath) (string, error) { return "cafe", nil },
@@ -332,7 +333,7 @@ func TestAgent(t *testing.T) {
 	if _, ok := ask(":1.7"); ok {
 		t.Fatal("gave a password when none is pending")
 	}
-	err := a.with("cafe", "hunter22", func() error {
+	asked, err := a.with("cafe", "hunter22", func() error {
 		if _, ok := ask(":1.99"); ok {
 			t.Error("gave the password to someone who is not iwd")
 		}
@@ -341,14 +342,14 @@ func TestAgent(t *testing.T) {
 		}
 		return errors.New("done")
 	})
-	if err == nil || len(a.pending) != 0 {
+	if err == nil || !asked || len(a.pending) != 0 || len(a.asked) != 0 {
 		t.Fatal("password stayed after connecting")
 	}
 	if _, ok := ask(":1.7"); ok {
 		t.Fatal("gave the password after connecting")
 	}
 	a.register = func() error { return errors.New("no iwd") }
-	if a.with("cafe", "x", func() error { t.Fatal("connected without an agent"); return nil }) == nil {
+	if _, err := a.with("cafe", "x", func() error { t.Fatal("connected without an agent"); return nil }); err == nil {
 		t.Fatal("register error lost")
 	}
 }

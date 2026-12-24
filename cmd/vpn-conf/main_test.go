@@ -96,11 +96,16 @@ func TestAddRejects(t *testing.T) {
 		args []string
 		in   string
 	}{
-		"path in name":   {[]string{"add", "../x"}, ""},
-		"name mismatch":  {[]string{"add", "a"}, `{"name":"b"}`},
-		"unknown field":  {[]string{"add", "a"}, `{"name":"a","post_up":"sh"}`},
-		"bad key":        {[]string{"add", "a"}, `{"name":"a","private_key":"x"}`},
-		"no args":        {nil, ""},
+		"path in name":  {[]string{"add", "../x"}, ""},
+		"name mismatch": {[]string{"add", "a"}, `{"name":"b"}`},
+		"unknown field": {[]string{"add", "a"}, `{"name":"a","post_up":"sh"}`},
+		"bad key":       {[]string{"add", "a"}, `{"name":"a","private_key":"x"}`},
+		"no args":       {nil, ""},
+		// Строка PostUp в DNS через зону IPv6: wg-quick выполнил бы её от root.
+		"command in dns": {[]string{"add", "a"}, `{"name":"a","private_key":"` + keyA + `","address":["10.2.0.2/32"],` +
+			`"dns":["fe80::1%x\nPostUp = touch /tmp/pwned"],"public_key":"` + keyB + `","endpoint":"198.51.100.7:51820"}`},
+		"command in endpoint": {[]string{"add", "a"}, `{"name":"a","private_key":"` + keyA + `","address":["10.2.0.2/32"],` +
+			`"dns":["10.2.0.1"],"public_key":"` + keyB + `","endpoint":"[fe80::1%x\nPostUp = touch /tmp/pwned]:51820"}`},
 		"delete outside": {[]string{"delete", "../../etc/passwd"}, ""},
 	} {
 		if got := code(run(c.args, strings.NewReader(c.in), nil)); got != exitUsage {

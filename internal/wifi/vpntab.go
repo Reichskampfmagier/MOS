@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
 	"magicos/internal/theme"
@@ -112,6 +111,16 @@ func (v vpnData) current() (vpnRow, bool) {
 	return vpnRow{}, false
 }
 
+// unread — состояние какого-то подключения ещё не прочитано.
+func (v vpnData) unread() bool {
+	for _, c := range v.confs {
+		if v.states[c.name].state == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // names — имена подключений.
 func (v vpnData) names() []string {
 	n := make([]string, len(v.confs))
@@ -133,6 +142,10 @@ func (v vpnData) busy() bool {
 	}
 	return false
 }
+
+// working — идёт ли действие с подключением, которое нельзя бросить на
+// полпути: включение, выключение, удаление, добавление.
+func (v vpnData) working() bool { return len(v.op) > 0 || v.add != nil && v.add.saving }
 
 // vpnLoad — перечитать список подключений.
 func (m model) vpnLoad() tea.Cmd {
@@ -175,6 +188,20 @@ func (m model) vpnUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 	case vpnTickMsg:
 		return m, m.vpnRefresh(true), true
 
+	case vpnFoundMsg:
+		if msg.add == v.add {
+			v.add.foundAll(msg)
+		}
+		return m, nil, true
+
+	case vpnReadMsg:
+		if msg.add != v.add {
+			msg.conf.Wipe()
+			return m, nil, true
+		}
+		v.add.read(msg)
+		return m, nil, true
+
 	case vpnOpMsg:
 		delete(v.op, msg.name)
 		if msg.states != nil {
@@ -186,6 +213,10 @@ func (m model) vpnUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		if msg.err != nil {
 			v.errs[msg.name] = vpnDescribe(msg.err)
+		}
+		var cmd tea.Cmd
+		if m, cmd = m.leave(msg.err); m.quit { // v смотрит на ту же m
+			return m, cmd, true
 		}
 		if msg.op == "delete" && msg.err == nil {
 			return m, m.vpnLoad(), true
@@ -202,6 +233,10 @@ func (m model) vpnUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		a.saving = false
+		var cmd tea.Cmd
+		if m, cmd = m.leave(msg.err); m.quit { // v смотрит на ту же m
+			return m, cmd, true
+		}
 		if msg.err != nil {
 			a.err = vpnDescribe(msg.err)
 			return m, nil, true
@@ -221,10 +256,7 @@ func (v *vpnData) dropAuth() {
 	if a == nil {
 		return
 	}
-	a.wipe()
-	if !a.checking {
-		go func() { a.req.Reply <- nil }()
-	}
+	a.refuse()
 	v.auth = nil
 }
 
@@ -237,18 +269,28 @@ func (m model) vpnAt() (vpnRow, bool) {
 }
 
 // vpnEnter — Enter на подключении: включённое — выключить, иначе —
-// включить, выключив остальные. Пока идёт одно действие, другое не
-// начинается: включённым может быть только одно.
+// включить, а прежнее потом выключить (vpnStart). Пока идёт одно действие,
+// другое не начинается: включённым может быть только одно. Состояние ещё не
+// прочитано — неизвестно, что делать: только спрашиваем его снова.
 func (m model) vpnEnter() (tea.Model, tea.Cmd) {
 	r, ok := m.vpnAt()
 	if !ok || len(m.vpn.op) > 0 {
 		return m, nil
 	}
+	if r.state == "" {
+		return m, m.vpnRefresh(false)
+	}
 	delete(m.vpn.errs, r.name)
 	w, name, names := m.w, r.name, m.vpn.names()
+	jobs := m.jobs
 	if up(r.state) {
 		m.vpn.op[name] = "stop"
-		return m, func() tea.Msg { err := w.vpnStop(name); return vpnOpMsg{name, "stop", err, w.vpnStates(names)} }
+		jobs.Add(1)
+		return m, func() tea.Msg {
+			defer jobs.Done()
+			err := w.vpnStop(name)
+			return vpnOpMsg{name, "stop", err, w.vpnStates(names)}
+		}
 	}
 	var others []string
 	for _, n := range m.vpn.names() {
@@ -257,7 +299,9 @@ func (m model) vpnEnter() (tea.Model, tea.Cmd) {
 		}
 	}
 	m.vpn.op[name] = "start"
+	jobs.Add(1)
 	return m, func() tea.Msg {
+		defer jobs.Done()
 		err := w.vpnStart(name, others)
 		return vpnOpMsg{name, "start", err, w.vpnStates(names)}
 	}
@@ -303,11 +347,13 @@ func (m model) vpnHints() []theme.KeyHint {
 	}
 	var h []theme.KeyHint
 	if r, ok := m.vpnAt(); ok && r.op == "" {
-		do := "turn on"
-		if up(r.state) {
-			do = "turn off"
+		switch {
+		case up(r.state):
+			h = append(h, theme.KeyHint{Key: "enter", Do: "turn off"})
+		case r.state != "":
+			h = append(h, theme.KeyHint{Key: "enter", Do: "turn on"})
 		}
-		h = append(h, theme.KeyHint{Key: "enter", Do: do}, theme.KeyHint{Key: "x", Do: "delete"})
+		h = append(h, theme.KeyHint{Key: "x", Do: "delete"})
 	}
 	return append(h, theme.KeyHint{Key: "a", Do: "add"}, theme.KeyHint{Key: "r", Do: "reload"}, tabs, quit)
 }
@@ -325,6 +371,8 @@ func vpnLook(r vpnRow) (theme.State, string, string) {
 		return theme.Active, theme.GlyphActive, "on"
 	case r.state == "failed":
 		return theme.Error, theme.GlyphError, "failed"
+	case r.state == "":
+		return theme.Inactive, " ", "—" // ещё не прочитано: «off» было бы неправдой
 	}
 	return theme.Inactive, theme.GlyphInactive, "off"
 }
@@ -348,7 +396,7 @@ func vpnLines(st theme.Styles, in listInput, w int) []string {
 	}
 	nameW := 0
 	for _, r := range rows {
-		nameW = max(nameW, min(lipgloss.Width(r.name), nameMax))
+		nameW = max(nameW, nameWidth(r.name))
 	}
 	var out []string
 	for i := in.offset; i < min(len(rows), in.offset+in.visible); i++ {
@@ -373,9 +421,8 @@ func vpnLine(st theme.Styles, r vpnRow, nameW, w int, sel bool) string {
 	if r.boot {
 		boot = "boot  " // поднимется при загрузке
 	}
-	name := ansi.Truncate(r.name, nameW, "…")
 	segs := []seg{
-		{t: " " + name + strings.Repeat(" ", nameW-lipgloss.Width(name)) + "  ", c: st.Gray[3]},
+		{t: " " + nameCell(r.name, nameW) + "  ", c: st.Gray[3]},
 		{t: glyph, c: st.Color(state), glyph: true},
 		{t: " " + word + strings.Repeat(" ", max(vpnWordW-lipgloss.Width(word), 0)) + "  ", c: st.Gray[1]},
 		{t: boot, c: st.Gray[1]},
@@ -383,9 +430,9 @@ func vpnLine(st theme.Styles, r vpnRow, nameW, w int, sel bool) string {
 	}
 	switch {
 	case r.ask:
-		segs = append(segs, seg{t: "  "}, seg{t: " delete? ", c: st.Color(theme.Error), bg: st.Tint[theme.Error], glyph: true})
+		segs = append(segs, askSegs(st, "delete?")...)
 	case r.err != "":
-		segs = append(segs, seg{t: "  " + theme.GlyphError + " " + r.err, c: st.Color(theme.Error)})
+		segs = append(segs, errSeg(st, r.err))
 	}
 	return line(st, segs, w, sel, bg)
 }

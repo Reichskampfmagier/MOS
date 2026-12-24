@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,8 +24,9 @@ import (
 //     читает только root); показывает только подключения MagicOS;
 //   - включить и выключить — StartUnit и StopUnit у systemd по D-Bus,
 //     без пароля по правилу dist/polkit-1/rules.d/50-magicos-vpn.rules;
-//     включённым может быть только одно: перед включением остальные
-//     выключаются;
+//     включённым может быть только одно: при смене сначала поднимается
+//     новое, потом выключается прежнее (vpnStart) — без защиты трафик не
+//     остаётся ни на миг;
 //   - при загрузке поднимается то, что было включено: включили — оно
 //     становится автозапуском (systemctl enable), выключили — автозапуска
 //     нет. Это делает помощник vpn-conf autostart через pkexec, без пароля
@@ -38,8 +41,9 @@ const vpnHelper = "/usr/lib/magicos/vpn-conf"
 // VPNEvery — как часто перечитывать состояние подключений.
 const VPNEvery = 2 * time.Second
 
-// vpnWait — сколько ждать, пока systemd включит или выключит подключение.
-const vpnWait = 30 * time.Second
+// vpnWait — сколько ждать, пока systemd включит или выключит подключение
+// (тесты подменяют).
+var vpnWait = 30 * time.Second
 
 const (
 	systemdName = "org.freedesktop.systemd1"
@@ -59,7 +63,7 @@ const (
 
 var (
 	errNoVPNHelper = errors.New("vpn helper is not installed")
-	errVPNTimeout  = errors.New("timeout")
+	errCanceled    = errors.New("canceled") // пароль системы не ввели
 )
 
 // vpnUnit — служба подключения: ActiveState и запускается ли при загрузке.
@@ -91,7 +95,7 @@ func vpnHelperErr(err error, stderr *bytes.Buffer) error {
 	}
 	switch ee.ExitCode() {
 	case pkexecDismissed:
-		return errors.New("canceled")
+		return errCanceled
 	case pkexecDenied:
 		return errors.New("not allowed")
 	case vpnExitUsage:
@@ -117,7 +121,7 @@ func (w *watcher) vpnList() ([]vpnConf, error) {
 	var out, stderr bytes.Buffer
 	c := exec.Command("pkexec", "--disable-internal-agent", vpnHelper, "list")
 	c.Stdout, c.Stderr = &out, &stderr
-	if err := c.Run(); err != nil {
+	if err := runHelper(c, helperLimit); err != nil {
 		return nil, vpnHelperErr(err, &stderr)
 	}
 	return parseVPNList(out.String()), nil
@@ -137,7 +141,7 @@ func (w *watcher) vpnAdd(c wg.Config) error {
 		var stderr bytes.Buffer
 		cmd := exec.Command("pkexec", "--disable-internal-agent", vpnHelper, "add", c.Name)
 		cmd.Stdin, cmd.Stderr = bytes.NewReader(data), &stderr
-		return vpnHelperErr(cmd.Run(), &stderr)
+		return vpnHelperErr(runHelper(cmd, askLimit), &stderr)
 	})
 }
 
@@ -154,7 +158,7 @@ func (w *watcher) vpnDelete(name string) error {
 		var stderr bytes.Buffer
 		cmd := exec.Command("pkexec", "--disable-internal-agent", vpnHelper, "delete", name)
 		cmd.Stderr = &stderr
-		return vpnHelperErr(cmd.Run(), &stderr)
+		return vpnHelperErr(runHelper(cmd, askLimit), &stderr)
 	})
 }
 
@@ -164,7 +168,7 @@ func (w *watcher) vpnDelete(name string) error {
 func (w *watcher) vpnStates(names []string) map[string]vpnUnit {
 	out := map[string]vpnUnit{}
 	for _, n := range names {
-		s, err := unitState(w.conn, wg.Unit(n))
+		s, err := w.unitProp(wg.Unit(n), "ActiveState")
 		if err != nil {
 			continue
 		}
@@ -180,58 +184,57 @@ func (w *watcher) vpnStates(names []string) map[string]vpnUnit {
 // unitProp — строковое свойство службы.
 func (w *watcher) unitProp(unit, prop string) (string, error) {
 	var p dbus.ObjectPath
-	if err := w.conn.Object(systemdName, systemdPath).Call(ifManager+".LoadUnit", 0, unit).Store(&p); err != nil {
+	if err := call(w.conn, systemdName, systemdPath, readLimit, ifManager+".LoadUnit", 0, unit).Store(&p); err != nil {
 		return "", err
 	}
-	v, err := w.conn.Object(systemdName, p).GetProperty(ifUnit + "." + prop)
-	if err != nil {
-		return "", err
-	}
-	s, _ := v.Value().(string)
-	return s, nil
+	return w.sysProp(p, ifUnit, prop)
+}
+
+// sysProp — строковое свойство объекта systemd.
+func (w *watcher) sysProp(path dbus.ObjectPath, iface, prop string) (string, error) {
+	var v dbus.Variant
+	err := call(w.conn, systemdName, path, readLimit, "org.freedesktop.DBus.Properties.Get", 0, iface, prop).Store(&v)
+	return str(v), err
 }
 
 // autostart — при загрузке поднимать подключение name и никакое другое;
 // "-" — никакое.
 func (w *watcher) autostart(name string) error {
+	if w.boot != nil {
+		return w.boot(name)
+	}
 	var stderr bytes.Buffer
 	c := exec.Command("pkexec", "--disable-internal-agent", vpnHelper, "autostart", name)
 	c.Stderr = &stderr
-	if err := vpnHelperErr(c.Run(), &stderr); err != nil {
+	if err := vpnHelperErr(runHelper(c, helperLimit), &stderr); err != nil {
 		return fmt.Errorf("boot: %w", err)
 	}
 	return nil
 }
 
-func unitState(conn *dbus.Conn, unit string) (string, error) {
-	var p dbus.ObjectPath
-	if err := conn.Object(systemdName, systemdPath).Call(ifManager+".LoadUnit", 0, unit).Store(&p); err != nil {
-		return "", err
-	}
-	v, err := conn.Object(systemdName, p).GetProperty(ifUnit + ".ActiveState")
-	if err != nil {
-		return "", err
-	}
-	s, _ := v.Value().(string)
-	return s, nil
-}
-
 // up — служба включена или включается.
 func up(state string) bool { return state == "active" || state == "activating" || state == "reloading" }
 
-// vpnStart включает подключение name. Включённым может быть только одно:
-// сначала выключаются остальные из others, потом включается name и
-// становится автозапуском (вместо прежнего).
+// vpnStart включает подключение name вместо того из others, что включено, и
+// делает его автозапуском. Порядок — сначала новое, потом прежнее:
+//   - пока подняты оба, килл-свич каждого отвергает чужое, и наружу мимо
+//     туннеля не уходит ничего: ни до смены, ни посреди неё;
+//   - новое не поднялось — прежнее никто не трогал, оно работает дальше;
+//   - прежнее не выключилось — выключается новое: вдвоём они не пропускают
+//     ничего.
+//
+// Если окно закроется посреди смены, она всё равно доводится до конца
+// (Finish): остаться с двумя сразу — остаться без сети.
 func (w *watcher) vpnStart(name string, others []string) error {
-	for _, o := range others {
-		if s, err := unitState(w.conn, wg.Unit(o)); err == nil && up(s) {
-			if err := w.stopUnit(o); err != nil {
-				return fmt.Errorf("%s: %w", o, err)
-			}
-		}
-	}
 	if err := w.unitJob("StartUnit", name, "active"); err != nil {
+		w.stopUnit(name) // не дождались — не оставлять его подниматься дальше
 		return err
+	}
+	for _, o := range others {
+		if err := w.stopUnit(o); err != nil {
+			w.stopUnit(name)
+			return fmt.Errorf("%s: %w", o, err)
+		}
 	}
 	return w.autostart(name)
 }
@@ -246,7 +249,7 @@ func (w *watcher) vpnStop(name string) error {
 
 // stopUnit выключает службу подключения (уже выключенную — не трогает).
 func (w *watcher) stopUnit(name string) error {
-	if s, err := unitState(w.conn, wg.Unit(name)); err == nil && !up(s) && s != "deactivating" {
+	if s, err := w.unitProp(wg.Unit(name), "ActiveState"); err == nil && !up(s) && s != "deactivating" {
 		return nil
 	}
 	return w.unitJob("StopUnit", name, "")
@@ -258,38 +261,60 @@ func (w *watcher) stopUnit(name string) error {
 func (w *watcher) unitJob(method, name, want string) error {
 	unit := wg.Unit(name)
 	var job dbus.ObjectPath
-	if err := w.conn.Object(systemdName, systemdPath).Call(ifManager+"."+method, 0, unit, "replace").Store(&job); err != nil {
+	if err := call(w.conn, systemdName, systemdPath, setLimit, ifManager+"."+method, 0, unit, "replace").Store(&job); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(vpnWait)
 	for {
-		if _, err := w.conn.Object(systemdName, job).GetProperty(ifJob + ".State"); err != nil {
+		if _, err := w.sysProp(job, ifJob, "State"); isTimeout(err) {
+			return err
+		} else if err != nil {
 			break // задания больше нет — закончилось
 		}
 		if time.Now().After(deadline) {
-			return errVPNTimeout
+			return errTimeout
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	s, err := unitState(w.conn, unit)
+	s, err := w.unitProp(unit, "ActiveState")
 	switch {
 	case err != nil:
 		return err
 	case want != "" && s != want, want == "" && up(s):
-		return errors.New("failed · journalctl -u " + unit)
+		return errors.New("failed · journalctl -u " + strings.TrimSuffix(unit, ".service"))
 	}
 	return nil
 }
 
+// inWheel — мы в группе wheel (тесты подменяют).
+var inWheel = func() bool {
+	me, err := user.Current()
+	if err != nil {
+		return false
+	}
+	wheel, err := user.LookupGroup("wheel")
+	if err != nil {
+		return false
+	}
+	ids, _ := me.GroupIds()
+	return slices.Contains(ids, wheel.Gid)
+}
+
 // vpnDescribe — коротко, почему не вышло действие с подключением.
 func vpnDescribe(err error) string {
+	if isTimeout(err) {
+		return "systemd is not responding"
+	}
 	var de dbus.Error
 	if !errors.As(err, &de) {
 		return firstLine(err.Error())
 	}
 	switch de.Name {
 	case "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired", "org.freedesktop.DBus.Error.AccessDenied":
-		return "not allowed · polkit rule is not installed"
+		if !inWheel() {
+			return "not allowed · join group wheel" // без пароля — только ей (50-magicos-vpn.rules)
+		}
+		return "not allowed by polkit"
 	case "org.freedesktop.systemd1.NoSuchUnit":
 		return "no such connection"
 	}

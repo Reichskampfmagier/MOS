@@ -89,7 +89,7 @@ func TestShowQR(t *testing.T) {
 	}
 	m, cmd := key(m, '\r')
 	m = run(m, cmd)
-	text := strings.Join(listPart(m), "\n")
+	text := screenText(m)
 	if strings.Count(text, "▀") < 400 || !strings.Contains(text, "scan to join work") {
 		t.Fatalf("no qr:\n%s", text)
 	}
@@ -99,7 +99,7 @@ func TestShowQR(t *testing.T) {
 	m = knownTab(t, &fake{}, "far")
 	m.reveal = fakeReveal(&asked, "", nil)
 	m, _ = key(m, 'g')
-	if m.ask != "" || len(asked) != 0 || !strings.Contains(strings.Join(listPart(m), ""), "scan to join far") {
+	if m.ask != "" || len(asked) != 0 || !strings.Contains(screenText(m), "scan to join far") {
 		t.Fatal("open network qr should show at once")
 	}
 }
@@ -145,9 +145,9 @@ func TestWifiQR(t *testing.T) {
 			t.Errorf("%q: %q, want %q", c.name, got, c.want)
 		}
 	}
-	lines, err := qrLines(theme.New(), "WIFI:T:WPA;S:home;P:hunter22;;")
-	if err != nil {
-		t.Fatal(err)
+	lines, big, err := fitQR(theme.New(), "WIFI:T:WPA;S:home;P:hunter22;;", 0, 0)
+	if err != nil || big != "" {
+		t.Fatal(big, err)
 	}
 	n := ansi.StringWidth(lines[0])
 	if len(lines) != (n+1)/2 {

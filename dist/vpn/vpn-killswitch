@@ -17,6 +17,15 @@
 # бы мимо туннеля, отвергается. Входящие из туннеля — только ответы:
 # сервер VPN не может сам открыть соединение к виртуальным машинам.
 #
+# Смена подключения: новый туннель поднимается, пока прежний ещё работает, и
+# только потом прежний опускается (vpnStart в internal/wifi). Пока подняты
+# оба, цепочка каждого отвергает то, что идёт через другой: наружу мимо
+# туннеля не уходит ничего. Опуская прежний, wg-quick удаляет общее правило
+# маршрутов «main suppress_prefixlength 0» и у нового — без него трафик к
+# виртуальным машинам и локальным сетям ушёл бы в туннель. Поэтому у каждого
+# туннеля есть своё такое же, с его меткой: число 1 вместо 0 — чтобы wg-quick
+# не принял его за своё.
+#
 # Все правила — в своих цепочках MAGICOS-*-<интерфейс>; down убирает их
 # целиком и никогда не падает: иначе wg-quick не опустит туннель.
 # Если up не удался, он убирает за собой всё, и wg-quick туннель не
@@ -51,7 +60,22 @@ unhook() {
 	return 0
 }
 
+# local_first add|del IP-VERSION MARK — сначала точные маршруты (мосты, локальная
+# сеть), а уже потом туннель.
+local_first() {
+	ip "$2" rule "$1" not fwmark "$3" table main suppress_prefixlength 1
+}
+
 down() {
+	mark=$(wg show "$ifc" fwmark 2>/dev/null)
+	case $mark in
+	'' | off) ;;
+	*)
+		for v in -4 -6; do
+			while local_first del $v "$mark" 2>/dev/null; do :; done
+		done
+		;;
+	esac
 	for t in iptables ip6tables; do
 		unhook "$t" filter OUTPUT "$out"
 		unhook "$t" filter FORWARD "$fwd"
@@ -101,6 +125,7 @@ up() {
 			$t -w -t mangle -A "$mss" -o "$ifc" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu &&
 			$t -w -t mangle -A FORWARD -j "$mss" || return 1
 	done
+	local_first add -4 "$mark" && local_first add -6 "$mark" || return 1
 	return 0
 }
 

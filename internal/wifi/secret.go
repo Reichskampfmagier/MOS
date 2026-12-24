@@ -5,13 +5,18 @@ import (
 	"fmt"
 	"image/color"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 	"rsc.io/qr"
 
+	"magicos/internal/polkit"
 	"magicos/internal/theme"
 )
 
@@ -23,7 +28,7 @@ import (
 // через канал из вывода помощника, показывается под строкой и сам
 // скрывается через RevealFor или по любой клавише; после этого затирается.
 
-// helperPath — помощник (ставится пакетом, этап 7).
+// helperPath — помощник (cmd/wifi-pass, ставится пакетом).
 const helperPath = "/usr/lib/magicos/wifi-pass"
 
 // RevealFor — сколько показывать пароль или QR.
@@ -58,7 +63,8 @@ type secretView struct {
 	hidden bool       // скрытая сеть — для QR
 	open   bool       // открытая сеть: пароля нет
 	pass   []byte     // пароль; затирается, когда скрываем
-	qr     []string   // QR (в нём тоже пароль) — строится один раз
+	qr     []string   // QR (в нём тоже пароль) под размер окна (fit)
+	big    string     // QR не влезает в окно — что нужно; "" — влез
 	err    string     // не вышло — почему
 	auth   *authField // ждём пароль системы (polkit); nil — не ждём
 	gen    int        // номер показа: таймер скрытия старого показа не трогает новый
@@ -72,17 +78,16 @@ func (v *secretView) wipe() {
 	v.pass, v.qr = nil, nil
 }
 
-// ready — пароль пришёл: для QR строим картинку сразу.
-func (v *secretView) ready(st theme.Styles) {
-	if v.kind != showQR {
+// fit — пароль пришёл или окно сменило размер: QR строится под место в w на
+// h знаков (0 — неизвестно, хватит).
+func (v *secretView) fit(st theme.Styles, w, h int) {
+	if v.kind != showQR || v.err != "" || v.pass == nil && !v.open {
 		return
 	}
-	q, err := qrLines(st, wifiQR(v.name, v.pass, v.open, v.hidden))
-	if err != nil {
+	var err error
+	if v.qr, v.big, err = fitQR(st, wifiQR(v.name, v.pass, v.open, v.hidden), w, h); err != nil {
 		v.err = "qr: " + err.Error()
-		return
 	}
-	v.qr = q
 }
 
 // secretMsg — помощник закончил.
@@ -131,20 +136,48 @@ func wifiQR(name string, pass []byte, open, hidden bool) string {
 	return b.String()
 }
 
-// qrQuiet — поле вокруг QR в модулях: сканеры ищут светлую рамку.
-const qrQuiet = 2
+// qrTries — как рисовать QR, от лучшего к самому маленькому: запас на
+// ошибки (M — больше, L — меньше) и светлое поле вокруг в модулях, по
+// которому сканеры находят код. На экране, где нет ни грязи, ни сгибов,
+// запас важен меньше поля.
+var qrTries = []struct {
+	level qr.Level
+	quiet int
+}{{qr.M, 2}, {qr.L, 2}, {qr.L, 1}}
+
+// qrRows — строк окна, занятых не QR: заголовок и подсказка.
+const qrRows = 2
+
+// fitQR — QR с текстом text, который влезает в w на h знаков (0 — не
+// ограничено). Не влезает и самый маленький — big говорит, что нужно:
+// обрезанный QR не прочесть.
+func fitQR(st theme.Styles, text string, w, h int) (lines []string, big string, err error) {
+	for _, t := range qrTries {
+		code, err := qr.Encode(text, t.level)
+		if err != nil {
+			return nil, "", err
+		}
+		cols := code.Size + 2*t.quiet
+		rows := (cols + 1) / 2
+		switch {
+		case h > 0 && rows > h:
+			big = "qr needs " + strconv.Itoa(rows+qrRows) + " rows · make the window taller"
+		case w > 0 && cols > w:
+			big = "qr needs " + strconv.Itoa(cols) + " columns · make the window wider"
+		default:
+			return qrLines(st, code, t.quiet), "", nil
+		}
+	}
+	return nil, big, nil
+}
 
 // qrLines — QR полублоками: знак — два модуля один над другим (▀: верх —
 // цветом знака, низ — цветом фона). Тёмные модули на светлом поле, как
 // ждут сканеры: поле — яркий серый, модули — цвет фона.
-func qrLines(st theme.Styles, text string) ([]string, error) {
-	code, err := qr.Encode(text, qr.M)
-	if err != nil {
-		return nil, err
-	}
+func qrLines(st theme.Styles, code *qr.Code, quiet int) []string {
 	light, dark := st.Gray[3], st.Bg
-	n := code.Size + 2*qrQuiet
-	black := func(x, y int) bool { return code.Black(x-qrQuiet, y-qrQuiet) }
+	n := code.Size + 2*quiet
+	black := func(x, y int) bool { return code.Black(x-quiet, y-quiet) }
 	col := func(b bool) color.Color {
 		if b {
 			return dark
@@ -163,13 +196,14 @@ func qrLines(st theme.Styles, text string) ([]string, error) {
 		}
 		out = append(out, b.String())
 	}
-	return out, nil
+	return out
 }
 
 // authField — поле пароля системы под строкой сети: его просит polkit,
 // чтобы показать пароль сети.
 type authField struct {
 	req      authRequest
+	what     string // что подтверждает: «show password», «delete us»
 	text     []rune
 	picked   time.Time
 	checking bool   // пароль отправили — ждём ответ
@@ -178,26 +212,93 @@ type authField struct {
 
 // wipe затирает введённое.
 func (a *authField) wipe() {
-	for i := range a.text {
-		a.text[i] = 0
-	}
+	clear(a.text[:cap(a.text)])
 	a.text = a.text[:0]
+}
+
+// of — поле a — для запроса req; нет поля — нет.
+func (a *authField) of(req authRequest) bool { return a != nil && a.req.Done == req.Done }
+
+// watch ждёт конца запроса: поле на экране живёт столько же. Без этого поле
+// отменённого запроса висело бы, а введённый в него пароль никто не ждал бы.
+func (a *authField) watch() tea.Cmd {
+	req := a.req
+	return func() tea.Msg { <-req.Done; return authGoneMsg{req} }
+}
+
+// refuse — пароля не будет: polkit ответит отказом.
+func (a *authField) refuse() {
+	a.wipe()
+	go a.req.Cancel()
+}
+
+// key — клавиша в поле; paste — вставка из буфера обмена.
+func (a *authField) key(msg tea.KeyPressMsg) {
+	if text, ok, err := editText(msg, a.text, checkSysPass); ok {
+		a.text = text
+		a.say(err)
+	}
+}
+
+func (a *authField) paste(s string) {
+	if a.checking {
+		return
+	}
+	var err error
+	a.text, err = pasteText(s, a.text, checkSysPass)
+	a.say(err)
+}
+
+func (a *authField) say(err error) {
+	a.err = ""
+	if err != nil {
+		a.err = firstLine(err.Error())
+	}
+}
+
+// submit отправляет пароль на проверку. Копия для polkit — одна, и её
+// затирает агент.
+func (a *authField) submit() tea.Cmd {
+	if len(a.text) == 0 {
+		return nil
+	}
+	pass := make([]byte, 0, len(a.text)*utf8.UTFMax)
+	for _, r := range a.text {
+		pass = utf8.AppendRune(pass, r)
+	}
+	a.wipe()
+	a.checking, a.err = true, ""
+	req := a.req
+	return func() tea.Msg { return authResultMsg{req, req.Answer(pass)} }
+}
+
+// result — итог проверки пароля. Запрос отменили — поле уберёт authGoneMsg.
+func (a *authField) result(err error) {
+	a.checking, a.picked = false, time.Now()
+	if !errors.Is(err, polkit.ErrCanceled) {
+		a.say(err)
+	}
 }
 
 // authLine — поле пароля системы под строкой шириной w.
 func authLine(st theme.Styles, a *authField, w int, now time.Time) string {
-	segs := []seg{{t: "     "}, {t: "password for " + a.req.User + "  ", c: st.Gray[1]},
-		{t: strings.Repeat("•", len(a.text)), c: st.Gray[3]}, {t: theme.GlyphCaret, c: st.Blink(now, a.picked)}}
+	what := a.what
+	if what != "" {
+		what += " · "
+	}
+	segs := []seg{{t: "     "}, {t: what + "password for " + a.req.User + "  ", c: st.Gray[1]},
+		{t: strings.Repeat("•", len(a.text)), c: st.Gray[3], tail: true}, caretSeg(st, now, a.picked)}
 	switch {
 	case a.checking:
-		segs = append(segs, seg{t: "  checking…", c: st.Gray[1]})
+		segs = append(segs, seg{t: "  checking…", c: st.Gray[1], keep: true})
 	case a.err != "":
-		segs = append(segs, seg{t: "  " + theme.GlyphError + " " + a.err, c: st.Color(theme.Error)})
+		segs = append(segs, errSeg(st, a.err))
 	}
 	return line(st, segs, w, false, nil)
 }
 
-// secretLines — строки показа под строкой сети шириной w.
+// secretLines — строки показа под строкой сети шириной w. QR, который
+// влез, — не здесь: ему отдано всё окно (qrScreen).
 func secretLines(st theme.Styles, v *secretView, w int, now time.Time) []string {
 	text := func(segs ...seg) []string {
 		return []string{line(st, append([]seg{{t: "     "}}, segs...), w, false, nil)}
@@ -216,10 +317,41 @@ func secretLines(st theme.Styles, v *secretView, w int, now time.Time) []string 
 	case v.kind == showPassword:
 		return text(seg{t: "password  ", c: st.Gray[1]}, seg{t: string(v.pass), c: st.Gray[3]},
 			seg{t: "   any key hides", c: st.Gray[0]})
+	case v.big != "":
+		return text(seg{t: v.big, c: st.Gray[1]})
 	}
-	out := make([]string, 0, len(v.qr)+1)
+	return nil
+}
+
+// qrScreen — QR на всё окно: сверху — к какой сети он подключит, снизу —
+// подсказка, а всё между ними — код. Рядом со списком в 24 строках окна он
+// не помещается, а обрезанный не прочесть.
+func qrScreen(st theme.Styles, v *secretView, sc screen) string {
+	title := "scan to join " + theme.Safe(v.name)
+	hints := hintLine(st, sc.hints)
+	if sc.window {
+		w, h := max(sc.width, WindowMargin), max(sc.height-qrRows, 0)
+		left := strings.Repeat(" ", max((w-2-lipgloss.Width(v.qr[0]))/2, 0))
+		rows := make([]string, max((h-len(v.qr))/2, 0), h)
+		for _, l := range v.qr {
+			rows = append(rows, left+l)
+		}
+		for len(rows) < h {
+			rows = append(rows, "")
+		}
+		return st.Panel(w, windowTop(st, title, w-2), rows[:min(len(rows), h)], st.FrameLabel(w-2, " "+hints+" "))
+	}
+	label := lipgloss.NewStyle().Foreground(st.Gray[1])
+	in := strings.Repeat(" ", labelIn)
+	out := []string{in + lipgloss.NewStyle().Foreground(st.Gray[3]).Render("wifi") + label.Render(" · "+title)}
 	for _, l := range v.qr {
-		out = append(out, "     "+l)
+		out = append(out, in+l)
 	}
-	return append(out, text(seg{t: "scan to join " + v.name + " · any key hides", c: st.Gray[0]})...)
+	out = append(out, in+hints)
+	if sc.width > 0 {
+		for i := range out {
+			out[i] = ansi.Truncate(out[i], sc.width, "…")
+		}
+	}
+	return strings.Join(out, "\n") + theme.GapIn(sc.height, len(out))
 }

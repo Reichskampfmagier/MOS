@@ -31,11 +31,11 @@ func feed(m model, cmd tea.Cmd) model {
 			for _, c := range msg {
 				m = feed(m, c)
 			}
-		case vpnListMsg, vpnStatesMsg, vpnOpMsg, vpnAddedMsg:
+		case vpnListMsg, vpnStatesMsg, vpnOpMsg, vpnAddedMsg, vpnFoundMsg, vpnReadMsg:
 			mm, next := m.Update(msg)
 			m = feed(mm.(model), next)
 		}
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
 	return m
 }
@@ -154,13 +154,13 @@ func TestVPNAddFromDownloads(t *testing.T) {
 
 	f := vpnFake()
 	m := vpnTab(t, f, "nl")
-	m, _ = key(m, 'a')
+	m = feed(key(m, 'a'))
 	text := screenText(m)
 	if !strings.Contains(text, "NL-FREE#124.conf") || strings.Contains(text, "notes.conf") ||
 		!strings.Contains(text, "path…") || !strings.Contains(text, "manually…") {
 		t.Fatalf("pick:\n%s", text)
 	}
-	m, _ = key(m, '\r')
+	m = feed(key(m, '\r'))
 	text = screenText(m)
 	if !strings.Contains(text, "NL-FREE-124") || strings.Contains(text, testKeyA) || !strings.Contains(text, testKeyB) {
 		t.Fatalf("form:\n%s", text)
@@ -191,7 +191,7 @@ func TestVPNAddManual(t *testing.T) {
 
 	f := vpnFake()
 	m := vpnTab(t, f, "nl")
-	m, _ = key(m, 'a')
+	m = feed(key(m, 'a'))
 	m, _ = key(m, 'm')
 	if m.vpn.add == nil || m.vpn.add.stage != addForm {
 		t.Fatal("no form")
@@ -253,8 +253,8 @@ func TestVPNAddAuth(t *testing.T) {
 	defer func() { downloadsDir = old }()
 
 	m := vpnTab(t, vpnFake(), "nl")
-	m, _ = key(m, 'a')
-	m, _ = key(m, '\r')
+	m = feed(key(m, 'a'))
+	m = feed(key(m, '\r'))
 	m, _ = key(m, '\r') // сохраняем; команду не выполняем — ждём пароль
 	req := authRequest{User: "me", Reply: make(chan []byte, 1), Result: make(chan error, 1)}
 	mm, _ := m.Update(authRequestMsg{req})
@@ -292,8 +292,8 @@ func TestVPNAddMaskedKey(t *testing.T) {
 
 	f := vpnFake()
 	m := vpnTab(t, f, "nl")
-	m, _ = key(m, 'a')
-	m, _ = key(m, '\r')
+	m = feed(key(m, 'a'))
+	m = feed(key(m, '\r'))
 	a := m.vpn.add
 	if a.cur != iPrivate || len(a.fields[iPrivate]) != 0 || !strings.Contains(screenText(m), "not in the file · paste it") {
 		t.Fatalf("cur %d:\n%s", a.cur, screenText(m))

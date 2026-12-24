@@ -24,6 +24,7 @@ const (
 type agent struct {
 	mu      sync.Mutex
 	pending map[string]string // имя сети → пароль, пока к ней подключаемся
+	asked   map[string]bool   // iwd уже спросил этот пароль
 
 	// Обращения к шине (тесты подменяют).
 	register func() error                                  // назвать себя агентом у iwd
@@ -33,12 +34,12 @@ type agent struct {
 
 func newAgent(conn *dbus.Conn) (*agent, error) {
 	a := &agent{
-		pending: map[string]string{},
+		pending: map[string]string{}, asked: map[string]bool{},
 		// iwd забывает агентов, когда перезапускается, поэтому
 		// регистрируемся перед каждым подключением с паролем; «уже
 		// зарегистрирован» — не ошибка.
 		register: func() error {
-			err := conn.Object(iwdName, "/net/connman/iwd").Call(iwdName+".AgentManager.RegisterAgent",
+			err := call(conn, iwdName, "/net/connman/iwd", readLimit, iwdName+".AgentManager.RegisterAgent",
 				dbus.FlagNoAutoStart, agentPath).Err
 			if de, ok := err.(dbus.Error); ok && de.Name == iwdName+".AlreadyExists" {
 				return nil
@@ -47,12 +48,12 @@ func newAgent(conn *dbus.Conn) (*agent, error) {
 		},
 		owner: func() string {
 			var o string
-			conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, iwdName).Store(&o)
+			call(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", readLimit, "org.freedesktop.DBus.GetNameOwner", 0, iwdName).Store(&o)
 			return o
 		},
 		nameOf: func(network dbus.ObjectPath) (string, error) {
 			var v dbus.Variant
-			err := conn.Object(iwdName, network).Call("org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart,
+			err := call(conn, iwdName, network, readLimit, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart,
 				ifNetwork, "Name").Store(&v)
 			return str(v), err
 		},
@@ -60,20 +61,23 @@ func newAgent(conn *dbus.Conn) (*agent, error) {
 	return a, conn.Export(a, agentPath, ifAgent)
 }
 
-// with держит пароль для сети name, пока выполняется connect.
-func (a *agent) with(name, pass string, connect func() error) error {
+// with держит пароль для сети name, пока выполняется connect. asked — iwd
+// его спросил.
+func (a *agent) with(name, pass string, connect func() error) (asked bool, err error) {
 	if err := a.register(); err != nil {
-		return err
+		return false, err
 	}
 	a.mu.Lock()
 	a.pending[name] = pass
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
+		asked = a.asked[name]
 		delete(a.pending, name)
+		delete(a.asked, name)
 		a.mu.Unlock()
 	}()
-	return connect()
+	return false, connect()
 }
 
 var canceled = &dbus.Error{Name: agentCanceled, Body: []any{"canceled"}}
@@ -95,6 +99,9 @@ func (a *agent) RequestPassphrase(sender dbus.Sender, network dbus.ObjectPath) (
 	}
 	a.mu.Lock()
 	pass, ok := a.pending[name]
+	if ok {
+		a.asked[name] = true
+	}
 	a.mu.Unlock()
 	if !ok {
 		return "", canceled // эту сеть мы не подключаем — пароля нет

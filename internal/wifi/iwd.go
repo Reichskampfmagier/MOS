@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -37,6 +38,7 @@ const (
 type adapter struct {
 	Path    dbus.ObjectPath
 	Name    string // phy0 — по нему ищем rfkill
+	Model   string // что за устройство; "" — iwd не знает
 	Powered bool
 }
 
@@ -73,9 +75,11 @@ type snapshot struct {
 	Adapters map[dbus.ObjectPath]adapter
 	Devices  []device // по пути: выбор устройства не прыгает
 	Networks map[dbus.ObjectPath]network
-	Ordered  []ordered // сети вокруг показанного интерфейса, в порядке iwd
+	Ordered  []ordered // сети вокруг, в порядке iwd — по каждому интерфейсу
 	Known    map[dbus.ObjectPath]knownNet
 	Rfkill   map[string]rfkill // имя модуля (phy0) → блокировка
+
+	Show dbus.ObjectPath // какой интерфейс показывать: выбирает окно; "" — самый полезный (pickDevice)
 }
 
 // knownNet — известная сеть (KnownNetwork): её настройки iwd хранит в
@@ -104,21 +108,21 @@ func fetch(conn *dbus.Conn) (snapshot, error) {
 		Rfkill:   readRfkill(),
 	}
 	var has bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, iwdName).Store(&has); err != nil {
+	if err := call(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", readLimit, "org.freedesktop.DBus.NameHasOwner", 0, iwdName).Store(&has); err != nil {
 		return s, err
 	}
 	if !has {
 		return s, nil
 	}
 	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs)
+	err := call(conn, iwdName, "/", readLimit, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs)
 	if err != nil {
 		return s, err
 	}
 	s.Running = true
 	for path, ifs := range objs {
 		if p, ok := ifs[ifAdapter]; ok {
-			s.Adapters[path] = adapter{Path: path, Name: str(p["Name"]), Powered: boolean(p["Powered"])}
+			s.Adapters[path] = adapter{Path: path, Name: str(p["Name"]), Model: str(p["Model"]), Powered: boolean(p["Powered"])}
 		}
 		if p, ok := ifs[ifDevice]; ok {
 			d := device{
@@ -160,9 +164,15 @@ func fetch(conn *dbus.Conn) (snapshot, error) {
 	sort.Slice(s.Devices, func(i, j int) bool { return s.Devices[i].Path < s.Devices[j].Path })
 	// Порядок сетей — как отдаёт iwd: подключённая, известные, остальные,
 	// внутри — по силе сигнала. Своего порядка нет. Не вышло — список без
-	// порядка и сигнала (orderedRows).
-	if dev, ok := pickDevice(s.Devices); ok && dev.Station != nil {
-		conn.Object(iwdName, dev.Path).Call(ifStation+".GetOrderedNetworks", dbus.FlagNoAutoStart).Store(&s.Ordered)
+	// порядка и сигнала (availableRows).
+	for _, d := range s.Devices {
+		if d.Station == nil {
+			continue
+		}
+		var o []ordered
+		if call(conn, iwdName, d.Path, readLimit, ifStation+".GetOrderedNetworks", dbus.FlagNoAutoStart).Store(&o) == nil {
+			s.Ordered = append(s.Ordered, o...)
+		}
 	}
 	return s, nil
 }
@@ -177,16 +187,6 @@ type diag struct {
 	Tx, Rx   int    // по 100 кбит/с
 
 	HasRSSI, HasFreq, HasChannel, HasTx, HasRx bool
-}
-
-// getDiag спрашивает у iwd диагностику подключения интерфейса dev.
-func getDiag(conn *dbus.Conn, dev dbus.ObjectPath) (diag, error) {
-	var m map[string]dbus.Variant
-	err := conn.Object(iwdName, dev).Call(ifDiag+".GetDiagnostics", dbus.FlagNoAutoStart).Store(&m)
-	if err != nil {
-		return diag{}, err
-	}
-	return parseDiag(m), nil
 }
 
 func parseDiag(m map[string]dbus.Variant) diag {
@@ -249,6 +249,10 @@ type watcher struct {
 	polkit *polkit.Agent
 	out    chan stateMsg
 	kick   chan struct{}
+
+	stops atomic.Int64 // сколько раз просили отключиться: отменённое подключение не повторяем
+
+	boot func(name string) error // вместо помощника vpn-conf autostart (тесты); nil — помощник
 }
 
 // stateMsg — свежий снимок или ошибка.
@@ -319,6 +323,9 @@ func (w *watcher) loop() {
 		}
 		s, err := fetch(w.conn)
 		w.out <- stateMsg{s, err}
+		if err != nil { // сигнала о том, что iwd ожил, может и не быть
+			time.AfterFunc(retryAfter, w.poke)
+		}
 	}
 }
 
@@ -329,9 +336,13 @@ type diagMsg struct {
 	err error
 }
 
+// diag спрашивает у iwd диагностику подключения интерфейса dev.
 func (w *watcher) diag(dev dbus.ObjectPath) diagMsg {
-	d, err := getDiag(w.conn, dev)
-	return diagMsg{dev, d, err}
+	var m map[string]dbus.Variant
+	if err := w.iwd(dev, readLimit, ifDiag+".GetDiagnostics").Store(&m); err != nil {
+		return diagMsg{dev: dev, err: err}
+	}
+	return diagMsg{dev: dev, d: parseDiag(m)}
 }
 
 // next ждёт следующий снимок.
@@ -343,8 +354,8 @@ func (w *watcher) next() stateMsg { return <-w.out }
 // Device.Powered — поднят ли сам интерфейс: после снятия блокировки iwd
 // поднимает его сам, если его не опустили отдельно.
 
-// setPower включает (on) или выключает Wi-Fi.
-func (w *watcher) setPower(on bool) error {
+// setPower включает (on) или выключает адаптер интерфейса path.
+func (w *watcher) setPower(path dbus.ObjectPath, on bool) error {
 	snap, err := fetch(w.conn)
 	if err != nil {
 		return err
@@ -352,15 +363,15 @@ func (w *watcher) setPower(on bool) error {
 	if !snap.Running {
 		return errNotRunning
 	}
-	dev, ok := pickDevice(snap.Devices)
+	dev, ok := findDevice(snap.Devices, path)
 	if !ok {
 		return errNoDevice
 	}
 	if !on {
-		return setProp(w.conn, dev.Adapter, ifAdapter, "Powered", false)
+		return w.setProp(dev.Adapter, ifAdapter, "Powered", false)
 	}
 	if !snap.Adapters[dev.Adapter].Powered {
-		if err := setProp(w.conn, dev.Adapter, ifAdapter, "Powered", true); err != nil {
+		if err := w.setProp(dev.Adapter, ifAdapter, "Powered", true); err != nil {
 			return err
 		}
 		// Ждём, пока iwd сам поднимет интерфейс.
@@ -373,7 +384,7 @@ func (w *watcher) setPower(on bool) error {
 			}
 		}
 	}
-	return setProp(w.conn, dev.Path, ifDevice, "Powered", true)
+	return w.setProp(dev.Path, ifDevice, "Powered", true)
 }
 
 // powerWait — сколько ждать, пока интерфейс поднимется сам после снятия
@@ -389,18 +400,17 @@ func findDevice(devs []device, path dbus.ObjectPath) (device, bool) {
 	return device{}, false
 }
 
-func setProp(conn *dbus.Conn, path dbus.ObjectPath, iface, name string, v any) error {
-	return conn.Object(iwdName, path).Call("org.freedesktop.DBus.Properties.Set", dbus.FlagNoAutoStart,
-		iface, name, dbus.MakeVariant(v)).Err
-}
-
 var (
 	errNotRunning = errors.New("iwd is not running")
 	errNoDevice   = errors.New("no wifi device found")
+	errForget     = errors.New("failed · forget it and connect again")
 )
 
 // describe — короткая причина ошибки для строки state.
 func describe(err error) string {
+	if isTimeout(err) {
+		return "iwd is not responding"
+	}
 	var de dbus.Error
 	if !errors.As(err, &de) {
 		return firstLine(err.Error())
@@ -458,36 +468,65 @@ func describe(err error) string {
 
 // connect подключает к сети path. pass — пароль новой сети: его iwd
 // спросит у нашего агента; "" — пароль не нужен (открытая или известная).
+//
+// pass у известной сети — новый взамен сохранённого (пароль роутера
+// сменили). Сразу iwd его не спросит: сначала пробует сохранённый, и только
+// когда тот не подошёл, следующее подключение спрашивает пароль заново.
+// Поэтому неудача без вопроса — повод попросить ещё раз.
 func (w *watcher) connect(path dbus.ObjectPath, name, pass string) error {
-	call := func() error {
-		return w.conn.Object(iwdName, path).Call(ifNetwork+".Connect", dbus.FlagNoAutoStart).Err
-	}
+	try := func() error { return connectErr(w.iwd(path, connectLimit, ifNetwork+".Connect").Err) }
 	if pass == "" {
-		return call()
+		return try()
 	}
-	return w.agent.with(name, pass, call)
+	stops := w.stops.Load()
+	asked, err := w.agent.with(name, pass, try)
+	if asked || !isFailed(err) || w.stops.Load() != stops {
+		return err
+	}
+	if asked, err = w.agent.with(name, pass, try); !asked && isFailed(err) {
+		return errForget // пароль так и не спросил
+	}
+	return err
+}
+
+// connectErr — подключение не уложилось в срок: iwd при этом может быть и
+// жив, поэтому просто «timeout».
+func connectErr(err error) error {
+	if isTimeout(err) {
+		return errTimeout
+	}
+	return err
+}
+
+// isFailed — iwd ответил общим Failed: так он отвечает и на неверный пароль.
+func isFailed(err error) bool {
+	var de dbus.Error
+	return errors.As(err, &de) && de.Name == iwdName+".Failed"
 }
 
 // connectHidden ищет скрытую сеть ssid и подключается к ней.
 func (w *watcher) connectHidden(dev dbus.ObjectPath, ssid, pass string) error {
-	call := func() error {
-		return w.conn.Object(iwdName, dev).Call(ifStation+".ConnectHiddenNetwork", dbus.FlagNoAutoStart, ssid).Err
+	try := func() error {
+		return connectErr(w.iwd(dev, connectLimit, ifStation+".ConnectHiddenNetwork", ssid).Err)
 	}
 	if pass == "" {
-		return call()
+		return try()
 	}
-	return w.agent.with(ssid, pass, call)
+	_, err := w.agent.with(ssid, pass, try)
+	return err
 }
 
-// disconnect отключает интерфейс dev от сети. iwd после этого сам не
-// подключается снова, пока не попросят.
+// disconnect отключает интерфейс dev от сети или обрывает подключение,
+// которое идёт. iwd после этого сам не подключается снова, пока не
+// попросят.
 func (w *watcher) disconnect(dev dbus.ObjectPath) error {
-	return w.conn.Object(iwdName, dev).Call(ifStation+".Disconnect", dbus.FlagNoAutoStart).Err
+	w.stops.Add(1)
+	return w.iwd(dev, setLimit, ifStation+".Disconnect").Err
 }
 
 // scan просит iwd пересканировать эфир. Уже сканирует — не ошибка.
 func (w *watcher) scan(dev dbus.ObjectPath) error {
-	err := w.conn.Object(iwdName, dev).Call(ifStation+".Scan", dbus.FlagNoAutoStart).Err
+	err := w.iwd(dev, setLimit, ifStation+".Scan").Err
 	if de, ok := err.(dbus.Error); ok && de.Name == iwdName+".Busy" {
 		return nil
 	}
@@ -496,11 +535,11 @@ func (w *watcher) scan(dev dbus.ObjectPath) error {
 
 // setAutoConnect включает или выключает автоподключение известной сети.
 func (w *watcher) setAutoConnect(known dbus.ObjectPath, on bool) error {
-	return setProp(w.conn, known, ifKnown, "AutoConnect", on)
+	return w.setProp(known, ifKnown, "AutoConnect", on)
 }
 
 // forget забывает известную сеть: iwd удаляет её настройки и пароль
 // (/var/lib/iwd), а если к ней подключены — отключается.
 func (w *watcher) forget(known dbus.ObjectPath) error {
-	return w.conn.Object(iwdName, known).Call(ifKnown+".Forget", dbus.FlagNoAutoStart).Err
+	return w.iwd(known, setLimit, ifKnown+".Forget").Err
 }

@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Dir — где wg-quick ищет конфиги: /etc/wireguard/<имя>.conf.
@@ -49,6 +50,29 @@ type Config struct {
 	PresharedKey string   `json:"preshared_key"` // "" — нет
 	Endpoint     string   `json:"endpoint"`      // сервер: host:port
 	Keepalive    int      `json:"keepalive"`     // PersistentKeepalive, с
+
+	// AllowedIPs — что провайдер пускает в туннель. В свой конфиг не идёт:
+	// там всегда весь трафик (Render). Нужно, чтобы об этом сказать (Split).
+	AllowedIPs []string `json:"-"`
+}
+
+// Split — по конфигу провайдера в туннель идёт не весь трафик, а только к
+// сетям AllowedIPs: так делают VPN до офиса. В MagicOS такой станет полным.
+func (c Config) Split() bool {
+	var low, high bool // 0.0.0.0/1 и 128.0.0.0/1 — тоже весь трафик, двумя половинами
+	for _, a := range c.AllowedIPs {
+		p, err := netip.ParsePrefix(a)
+		switch {
+		case err != nil || !p.Addr().Is4():
+		case p.Bits() == 0:
+			return false
+		case p.Bits() == 1 && p.Addr().As4()[0] < 128:
+			low = true
+		case p.Bits() == 1:
+			high = true
+		}
+	}
+	return len(c.AllowedIPs) > 0 && !(low && high)
 }
 
 // Wipe затирает ключи (строки в Go не затереть — только отпустить).
@@ -118,7 +142,7 @@ func Parse(text string) (Config, error) {
 			c.Address = append(c.Address, list(v)...)
 		case "interface.dns":
 			for _, d := range list(v) {
-				if _, err := netip.ParseAddr(d); err == nil {
+				if _, err := parseIP(d); err == nil {
 					c.DNS = append(c.DNS, d) // домены поиска пропускаем
 				}
 			}
@@ -130,6 +154,8 @@ func Parse(text string) (Config, error) {
 			c.PresharedKey = v
 		case "peer.endpoint":
 			c.Endpoint = v
+		case "peer.allowedips":
+			c.AllowedIPs = append(c.AllowedIPs, list(v)...)
 		case "peer.persistentkeepalive":
 			if v == "off" {
 				c.Keepalive = 0
@@ -202,10 +228,33 @@ func NameFrom(file string) string {
 	return s
 }
 
+// checkText — нет ли в поле управляющих знаков. Перевод строки в любом
+// поле стал бы в конфиге новой строкой, а строку PostUp wg-quick выполняет
+// от root.
+func checkText(field, s string) error {
+	if strings.ContainsFunc(s, unicode.IsControl) {
+		return fieldErr(field, "control characters")
+	}
+	return nil
+}
+
+// parseIP — адрес без зоны: после «%» в адресе IPv6 netip принимает любой
+// текст, а у серверов и туннеля зоны не бывает.
+func parseIP(s string) (netip.Addr, error) {
+	ip, err := netip.ParseAddr(s)
+	if err == nil && ip.Zone() != "" {
+		return netip.Addr{}, errors.New("zone")
+	}
+	return ip, err
+}
+
 // CheckKey — ключ WireGuard: 32 байта в base64.
 func CheckKey(field, s string) error {
 	if s == "" {
 		return fieldErr(field, "required")
+	}
+	if err := checkText(field, s); err != nil {
+		return err // base64 перевод строки внутри ключа пропускает
 	}
 	b, err := base64.StdEncoding.DecodeString(s)
 	if err != nil || len(b) != 32 {
@@ -216,13 +265,16 @@ func CheckKey(field, s string) error {
 
 // ParseAddresses — адреса интерфейса через запятую; без маски — /32 или /128.
 func ParseAddresses(s string) ([]string, error) {
+	if err := checkText(FAddress, s); err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, a := range list(s) {
 		if p, err := netip.ParsePrefix(a); err == nil {
 			out = append(out, p.String())
 			continue
 		}
-		ip, err := netip.ParseAddr(a)
+		ip, err := parseIP(a)
 		if err != nil {
 			return nil, fieldErr(FAddress, "not an address: "+a)
 		}
@@ -237,9 +289,12 @@ func ParseAddresses(s string) ([]string, error) {
 // ParseDNS — серверы DNS через запятую. Нужен хотя бы один: с килл-свичем
 // DNS из локальной сети недоступен, и без своего DNS имена не найдутся.
 func ParseDNS(s string) ([]string, error) {
+	if err := checkText(FDNS, s); err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, d := range list(s) {
-		ip, err := netip.ParseAddr(d)
+		ip, err := parseIP(d)
 		if err != nil {
 			return nil, fieldErr(FDNS, "not an address: "+d)
 		}
@@ -258,14 +313,17 @@ func CheckEndpoint(s string) error {
 	if s == "" {
 		return fieldErr(FEndpoint, "required")
 	}
+	if err := checkText(FEndpoint, s); err != nil {
+		return err
+	}
 	host, port, err := net.SplitHostPort(s)
 	if err != nil {
 		return fieldErr(FEndpoint, "host:port")
 	}
-	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+	if p, err := strconv.ParseUint(port, 10, 16); err != nil || p == 0 {
 		return fieldErr(FEndpoint, "bad port")
 	}
-	if _, err := netip.ParseAddr(host); err == nil {
+	if _, err := parseIP(host); err == nil {
 		return nil
 	}
 	if len(host) > 253 || !hostRe.MatchString(host) {

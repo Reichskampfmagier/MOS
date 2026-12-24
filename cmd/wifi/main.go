@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -38,10 +40,27 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	// Строчная — без alt-screen: блок рисуется прямо под командой.
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	if err := run(m, m.Finish); err != nil {
 		fail(err)
 	}
+}
+
+// run показывает окно (строчное — без alt-screen: блок рисуется прямо под
+// командой), а после него доводит до конца начатое (finish). Терминал
+// закрыли или службу окна остановили — то же самое: сигнал закрывает окно,
+// но не обрывает finish.
+func run(m tea.Model, finish func(), opts ...tea.ProgramOption) error {
+	p := tea.NewProgram(m, opts...)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGHUP, syscall.SIGTERM)
+	go func() {
+		for range stop {
+			p.Quit()
+		}
+	}()
+	_, err := p.Run()
+	finish()
+	return err
 }
 
 // toggle — окно открыто — закрыть (остановить его службу), нет — открыть.

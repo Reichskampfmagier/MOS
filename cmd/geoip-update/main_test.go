@@ -105,11 +105,14 @@ func TestPreviousMonth(t *testing.T) {
 	}
 }
 
-// Тот же файл (304) — база та же, но проверка отмечена: следующая через неделю.
+// Тот же файл (304) — база та же, но проверка отмечена: следующая через
+// неделю. Спрашиваем датой сервера, а не временем прошлой проверки.
 func TestNotModified(t *testing.T) {
+	const date = "Sun, 01 Nov 2026 03:00:00 GMT"
 	server(t, map[string][]byte{"/dbip-country-lite-2026-11.mmdb.gz": gz("good")}, true)
 	dir := t.TempDir()
 	writeOld(t, dir, 10*24*time.Hour)
+	os.WriteFile(filepath.Join(dir, source), []byte("2026-11\n"+date+"\n"), 0o644)
 	if err := update(http.DefaultClient, dir); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +120,41 @@ func TestNotModified(t *testing.T) {
 	if read(t, dir) != "old" || !st.ModTime().Equal(today) {
 		t.Errorf("db %q, checked %v", read(t, dir), st.ModTime())
 	}
+}
+
+// Первого числа нового файла ещё нет, прошлый не изменился (304). Новый
+// выкладывают позже, но с датой раньше той проверки: через неделю он всё
+// равно скачивается, месяц не пропускается.
+func TestNewMonthAfterNotModified(t *testing.T) {
+	dates := map[string]time.Time{"/dbip-country-lite-2026-10.mmdb.gz": time.Date(2026, 10, 1, 3, 0, 0, 0, time.UTC)}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d, ok := dates[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, "", d, bytes.NewReader(gz("good "+r.URL.Path)))
+	}))
+	defer s.Close()
+	day := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	base, now, check = s.URL+"/", func() time.Time { return day }, func(string) error { return nil }
+	dir := t.TempDir()
+	step := func(want string) {
+		t.Helper()
+		if err := update(http.DefaultClient, dir); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, dir); got != "good /dbip-country-lite-"+want+".mmdb.gz" {
+			t.Fatalf("%s: db %q, want %s", day.Format(time.DateOnly), got, want)
+		}
+		os.Chtimes(filepath.Join(dir, name), day, day) // база скачана «сегодня»
+	}
+	step("2026-10")
+	day = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	step("2026-10")
+	dates["/dbip-country-lite-2026-11.mmdb.gz"] = time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC)
+	day = day.AddDate(0, 0, 8)
+	step("2026-11")
 }
 
 // Битая база не заменяет старую и не оставляет мусора.

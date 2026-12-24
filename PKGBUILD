@@ -12,6 +12,7 @@ depends=(
 	'iwd' 'polkit'                                                # wifi, powermenu
 	'pacman-contrib'                                              # powermenu: checkupdates
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
+	'systemd-resolvconf'                                          # wifi: vpn — DNS подключения wg-quick задаёт командой resolvconf, без неё туннель не поднимается
 	'udisks2' 'util-linux'                                        # mnt
 	'btrfs-progs'                                                 # arkancrypt: btrfs внутри архива (mkfs.btrfs у udisks2)
 	'cryptsetup' 'tar' 'zstd'                                     # arkancrypt: пароль и ключ восстановления, бэкап

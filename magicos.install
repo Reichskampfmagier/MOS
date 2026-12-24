@@ -36,9 +36,21 @@ set_os_release() {
 	cp -f "$OSREL_OURS" "$OSREL_LIB.magicos" && chmod 644 "$OSREL_LIB.magicos" && mv -f "$OSREL_LIB.magicos" "$OSREL_LIB"
 }
 
+# resolved_hint — DNS подключений VPN (вкладка vpn в wifi) держит systemd-resolved: выключен — VPN не включится.
+# Службу пакет не включает, только подсказывает.
+resolved_hint() {
+	systemctl is-enabled --quiet systemd-resolved.service 2>/dev/null && return 0
+	cat <<'MSG'
+==> wifi: VPN needs systemd-resolved for DNS. Turn it on:
+      sudo systemctl enable --now systemd-resolved
+      sudo ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+MSG
+}
+
 post_install() {
 	set_os_release
 	enable_greeter
+	resolved_hint
 	cat <<'MSG'
 ==> MagicOS: Wi-Fi is run by iwd, everything else by NetworkManager.
     Turn on iwd and stop wpa_supplicant (NetworkManager no longer needs it for Wi-Fi):
@@ -55,6 +67,7 @@ MSG
 post_upgrade() {
 	set_os_release
 	enable_greeter
+	resolved_hint
 	cat <<'MSG'
 ==> MagicOS: restart the graphical layer to use the new version:
       systemctl --user restart magicos-shell

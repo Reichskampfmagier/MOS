@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
 	"magicos/internal/theme"
@@ -28,6 +27,12 @@ type knownRow struct {
 	hasSignal  bool
 	connected  bool
 	connecting bool
+}
+
+// newPass — можно ли дать сети новый пароль: она рядом, с паролем, и
+// сохранённый сейчас не работает — мы к ней не подключены.
+func (r knownRow) newPass() bool {
+	return r.typ == "psk" && r.net != "" && !r.connected && !r.connecting
 }
 
 // knownRows — известные сети: сначала те, к которым подключались
@@ -111,10 +116,15 @@ type actionMenu struct {
 func menuItems(r knownRow) []menuItem {
 	var it []menuItem
 	switch {
-	case r.connected || r.connecting:
+	case r.connected:
 		it = append(it, menuItem{"c", "disconnect"})
+	case r.connecting:
+		it = append(it, menuItem{"c", "cancel"})
 	case r.net != "":
 		it = append(it, menuItem{"c", "connect"})
+	}
+	if r.newPass() {
+		it = append(it, menuItem{"f", "new password"})
 	}
 	switch r.typ {
 	case "psk":
@@ -151,8 +161,10 @@ func knownLine(st theme.Styles, in listInput, r knownRow, nameW, w int, sel bool
 	if in.errs[r.path] != "" {
 		g = seg{t: theme.GlyphError, c: st.Color(theme.Error), glyph: true}
 	}
-	name := ansi.Truncate(r.name, nameW, "…")
-	segs := []seg{{t: " " + name + strings.Repeat(" ", nameW-lipgloss.Width(name)) + "  ", c: st.Gray[3]}}
+	segs := []seg{{t: " " + nameCell(r.name, nameW) + "  ", c: st.Gray[3]}}
+	if f := in.field; f != nil && f.kind == fPassword && f.path == r.path {
+		return line(st, append(segs, fieldSegs(st, f, in.now)...), w, sel, bg)
+	}
 	if r.hasSignal {
 		segs = append(segs, miniBar(st, r.dbm)...)
 		segs = append(segs, seg{t: " " + padLeft(strings.Replace(strconv.Itoa(r.dbm), "-", "−", 1), 3) + "  ", c: st.Gray[1]})
@@ -174,10 +186,9 @@ func knownLine(st theme.Styles, in listInput, r knownRow, nameW, w int, sel bool
 		seg{t: ago(in.clock, r.last), c: st.Gray[1]})
 	switch {
 	case in.ask == r.path:
-		// Вопрос у строки: подтверждает Enter (CLAUDE.md).
-		segs = append(segs, seg{t: "  "}, seg{t: " " + askText[in.askAct] + " ", c: st.Color(theme.Error), bg: st.Tint[theme.Error], glyph: true})
+		segs = append(segs, askSegs(st, askText[in.askAct])...)
 	case in.errs[r.path] != "":
-		segs = append(segs, seg{t: "  " + theme.GlyphError + " " + in.errs[r.path], c: st.Color(theme.Error)})
+		segs = append(segs, errSeg(st, in.errs[r.path]))
 	}
 	return line(st, segs, w, sel, bg)
 }

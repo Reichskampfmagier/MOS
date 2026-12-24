@@ -163,10 +163,10 @@ func TestRender(t *testing.T) {
 		"  no networks found                                                       ",
 		"  enter turn off · q quit",
 	}
-	for range theme.BottomGap - 1 { // отступ снизу
+	for range theme.BottomGap { // отступ снизу
 		want = append(want, "")
 	}
-	want = append(want, " ") // последняя строка отступа — невидимый пробел (theme.Gap)
+	want = append(want, " ") // последняя строка отступа — невидимый пробел (theme.GapIn)
 	if strings.Join(out, "\n") != strings.Join(want, "\n") {
 		t.Errorf("connected:\n%s\nwant:\n%s", strings.Join(out, "\n"), strings.Join(want, "\n"))
 	}

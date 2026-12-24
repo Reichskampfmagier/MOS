@@ -4,6 +4,7 @@ package polkit
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -45,6 +46,9 @@ var ErrWrongPassword = errors.New("wrong password")
 // ErrCanceled — запрос закрыт раньше ответа: polkitd передумал или агент
 // остановлен (Stop).
 var ErrCanceled = errors.New("canceled")
+
+// ErrNoAnswer — polkitd не ответил вовремя.
+var ErrNoAnswer = errors.New("polkit is not responding")
 
 // HelperSocket — сокет штатного помощника polkit (тесты подменяют).
 var HelperSocket = "/run/polkit/agent-helper.socket"
@@ -166,18 +170,31 @@ func (a *Agent) With(run func() error) error {
 	if err != nil {
 		return err
 	}
-	auth := a.conn.Object(polkitName, authorityPath)
-	if err := auth.Call(ifAuthority+".RegisterAuthenticationAgent", 0, subj, "en_US.UTF-8", string(a.path)).Err; err != nil {
+	if err := a.call(polkitName, authorityPath, ifAuthority+".RegisterAuthenticationAgent", subj, "en_US.UTF-8", string(a.path)).Err; err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ErrNoAnswer
+		}
 		return fmt.Errorf("polkit agent: %w", err)
 	}
-	defer auth.Call(ifAuthority+".UnregisterAuthenticationAgent", 0, subj, string(a.path))
+	defer a.call(polkitName, authorityPath, ifAuthority+".UnregisterAuthenticationAgent", subj, string(a.path))
 	return run()
+}
+
+// CallLimit — сколько ждать ответа polkitd и шины (тесты подменяют):
+// зависший polkitd не должен держать действие вечно.
+var CallLimit = 5 * time.Second
+
+// call — вызов D-Bus не дольше CallLimit.
+func (a *Agent) call(dest string, path dbus.ObjectPath, method string, args ...any) *dbus.Call {
+	ctx, cancel := context.WithTimeout(context.Background(), CallLimit)
+	defer cancel()
+	return a.conn.Object(dest, path).CallWithContext(ctx, method, 0, args...)
 }
 
 // fromPolkit — вызов пришёл от самого polkitd.
 func (a *Agent) fromPolkit(sender dbus.Sender) bool {
 	var owner string
-	err := a.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, polkitName).Store(&owner)
+	err := a.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.GetNameOwner", polkitName).Store(&owner)
 	return err == nil && owner != "" && owner == string(sender)
 }
 

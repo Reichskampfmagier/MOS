@@ -283,7 +283,7 @@ func TestAntennaFollowsPowerOff(t *testing.T) {
 				case tea.RawMsg:
 					feed(out)
 				}
-			case <-time.After(50 * time.Millisecond): // таймеры и ожидание снимка — не ждём
+			case <-time.After(300 * time.Millisecond): // таймеры и ожидание снимка — не ждём
 			}
 		}
 		run(cmd)

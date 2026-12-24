@@ -7,7 +7,11 @@
 // антенна, внутри чужого окна.
 package wifi
 
-import "magicos/internal/theme"
+import (
+	"time"
+
+	"magicos/internal/theme"
+)
 
 // WindowUnit — служба systemd пользователя с окном wifi: через неё окно
 // всегда одно.
@@ -49,18 +53,33 @@ func New(o Options) (Model, error) {
 	return m, nil
 }
 
+// finishWait — сколько Finish ждёт самое долгое: включение нового VPN,
+// выключение прежнего, возврат назад и автозапуск.
+func finishWait() time.Duration { return 3*vpnWait + helperLimit }
+
+// Finish ждёт, пока закончится смена VPN, если программу закрыли посреди неё
+// (закрыли окно, пришёл сигнал). Вызывается, когда окна уже нет.
+func (m Model) Finish() {
+	done := make(chan struct{})
+	go func() { m.jobs.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(finishWait()):
+	}
+}
+
 // Hints — подсказки клавиш для того, что сейчас под курсором.
 func (m Model) Hints() []theme.KeyHint { return m.hints() }
 
-// Connected — Wi-Fi подключён и получил адрес: сеть и адрес. ok — можно
-// пользоваться сетью.
+// Connected — Wi-Fi подключён и получил адрес: сеть (имя — для показа, без
+// управляющих знаков) и адрес. ok — можно пользоваться сетью.
 func (m Model) Connected() (network, addr string, ok bool) {
 	s := m.status()
 	if s.kind != kConnected || s.device == "" {
 		return "", "", false
 	}
 	addr = ifaceAddr(s.device)
-	return s.network, addr, addr != ""
+	return theme.Safe(s.network), addr, addr != ""
 }
 
 // Blur — окно видно, но клавиши идут не ему (курсор у хозяина): курсор в

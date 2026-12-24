@@ -3,6 +3,7 @@ package wifi
 import (
 	"image/color"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 
 // Окно — строчное, без рамки, как mnt. Сверху — заголовок, пункт radio
 // и показания, справа от них — антенна; под ними — линия с вкладками,
-// список, подсказки клавиш и отступ снизу (theme.BottomGap):
+// список, подсказки клавиш и отступ снизу, пока есть место (theme.GapIn):
 //
 //	  wifi · wlan0
 //	› radio         off │ on                                         антенна
@@ -48,7 +49,7 @@ type screen struct {
 	d        diag
 	hasDiag  bool
 	width    int // 0 — неизвестна
-	height   int // высота — только для окна
+	height   int // 0 — неизвестна
 	window   bool
 	mini     bool // только available; вместо vpn — адрес
 	embedded bool // внутри другой программы: без заголовка, подсказок и отступа снизу
@@ -60,6 +61,7 @@ type screen struct {
 	listErr  string // ошибка над списком
 	vpn      vpnData
 	mc       mapCell // карта справа от списка; cols 0 — нет
+	leaving  bool    // окно закроется, когда кончится действие с VPN
 }
 
 // render рисует окно шириной не больше width. В узком терминале антенна
@@ -67,6 +69,9 @@ type screen struct {
 func render(sc screen) string {
 	base, s := sc.st, sc.s
 	st := base.Pulse(sc.now) // мигающее — по часам
+	if v := sc.list.secret; v != nil && v.qr != nil {
+		return qrScreen(st, v, sc)
+	}
 	// С картой окно шире на неё: линия с вкладками — во всю ширину, список
 	// дотягивается до высоты карты, подпись базы — под картой.
 	mapW := 0
@@ -108,7 +113,7 @@ func render(sc screen) string {
 	if !sc.window && !sc.embedded {
 		title := strings.Repeat(" ", labelIn) + value.Render("wifi")
 		if s.device != "" {
-			title += label.Render(" · " + s.device)
+			title += label.Render(" · " + theme.Safe(s.device))
 		}
 		add(title)
 	}
@@ -146,8 +151,10 @@ func render(sc screen) string {
 	}
 	note := ""
 	switch {
+	case sc.leaving:
+		note = fg(st.Color(theme.Progress)).Render(" closing when vpn is done… ")
 	case sc.listErr != "":
-		note = fg(st.Color(theme.Error)).Render(" " + theme.GlyphError + " " + sc.listErr + " ")
+		note = fg(st.Color(theme.Error)).Render(" " + theme.GlyphError + " " + theme.Safe(sc.listErr) + " ")
 	case s.on() && sc.list.scanning:
 		note = fg(st.Color(theme.Progress)).Render(" scanning… ")
 	}
@@ -187,6 +194,8 @@ func render(sc screen) string {
 		put(ansi.Truncate(r, listW, "…"))
 	}
 
+	out = fitRows(sc, out)
+
 	if sc.embedded {
 		return strings.Join(out, "\n") // подсказки и отступ снизу — у хозяина (Hints)
 	}
@@ -211,7 +220,32 @@ func render(sc screen) string {
 	} else {
 		add(hints)
 	}
-	return strings.Join(out, "\n") + theme.Gap()
+	return strings.Join(out, "\n") + theme.GapIn(sc.height, len(out))
+}
+
+// fitRows убирает показания, если кадр выше терминала (низкий терминал,
+// форма, сетка подсказок): строки за краем пропали бы сверху — вместе с
+// заголовком и radio. Показания уходят снизу вверх, radio остаётся.
+func fitRows(sc screen, out []string) []string {
+	if sc.height <= 0 {
+		return out
+	}
+	top, room := 1, sc.height-1 // заголовок; строка подсказок — ещё впереди
+	switch {
+	case sc.window:
+		top, room = 0, sc.height-WindowFrameRows
+		if sc.mc.cols > 0 {
+			room-- // подпись базы
+		}
+	case sc.embedded:
+		top, room = 0, sc.height
+	}
+	over := len(out) - room
+	if over <= 0 {
+		return out
+	}
+	end := top + antRows
+	return slices.Delete(out, max(end-over, top+1), end)
 }
 
 // Окно (--window): рамка, внутри поле в знак слева и справа и пустая
@@ -232,12 +266,17 @@ func windowPanel(st theme.Styles, sc screen, rows []string, hints string) string
 	for len(rows) < h {
 		rows = append(rows, "")
 	}
+	return st.Panel(w, windowTop(st, theme.Safe(sc.s.device), iw), rows[:min(len(rows), h)], st.FrameLabel(iw, " "+hints+" "))
+}
+
+// windowTop — верхняя линия рамки шириной w: «wifi · <note>».
+func windowTop(st theme.Styles, note string, w int) string {
 	top := st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: "wifi"}}, 0)
-	if sc.s.device != "" {
-		top += lipgloss.NewStyle().Foreground(st.Gray[1]).Render("· " + sc.s.device + " ")
+	if note != "" {
+		note = ansi.Truncate("· "+note, max(w-lipgloss.Width(top)-2, 0), "…")
+		top += lipgloss.NewStyle().Foreground(st.Gray[1]).Render(note + " ")
 	}
-	top += st.FrameLine(iw - lipgloss.Width(top))
-	return st.Panel(w, top, rows[:min(len(rows), h)], st.FrameLabel(iw, " "+hints+" "))
+	return top + st.FrameLine(w-lipgloss.Width(top))
 }
 
 // radioRow — пункт управления: своя подложка (как под строкой курсора),
@@ -287,7 +326,7 @@ func stateValue(st theme.Styles, s status) string {
 		reason = "blocked by hardware switch"
 	}
 	if reason != "" {
-		v += lipgloss.NewStyle().Foreground(st.Gray[1]).Render(" · " + reason)
+		v += lipgloss.NewStyle().Foreground(st.Gray[1]).Render(" · " + theme.Safe(reason))
 	}
 	return v
 }
@@ -307,7 +346,7 @@ func networkValue(st theme.Styles, s status, d diag, hasDiag bool) string {
 	case !s.on() || s.network == "":
 		return unknown(st)
 	}
-	v := lipgloss.NewStyle().Foreground(st.Gray[3]).Render(s.network)
+	v := lipgloss.NewStyle().Foreground(st.Gray[3]).Render(theme.Safe(s.network)) // имя — из эфира
 	var parts []string
 	if hasDiag {
 		if sec := security(d.Security); sec != "" {
@@ -390,7 +429,7 @@ func hintLine(st theme.Styles, hints []theme.KeyHint) string {
 func vpnValue(st theme.Styles, v vpnData) string {
 	r, ok := v.current()
 	switch {
-	case !v.loaded || v.err != "":
+	case !v.loaded || v.err != "" || !ok && v.unread():
 		return unknown(st)
 	case !ok:
 		return lipgloss.NewStyle().Foreground(st.Color(theme.Inactive)).Render(theme.GlyphInactive + " off")
@@ -399,7 +438,7 @@ func vpnValue(st theme.Styles, v vpnData) string {
 	label := lipgloss.NewStyle().Foreground(st.Gray[1])
 	out := lipgloss.NewStyle().Foreground(st.Color(state)).Render(glyph + " " + r.name)
 	if state == theme.Active {
-		return out + label.Render("  "+r.endpoint)
+		return out + label.Render("  "+theme.Safe(r.endpoint))
 	}
 	return out + label.Render(" · "+word)
 }

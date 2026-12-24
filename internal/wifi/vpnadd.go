@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -89,9 +91,18 @@ type vpnAdd struct {
 	err    string        // ошибка не про поле: файл, сохранение
 	extra  wg.Config     // то, чего нет в форме: MTU и keepalive из файла
 	source string        // файл, из которого данные; "" — вручную
+	split  []string      // в файле в туннель идёт только это (wg.Config.Split); nil — всё
 	saving bool          // помощник пишет конфиг
-	picked time.Time     // когда поле выбрали — от этого мигает место ввода
-	names  []string      // имена, которые уже заняты
+
+	// Папка и файл читаются в фоне: на зависшем сетевом диске чтение может
+	// не кончиться никогда, а окно должно отвечать.
+	listing bool // читаем папку загрузок
+	opening bool // читаем выбранный файл: Esc отменяет
+	gen     int  // номер чтения: ответ отменённого не нужен
+	moved   bool // курсор в списке уже двигали
+
+	picked time.Time // когда поле выбрали — от этого мигает место ввода
+	names  []string  // имена, которые уже заняты
 }
 
 // Пункты после найденных конфигов.
@@ -102,6 +113,23 @@ const (
 )
 
 func (a *vpnAdd) items() int { return len(a.found) + nPickExtra }
+
+type (
+	// vpnFoundMsg — папку загрузок прочитали.
+	vpnFoundMsg struct {
+		add   *vpnAdd
+		dir   string
+		found []foundConf
+	}
+	// vpnReadMsg — выбранный файл прочитали.
+	vpnReadMsg struct {
+		add  *vpnAdd
+		gen  int
+		path string
+		conf wg.Config
+		err  error
+	}
+)
 
 // wipe затирает введённое: ключи не остаются в памяти дольше нужного.
 func (a *vpnAdd) wipe() {
@@ -168,7 +196,8 @@ func loadConfig(p string) (wg.Config, error) {
 		home, _ := os.UserHomeDir()
 		p = filepath.Join(home, rest)
 	}
-	f, err := os.Open(p)
+	// O_NONBLOCK — иначе открытие канала (FIFO) ждало бы, пока в него напишут.
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return wg.Config{}, errors.New("no such file")
@@ -204,10 +233,47 @@ func (m model) vpnOpenAdd() (tea.Model, tea.Cmd) {
 	if m.vpn.add != nil {
 		return m, nil
 	}
-	dir := downloadsDir()
 	m.vpn.ask = ""
-	m.vpn.add = &vpnAdd{dir: dir, found: findConfigs(dir), names: m.vpn.names()}
-	return m, nil
+	a := &vpnAdd{names: m.vpn.names(), listing: true}
+	m.vpn.add = a
+	return m, func() tea.Msg {
+		dir := downloadsDir()
+		return vpnFoundMsg{a, dir, findConfigs(dir)}
+	}
+}
+
+// foundAll — папка прочитана: конфиги встают над «path…» и «manually…».
+// Курсор — на первый конфиг, а если его уже двигали — остаётся на своём.
+func (a *vpnAdd) foundAll(msg vpnFoundMsg) {
+	a.listing, a.dir, a.found = false, msg.dir, msg.found
+	if a.moved || a.stage != addPick {
+		a.sel += len(a.found)
+	}
+}
+
+// open — прочитать конфиг p в фоне.
+func (a *vpnAdd) open(p string) tea.Cmd {
+	a.gen++
+	a.opening, a.err = true, ""
+	gen := a.gen
+	return func() tea.Msg {
+		c, err := loadConfig(p)
+		return vpnReadMsg{a, gen, p, c, err}
+	}
+}
+
+// read — файл прочитан.
+func (a *vpnAdd) read(msg vpnReadMsg) {
+	if !a.opening || msg.gen != a.gen {
+		msg.conf.Wipe() // чтение отменили
+		return
+	}
+	a.opening = false
+	if msg.err != nil {
+		a.err = msg.err.Error()
+		return
+	}
+	a.toForm(msg.conf, msg.path)
 }
 
 // toForm — форма, заполненная из конфига c (source — файл; "" — пустая).
@@ -215,7 +281,10 @@ func (a *vpnAdd) toForm(c wg.Config, source string) {
 	a.wipe()
 	a.stage, a.source, a.err, a.cur, a.picked = addForm, source, "", 0, time.Now()
 	a.errs = [nForm]string{}
-	a.extra = wg.Config{MTU: c.MTU, Keepalive: c.Keepalive}
+	a.extra, a.split = wg.Config{MTU: c.MTU, Keepalive: c.Keepalive}, nil
+	if c.Split() {
+		a.split = c.AllowedIPs
+	}
 	if source == "" {
 		a.extra.Keepalive = wg.DefaultKeepalive
 		return
@@ -258,21 +327,17 @@ func (a *vpnAdd) toForm(c wg.Config, source string) {
 }
 
 // pick — выбран пункт i списка.
-func (a *vpnAdd) pick(i int) {
-	a.err = ""
+func (a *vpnAdd) pick(i int) tea.Cmd {
+	a.err, a.moved = "", true
 	switch {
 	case i < len(a.found):
-		c, err := loadConfig(a.found[i].path)
-		if err != nil {
-			a.err = err.Error()
-			return
-		}
-		a.toForm(c, a.found[i].path)
+		return a.open(a.found[i].path)
 	case i-len(a.found) == pickPath:
 		a.stage, a.path, a.picked = addPath, nil, time.Now()
 	default:
 		a.toForm(wg.Config{}, "")
 	}
+	return nil
 }
 
 // back — из пути и формы назад к списку.
@@ -331,7 +396,7 @@ func (a *vpnAdd) check() (wg.Config, [nForm]string, bool) {
 	}
 	if err := c.Validate(); err != nil { // MTU и keepalive из файла
 		c.Wipe()
-		a.err = reason(err)
+		a.err = err.Error() // с именем поля: в форме его нет
 		return wg.Config{}, errs, false
 	}
 	return c, errs, true
@@ -343,23 +408,30 @@ func (m model) addKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	if a.saving {
 		return m, nil // ждём помощника
 	}
+	if a.opening {
+		if k == "esc" || k == "backspace" {
+			a.opening = false
+			a.gen++
+		}
+		return m, nil
+	}
 	switch a.stage {
 	case addPick:
 		switch k {
 		case "esc", "backspace", "q":
 			m.vpn.add = nil
 		case "up", "k":
-			a.sel = (a.sel + a.items() - 1) % a.items()
+			a.sel, a.moved = (a.sel+a.items()-1)%a.items(), true
 		case "down", "j":
-			a.sel = (a.sel + 1) % a.items()
+			a.sel, a.moved = (a.sel+1)%a.items(), true
 		case "enter":
-			a.pick(a.sel)
+			return m, a.pick(a.sel)
 		case "p":
 			a.sel = len(a.found) + pickPath
-			a.pick(a.sel)
+			return m, a.pick(a.sel)
 		case "m":
 			a.sel = len(a.found) + pickManual
-			a.pick(a.sel)
+			return m, a.pick(a.sel)
 		}
 		return m, nil
 
@@ -378,13 +450,7 @@ func (m model) addKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			if p == "" {
 				return m, nil
 			}
-			c, err := loadConfig(p)
-			if err != nil {
-				a.err = err.Error()
-				return m, nil
-			}
-			a.toForm(c, p)
-			return m, nil
+			return m, a.open(p)
 		}
 		if text, ok := theme.EditText(msg, a.path, 4096); ok {
 			a.path, a.err = text, ""
@@ -484,6 +550,8 @@ func (a *vpnAdd) hints() []theme.KeyHint {
 	switch {
 	case a.saving:
 		return nil
+	case a.opening:
+		return []theme.KeyHint{{Key: "esc", Do: "cancel"}}
 	case a.stage == addPick:
 		return []theme.KeyHint{{Key: "enter", Do: "select"}, {Key: "p", Do: "path"}, {Key: "m", Do: "manually"}, {Key: "esc", Do: "close"}}
 	case a.stage == addPath:
@@ -496,20 +564,28 @@ func (a *vpnAdd) hints() []theme.KeyHint {
 func addLines(st theme.Styles, a *vpnAdd, auth *authField, w int, now time.Time) []string {
 	var out []string
 	add := func(selected bool, segs ...seg) { out = append(out, line(st, segs, w, selected, nil)) }
-	errSeg := func(e string) seg { return seg{t: "  " + theme.GlyphError + " " + e, c: st.Color(theme.Error)} }
-	caret := seg{t: theme.GlyphCaret, c: st.Blink(now, a.picked)}
+	caret := caretSeg(st, now, a.picked)
+	reading := seg{t: "  reading…", c: st.Gray[1], keep: true}
 
 	switch a.stage {
 	case addPick:
-		add(false, seg{t: "  add vpn · configs in " + short(a.dir), c: st.Gray[1]})
-		if len(a.found) == 0 {
-			add(false, seg{t: "    no configs found", c: st.Gray[0]})
+		if a.listing {
+			add(false, seg{t: "  add vpn", c: st.Gray[1]})
+			add(false, seg{t: "    looking for configs…", c: st.Gray[0]})
+		} else {
+			add(false, seg{t: "  add vpn · configs in " + short(a.dir), c: st.Gray[1]})
+			if len(a.found) == 0 {
+				add(false, seg{t: "    no configs found", c: st.Gray[0]})
+			}
 		}
 		const nameW = 28
 		item := func(i int, name, note string) {
 			segs := []seg{{t: "  " + name + strings.Repeat(" ", max(nameW-len([]rune(name)), 1)), c: st.Gray[3]}, {t: note, c: st.Gray[1]}}
+			if i == a.sel && a.opening {
+				segs = append(segs, reading)
+			}
 			if i == a.sel && a.err != "" {
-				segs = append(segs, errSeg(a.err))
+				segs = append(segs, errSeg(st, a.err))
 			}
 			add(i == a.sel, segs...)
 		}
@@ -526,12 +602,15 @@ func addLines(st theme.Styles, a *vpnAdd, auth *authField, w int, now time.Time)
 		return out
 
 	case addPath:
-		segs := []seg{{t: "  path  ", c: st.Gray[1]}, {t: string(a.path), c: st.Gray[3]}, caret}
+		segs := []seg{{t: "  path  ", c: st.Gray[1]}, {t: string(a.path), c: st.Gray[3], tail: true}, caret}
 		if len(a.path) == 0 {
 			segs = append(segs, seg{t: "~/Downloads/vpn.conf", c: st.Gray[0]})
 		}
+		if a.opening {
+			segs = append(segs, reading)
+		}
 		if a.err != "" {
-			segs = append(segs, errSeg(a.err))
+			segs = append(segs, errSeg(st, a.err))
 		}
 		add(false, segs...)
 		return out
@@ -542,6 +621,13 @@ func addLines(st theme.Styles, a *vpnAdd, auth *authField, w int, now time.Time)
 		head = "  add vpn · from " + short(a.source)
 	}
 	add(false, seg{t: head, c: st.Gray[1]})
+	if len(a.split) > 0 {
+		nets := a.split[0]
+		if n := len(a.split) - 1; n > 0 {
+			nets += " +" + strconv.Itoa(n)
+		}
+		add(false, seg{t: "  the file sends only " + nets + " through it", c: st.Gray[3]}, seg{t: " · here all traffic goes", c: st.Gray[3], keep: true})
+	}
 	const labelW = 15
 	for i := range nForm {
 		mark := " "
@@ -553,7 +639,7 @@ func addLines(st theme.Styles, a *vpnAdd, auth *authField, w int, now time.Time)
 		if secretField(i) {
 			text = strings.Repeat("•", len(a.fields[i]))
 		}
-		segs = append(segs, seg{t: text, c: st.Gray[3]})
+		segs = append(segs, seg{t: text, c: st.Gray[3], tail: i == a.cur && !a.saving})
 		if i == a.cur && !a.saving {
 			segs = append(segs, caret)
 		}
@@ -561,7 +647,7 @@ func addLines(st theme.Styles, a *vpnAdd, auth *authField, w int, now time.Time)
 			segs = append(segs, seg{t: formHint[i], c: st.Gray[0]})
 		}
 		if a.errs[i] != "" {
-			segs = append(segs, errSeg(a.errs[i]))
+			segs = append(segs, errSeg(st, a.errs[i]))
 		}
 		var bg = st.Tint[theme.Inactive]
 		if i != a.cur || a.saving {
@@ -575,7 +661,7 @@ func addLines(st theme.Styles, a *vpnAdd, auth *authField, w int, now time.Time)
 	case a.saving:
 		add(false, seg{t: "     saving…", c: st.Gray[1]})
 	case a.err != "":
-		add(false, seg{t: "   "}, errSeg(a.err))
+		add(false, seg{t: "   "}, errSeg(st, a.err))
 	}
 	return out
 }

@@ -15,9 +15,10 @@ import (
 
 // fake — подделка iwd: запоминает, что у неё просили.
 type fake struct {
-	powers []bool // вызовы setPower
-	err    error  // что setPower вернёт
-	pokes  int
+	powers  []bool            // вызовы setPower
+	powered []dbus.ObjectPath // и чей адаптер
+	err     error             // что setPower вернёт
+	pokes   int
 
 	connects    []string // путь|имя|пароль
 	disconnects int
@@ -37,7 +38,10 @@ type fake struct {
 func (f *fake) next() stateMsg                   { select {} }
 func (f *fake) poke()                            { f.pokes++ }
 func (f *fake) diag(dev dbus.ObjectPath) diagMsg { return diagMsg{dev: dev} }
-func (f *fake) setPower(on bool) error           { f.powers = append(f.powers, on); return f.err }
+func (f *fake) setPower(dev dbus.ObjectPath, on bool) error {
+	f.powers, f.powered = append(f.powers, on), append(f.powered, dev)
+	return f.err
+}
 func (f *fake) connect(p dbus.ObjectPath, name, pass string) error {
 	f.connects = append(f.connects, string(p)+"|"+name+"|"+pass)
 	return f.err

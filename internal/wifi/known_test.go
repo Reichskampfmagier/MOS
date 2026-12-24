@@ -78,7 +78,7 @@ func TestKnownMenu(t *testing.T) {
 	for _, it := range items {
 		keys = append(keys, it.key)
 	}
-	if strings.Join(keys, "") != "cpgtx" || items[0] != (menuItem{"c", "connect"}) || items[3] != (menuItem{"t", "autoconnect on"}) {
+	if strings.Join(keys, "") != "cfpgtx" || items[0] != (menuItem{"c", "connect"}) || items[4] != (menuItem{"t", "autoconnect on"}) {
 		t.Fatalf("menu: %+v", items)
 	}
 	text := strings.Join(listPart(m), "\n")

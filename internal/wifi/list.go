@@ -42,6 +42,9 @@ type netRow struct {
 	active    bool // Network.Connected: подключена или подключается
 }
 
+// newPass — можно ли дать сети новый пароль вместо сохранённого.
+func (r netRow) newPass() bool { return r.known && r.typ == "psk" && !r.active }
+
 // availableRows — сети вокруг интерфейса dev в порядке iwd. Если порядка
 // нет (iwd не ответил), — по имени, без сигнала.
 func availableRows(snap snapshot, dev dbus.ObjectPath) []netRow {
@@ -121,11 +124,13 @@ const (
 // field — поле ввода в строке списка.
 type field struct {
 	kind   fieldKind
-	path   dbus.ObjectPath // сеть (fPassword)
+	path   dbus.ObjectPath // строка, в которой поле (fPassword)
+	net    dbus.ObjectPath // сеть, к которой подключаемся (fPassword)
 	name   string          // имя сети (fPassword, fHiddenPass)
 	text   []rune
 	picked time.Time // когда поле выбрали — от этого мигает место ввода
 	err    string    // что не так с введённым (пароль короче 8 знаков…)
+	again  bool      // новый пароль вместо сохранённого
 }
 
 // secret — поле, где знаки скрыты.
@@ -133,9 +138,7 @@ func (f *field) secret() bool { return f.kind != fHiddenName }
 
 // wipe затирает введённое: пароль не остаётся в памяти дольше нужного.
 func (f *field) wipe() {
-	for i := range f.text {
-		f.text[i] = 0
-	}
+	clear(f.text[:cap(f.text)])
 	f.text = f.text[:0]
 }
 
@@ -145,6 +148,58 @@ type seg struct {
 	c     color.Color
 	glyph bool        // глиф состояния: в выбранной строке сохраняет свой цвет
 	bg    color.Color // свой фон (вопрос у строки); nil — фон строки
+	keep  bool        // вопрос или ошибка: место — им первым, сокращается остальное
+	tail  bool        // набранное в поле: не влезло — видно конец, где каретка
+}
+
+// nameWidth — сколько места имя займёт в столбце имён: не больше nameMax.
+func nameWidth(name string) int { return min(lipgloss.Width(theme.Safe(name)), nameMax) }
+
+// nameCell — имя для столбца шириной w. Имя сети приходит из эфира, и в нём
+// может быть что угодно: управляющие знаки — «?» (theme.Safe). Настоящее имя
+// остаётся в данных — по нему подключаемся.
+func nameCell(name string, w int) string {
+	name = ansi.Truncate(theme.Safe(name), w, "…")
+	return name + strings.Repeat(" ", max(w-lipgloss.Width(name), 0))
+}
+
+// fitSegs — тексты кусков для строки шириной w. Весь текст списков проходит
+// здесь, поэтому здесь же и последняя защита от управляющих знаков в чужом
+// тексте. Не влезает — сначала сокращается набранное в поле (tail, слева),
+// потом всё, кроме вопроса и ошибки (keep): Enter подтверждает вопрос, и
+// он не должен пропасть за краем. Начало строки — имя, про которое
+// спрашивают, — остаётся всегда.
+func fitSegs(segs []seg, w int) []string {
+	out := make([]string, len(segs))
+	total, kept := 0, 0
+	for i, s := range segs {
+		out[i] = theme.Safe(s.t)
+		total += lipgloss.Width(out[i])
+		if s.keep {
+			kept += lipgloss.Width(out[i])
+		}
+	}
+	for i, s := range segs {
+		if n := lipgloss.Width(out[i]); s.tail && total > w && n > 0 {
+			cut := min(total-w+1, n) // и знак на «…»
+			out[i] = ansi.TruncateLeft(out[i], cut, "…")
+			total += lipgloss.Width(out[i]) - n
+		}
+	}
+	if total <= w {
+		return out
+	}
+	rest := max(w-kept, min(w/4, total-kept)) // остальному — что осталось, но не меньше четверти
+	kept = w - rest
+	for i, s := range segs {
+		left := &rest
+		if s.keep {
+			left = &kept
+		}
+		out[i] = ansi.Truncate(out[i], max(*left, 0), "…")
+		*left -= lipgloss.Width(out[i])
+	}
+	return out
 }
 
 // line собирает строку шириной w из кусков на фоне bg (nil — без фона).
@@ -155,8 +210,9 @@ func line(st theme.Styles, segs []seg, w int, selected bool, bg color.Color) str
 	}
 	var b strings.Builder
 	used := 0
-	for _, s := range segs {
-		t := ansi.Truncate(s.t, w-used, "…")
+	texts := fitSegs(segs, w)
+	for i, s := range segs {
+		t := texts[i]
 		used += lipgloss.Width(t)
 		style := lipgloss.NewStyle().Foreground(s.c)
 		switch {
@@ -168,9 +224,8 @@ func line(st theme.Styles, segs []seg, w int, selected bool, bg color.Color) str
 		if selected && !s.glyph {
 			style = style.Foreground(st.Bg)
 		}
-		b.WriteString(style.Render(t))
-		if used >= w {
-			break
+		if t != "" {
+			b.WriteString(style.Render(t))
 		}
 	}
 	fill := strings.Repeat(" ", max(w-used, 0))
@@ -178,6 +233,22 @@ func line(st theme.Styles, segs []seg, w int, selected bool, bg color.Color) str
 		fill = lipgloss.NewStyle().Background(bg).Render(fill)
 	}
 	return b.String() + fill
+}
+
+// errSeg — ошибка в строке: место ей — раньше остального.
+func errSeg(st theme.Styles, reason string) seg {
+	return seg{t: "  " + theme.GlyphError + " " + reason, c: st.Color(theme.Error), keep: true}
+}
+
+// askSegs — вопрос у строки («delete?»): подтверждает Enter (CLAUDE.md).
+func askSegs(st theme.Styles, question string) []seg {
+	return []seg{{t: "  ", keep: true},
+		{t: " " + question + " ", c: st.Color(theme.Error), bg: st.Tint[theme.Error], glyph: true, keep: true}}
+}
+
+// caretSeg — место ввода: видно всегда.
+func caretSeg(st theme.Styles, now, picked time.Time) seg {
+	return seg{t: theme.GlyphCaret, c: st.Blink(now, picked), keep: true}
 }
 
 // listInput — всё, что нужно для строк списка.
@@ -205,6 +276,9 @@ type listInput struct {
 	clock  time.Time       // сейчас — для «3d ago»
 
 	vpn vpnData // вкладка vpn
+
+	devs []devRow // выбор адаптера вместо списка; nil — закрыт
+	dSel int      // выбранный адаптер
 }
 
 // Колонки строки сети.
@@ -240,6 +314,8 @@ func (in listInput) count() int {
 func listLines(st theme.Styles, in listInput, w int) []string {
 	dim := func(t string) []string { return []string{line(st, []seg{{t: "  " + t, c: st.Gray[1]}}, w, false, nil)} }
 	switch {
+	case in.devs != nil:
+		return deviceLines(st, in.devs, in.dSel, w)
 	case in.tab == tabVPN:
 		return vpnLines(st, in, w)
 	case in.tab == tabKnown:
@@ -254,9 +330,9 @@ func listLines(st theme.Styles, in listInput, w int) []string {
 
 	nameW := 0
 	for _, r := range in.rows {
-		nameW = max(nameW, min(lipgloss.Width(r.name), nameMax))
+		nameW = max(nameW, nameWidth(r.name))
 	}
-	caret := func() seg { return seg{t: theme.GlyphCaret, c: st.Blink(in.now, in.field.picked)} }
+	caret := func() seg { return caretSeg(st, in.now, in.field.picked) }
 	shown := func(f *field) string {
 		if f.secret() {
 			return strings.Repeat("•", len(f.text))
@@ -271,16 +347,16 @@ func listLines(st theme.Styles, in listInput, w int) []string {
 			f := in.field
 			segs := []seg{{t: " + ", c: st.Gray[2]}, {t: "hidden network  ", c: st.Gray[1]}}
 			if f.kind == fHiddenName {
-				segs = append(segs, seg{t: "name ", c: st.Gray[1]}, seg{t: shown(f), c: st.Gray[3]}, caret())
+				segs = append(segs, seg{t: "name ", c: st.Gray[1]}, seg{t: shown(f), c: st.Gray[3], tail: true}, caret())
 			} else {
 				segs = append(segs, seg{t: f.name + "  ", c: st.Gray[3]}, seg{t: "password ", c: st.Gray[1]},
-					seg{t: shown(f), c: st.Gray[3]}, caret())
+					seg{t: shown(f), c: st.Gray[3], tail: true}, caret())
 				if len(f.text) == 0 && f.err == "" {
 					segs = append(segs, seg{t: "  empty — open network", c: st.Gray[0]})
 				}
 			}
 			if f.err != "" {
-				segs = append(segs, seg{t: "  " + theme.GlyphError + " " + f.err, c: st.Color(theme.Error)})
+				segs = append(segs, errSeg(st, f.err))
 			}
 			out = append(out, line(st, segs, w, sel, nil))
 			continue
@@ -301,7 +377,7 @@ func knownLines(st theme.Styles, in listInput, w int, dim func(string) []string)
 	}
 	nameW := 0
 	for _, r := range in.known {
-		nameW = max(nameW, min(lipgloss.Width(r.name), nameMax))
+		nameW = max(nameW, nameWidth(r.name))
 	}
 	var out []string
 	for i := in.offset; i < min(len(in.known), in.offset+in.visible); i++ {
@@ -343,16 +419,10 @@ func netLine(st theme.Styles, in listInput, r netRow, nameW, w int, sel bool) st
 		g = seg{t: theme.GlyphError, c: st.Color(theme.Error), glyph: true}
 	}
 
-	name := ansi.Truncate(r.name, nameW, "…")
-	segs := []seg{{t: " " + name + strings.Repeat(" ", nameW-lipgloss.Width(name)) + "  ", c: st.Gray[3]}}
+	segs := []seg{{t: " " + nameCell(r.name, nameW) + "  ", c: st.Gray[3]}}
 
 	if f := in.field; f != nil && f.kind == fPassword && f.path == r.path {
-		segs = append(segs, seg{t: "password ", c: st.Gray[1]}, seg{t: strings.Repeat("•", len(f.text)), c: st.Gray[3]},
-			seg{t: theme.GlyphCaret, c: st.Blink(in.now, f.picked)})
-		if f.err != "" {
-			segs = append(segs, seg{t: "  " + theme.GlyphError + " " + f.err, c: st.Color(theme.Error)})
-		}
-		return line(st, segs, w, sel, bg)
+		return line(st, append(segs, fieldSegs(st, f, in.now)...), w, sel, bg)
 	}
 
 	if r.hasSignal {
@@ -372,11 +442,24 @@ func netLine(st theme.Styles, in listInput, r netRow, nameW, w int, sel bool) st
 	segs = append(segs, seg{t: saved, c: st.Gray[1]})
 	switch {
 	case in.errs[r.path] != "":
-		segs = append(segs, seg{t: "  " + theme.GlyphError + " " + in.errs[r.path], c: st.Color(theme.Error)})
+		segs = append(segs, errSeg(st, in.errs[r.path]))
 	case in.notes[r.path] != "":
-		segs = append(segs, seg{t: "  " + in.notes[r.path], c: st.Gray[1]})
+		segs = append(segs, seg{t: "  " + in.notes[r.path], c: st.Gray[1], keep: true})
 	}
 	return line(st, segs, w, sel, bg)
+}
+
+// fieldSegs — поле пароля в строке сети.
+func fieldSegs(st theme.Styles, f *field, now time.Time) []seg {
+	label := "password "
+	if f.again {
+		label = "new password "
+	}
+	segs := []seg{{t: label, c: st.Gray[1]}, {t: strings.Repeat("•", len(f.text)), c: st.Gray[3], tail: true}, caretSeg(st, now, f.picked)}
+	if f.err != "" {
+		segs = append(segs, errSeg(st, f.err))
+	}
+	return segs
 }
 
 func padLeft(s string, n int) string { return strings.Repeat(" ", max(n-lipgloss.Width(s), 0)) + s }

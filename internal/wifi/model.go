@@ -1,6 +1,10 @@
 package wifi
 
 import (
+	"errors"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -26,11 +30,11 @@ const PowerScanDelay = time.Second
 // backend — то, через что утилита говорит с системой (watcher; в тестах —
 // подделка).
 type backend interface {
-	next() stateMsg                   // ждать следующий снимок
-	poke()                            // перечитать снимок
-	diag(dev dbus.ObjectPath) diagMsg // диагностика подключения
-	setPower(on bool) error           // включить или выключить Wi-Fi
-	connect(path dbus.ObjectPath, name, pass string) error
+	next() stateMsg                                        // ждать следующий снимок
+	poke()                                                 // перечитать снимок
+	diag(dev dbus.ObjectPath) diagMsg                      // диагностика подключения
+	setPower(dev dbus.ObjectPath, on bool) error           // включить или выключить адаптер
+	connect(path dbus.ObjectPath, name, pass string) error // pass у известной — новый вместо сохранённого
 	connectHidden(dev dbus.ObjectPath, ssid, pass string) error
 	disconnect(dev dbus.ObjectPath) error
 	scan(dev dbus.ObjectPath) error
@@ -55,24 +59,46 @@ type (
 		on  bool
 		err error
 	}
-	// connectMsg — подключение (или отключение) закончилось.
+	// connectMsg — подключение закончилось.
 	connectMsg struct {
 		path     dbus.ObjectPath // строка; "" — скрытая сеть
 		hidden   string          // имя скрытой сети
 		withPass bool            // пароль только что ввели
+		saved    bool            // подключались с сохранённым паролем
 		err      error
+	}
+	// disconnectMsg — отключение (или отмена подключения) закончилось.
+	disconnectMsg struct {
+		path dbus.ObjectPath
+		err  error
 	}
 	scanMsg struct{ err error }
 	// authRequestMsg — polkit просит пароль системы.
 	authRequestMsg struct{ req authRequest }
 	// authResultMsg — пароль системы проверили: nil — принят.
-	authResultMsg struct{ err error }
+	authResultMsg struct {
+		req authRequest
+		err error
+	}
+	// authGoneMsg — запрос пароля системы кончился: принят, отменён или
+	// polkit передумал.
+	authGoneMsg struct{ req authRequest }
 	// knownMsg — действие с известной сетью (autoconnect, forget) закончилось.
 	knownMsg struct {
 		path dbus.ObjectPath
 		err  error
 	}
 	scanTickMsg struct{ gen int } // пора пересканировать (отсчёт номер gen)
+)
+
+// job — что сейчас делаем со строкой.
+type job int
+
+const (
+	jobNone    job = iota
+	jobConnect     // подключаемся: Enter отменяет
+	jobCancel      // подключение отменили или начали другое — его ошибка не интересна
+	jobOther       // прочее: ждём
 )
 
 type model struct {
@@ -102,11 +128,13 @@ type model struct {
 	sel     dbus.ObjectPath                    // сеть под курсором: курсор держится за неё, когда порядок меняется
 	offset  int                                // первая видимая строка
 	field   *field                             // поле ввода в строке; nil — не вводим
-	working map[dbus.ObjectPath]bool
-	errs    map[dbus.ObjectPath]string // ошибка в строке
-	notes   map[dbus.ObjectPath]string // серая пометка в строке
-	listErr string                     // ошибка не про строку: скрытая сеть, сканирование
-	scanGen int                        // номер отсчёта авторескана: R начинает новый
+	working map[dbus.ObjectPath]job            // "" — скрытая сеть
+	errs    map[dbus.ObjectPath]string         // ошибка в строке
+	notes   map[dbus.ObjectPath]string         // серая пометка в строке
+	listErr string                             // ошибка не про строку: скрытая сеть, сканирование
+	scanGen int                                // номер отсчёта авторескана: R начинает новый
+	stale   bool                               // авторескан пропустили: список сетей не был виден
+	devs    *devMenu                           // меню адаптеров (devices.go); nil — закрыто
 
 	ant  *antenna // картинка антенны и что из неё уже у терминала
 	vmap *vpnMap  // карта на вкладке vpn (vpnmapcell.go)
@@ -125,6 +153,8 @@ type model struct {
 	now           time.Time
 	ticking       bool // идёт таймер мигания
 	quit          bool
+	leaving       bool            // закрыться, когда кончится действие с VPN
+	jobs          *sync.WaitGroup // включения и выключения VPN в пути — их ждёт Finish
 }
 
 func newModel(w backend) model {
@@ -133,8 +163,8 @@ func newModel(w backend) model {
 		reveal: func(name string, gen int) tea.Cmd {
 			return func() tea.Msg { p, err := w.readSecret(name); return secretMsg{gen: gen, pass: p, err: err} }
 		},
-		working: map[dbus.ObjectPath]bool{}, errs: map[dbus.ObjectPath]string{}, notes: map[dbus.ObjectPath]string{},
-		vpn: newVPNData(),
+		working: map[dbus.ObjectPath]job{}, errs: map[dbus.ObjectPath]string{}, notes: map[dbus.ObjectPath]string{},
+		vpn: newVPNData(), jobs: &sync.WaitGroup{},
 	}
 }
 
@@ -154,11 +184,25 @@ func (m model) rows() []netRow {
 	if !s.on() {
 		return nil
 	}
-	return availableRows(m.snap, s.devPath)
+	rows := availableRows(m.snap, s.devPath)
+	for i, r := range rows {
+		if m.working[r.path] == jobConnect {
+			rows[i].active = true // попросили только что — iwd ещё не ответил
+		}
+	}
+	return rows
 }
 
 // known — известные сети.
-func (m model) known() []knownRow { return knownRows(m.snap, m.status()) }
+func (m model) known() []knownRow {
+	rows := knownRows(m.snap, m.status())
+	for i, r := range rows {
+		if m.working[r.path] == jobConnect && !r.connected {
+			rows[i].connecting = true
+		}
+	}
+	return rows
+}
 
 // paths — строки текущей вкладки по порядку: за них держится курсор.
 func (m model) paths() []dbus.ObjectPath {
@@ -215,28 +259,42 @@ func (m model) input() listInput {
 	if m.menu != nil {
 		in.mSel = m.menu.sel
 	}
+	if m.devs != nil {
+		in.devs, in.dSel = devRows(m.snap), m.devs.sel
+	}
 	return in
 }
 
 // scanning — iwd сейчас сканирует эфир у показанного интерфейса.
 func (m model) scanning() bool {
-	dev, ok := pickDevice(m.snap.Devices)
+	dev, ok := pickDevice(m.snap)
 	return ok && dev.Station != nil && dev.Station.Scanning
 }
 
-// visibleRows — сколько строк списка помещается: высота терминала минус
-// заголовок, верхний блок (radio и показания — antRows), линия с вкладками, подсказки, отступ снизу
-// и строка приглашения оболочки.
-func (m model) visibleRows() int {
-	n := 10
+// listRows — сколько строк списка видно в просторном терминале; меньше —
+// сжимается уже отступ под окном.
+const listRows = 10
+
+// bodyRows — сколько строк помещается под линией с вкладками: высота
+// терминала минус заголовок, верхний блок (radio и показания — antRows),
+// линия с вкладками и подсказки. В строчном окне остаётся ещё отступ снизу;
+// тесно — сначала сжимается он, потом список.
+func (m model) bodyRows() int {
 	switch {
-	case m.window && m.height > 0:
-		n = m.height - WindowFrameRows - antRows - 1 // и линия с вкладками
-	case m.embedded && m.height > 0:
-		n = m.height - antRows - 1 // верх и линия: заголовок, подсказки и отступ — у хозяина
-	case m.height > 0:
-		n = m.height - (1 + antRows + 1 + 1 + theme.BottomGap) - 1
+	case m.height <= 0:
+		return listRows
+	case m.window:
+		return m.height - WindowFrameRows - antRows - 1 // и линия с вкладками
+	case m.embedded:
+		return m.height - antRows - 1 // верх и линия: заголовок, подсказки и отступ — у хозяина
 	}
+	n := m.height - (1 + antRows + 1 + 1)
+	return max(n-theme.BottomGap-1, min(n, listRows))
+}
+
+// visibleRows — сколько строк списка видно.
+func (m model) visibleRows() int {
+	n := m.bodyRows()
 	// Открытое меню, показ и поле пароля системы под строкой занимают
 	// строки списка.
 	if m.vpn.auth != nil && m.vpn.authFor != authForAdd {
@@ -277,6 +335,21 @@ func (m model) next() tea.Cmd {
 	return func() tea.Msg { return m.w.next() }
 }
 
+// pollDiag начинает спрашивать показания подключения, если оно есть и ещё
+// не спрашиваем.
+func (m *model) pollDiag() tea.Cmd {
+	s := m.status()
+	if s.kind != kConnected {
+		m.hasDiag = false
+		return nil
+	}
+	if m.polling {
+		return nil
+	}
+	m.polling = true
+	return m.askDiag(s.devPath)
+}
+
 func (m model) askDiag(dev dbus.ObjectPath) tea.Cmd {
 	return func() tea.Msg { return m.w.diag(dev) }
 }
@@ -284,8 +357,8 @@ func (m model) askDiag(dev dbus.ObjectPath) tea.Cmd {
 // power включает или выключает Wi-Fi в фоне.
 func (m *model) power(on bool) tea.Cmd {
 	m.busy, m.lastOn, m.actErr = true, on, ""
-	w := m.w
-	return func() tea.Msg { return powerMsg{on, w.setPower(on)} }
+	w, dev := m.w, m.snap.Show
+	return func() tea.Msg { return powerMsg{on, w.setPower(dev, on)} }
 }
 
 func pulse() tea.Cmd {
@@ -303,6 +376,11 @@ func (m model) animating() bool {
 	}
 	for _, r := range m.rows() {
 		if r.active {
+			return true
+		}
+	}
+	for _, j := range m.working {
+		if j == jobConnect {
 			return true
 		}
 	}
@@ -344,10 +422,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // mapShown — видна ли карта: вкладка vpn без формы добавления, терминал
-// умеет картинки и достаточно широк.
+// умеет картинки, достаточно широк и высок (в своём окне под картой ещё
+// строка с подписью базы).
 func (m model) mapShown() bool {
-	c := m.vmap.cols()
-	return m.tab == tabVPN && m.vpn.add == nil && c > 0 && m.contentW() >= blockW+mapGap+c
+	c, rows := m.vmap.cols(), mapRows
+	if m.window {
+		rows++
+	}
+	return m.tab == tabVPN && m.vpn.add == nil && c > 0 && m.contentW() >= blockW+mapGap+c && m.bodyRows() >= rows
 }
 
 // antennaShown — видна ли ячейка антенны (в узком терминале её нет).
@@ -368,11 +450,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
-		// Вставка из буфера — только в поля добавления VPN (ключи обычно
-		// вставляют). В остальных полях — как раньше, по знаку.
-		if a := m.vpn.add; m.tab == tabVPN && a != nil && !a.saving && m.vpn.auth == nil {
-			a.paste(msg.Content)
-		}
+		m.paste(msg.Content)
 
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
@@ -381,6 +459,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.ant.measure() // размер знака мог измениться вместе с шрифтом
 		m.vmap.measure()
+		m.fitSecret()
 		m.follow()
 
 	case tea.RawMsg:
@@ -395,7 +474,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case stateMsg:
 		wasLoaded, wasOn := m.loaded, m.status().on()
+		show := m.snap.Show // держимся за показанный адаптер, пока он есть
 		m.snap, m.busErr, m.loaded = msg.snap, msg.err, true
+		m.snap.Show = show
+		if d, ok := pickDevice(m.snap); ok {
+			m.snap.Show = d.Path
+		}
+		if !m.severalDevs() {
+			m.devs = nil
+		}
 		if raw := derive(m.snap, m.busErr); m.actErr != "" && (m.lastOn && raw.on() || !m.lastOn && raw.off()) {
 			m.actErr = "" // не вышло у нас, но вышло иначе — ошибка больше не правда
 		}
@@ -422,12 +509,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			gen := m.scanGen
 			cmds = append(cmds, tea.Tick(PowerScanDelay, func(time.Time) tea.Msg { return scanTickMsg{gen} }))
 		}
-		if s.kind != kConnected {
-			m.hasDiag = false
-		} else if !m.polling {
-			m.polling = true
-			cmds = append(cmds, m.askDiag(s.devPath))
-		}
+		cmds = append(cmds, m.pollDiag())
 		return m, tea.Batch(cmds...)
 
 	case powerMsg:
@@ -438,15 +520,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Удалось — новое состояние придёт сигналом от iwd.
 
 	case connectMsg:
+		was := m.working[msg.path]
 		delete(m.working, msg.path)
-		if msg.err == nil {
+		if msg.err == nil || was == jobCancel {
 			break
 		}
 		reason := describe(msg.err)
-		if msg.withPass && reason == "failed" {
-			// iwd отвечает одним и тем же Failed на любой сбой рукопожатия,
-			// отдельной ошибки «неверный пароль» у него нет.
+		// iwd отвечает одним и тем же Failed на любой сбой рукопожатия,
+		// отдельной ошибки «неверный пароль» у него нет.
+		if reason == "failed" && msg.withPass {
 			reason = "failed · check password"
+		} else if reason == "failed" && msg.saved {
+			reason = "failed · f new password" // пароль роутера могли сменить
 		}
 		if msg.hidden != "" {
 			m.listErr = msg.hidden + ": " + reason
@@ -454,9 +539,31 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errs[msg.path] = reason
 		}
 
+	case disconnectMsg:
+		if m.working[msg.path] == jobOther {
+			delete(m.working, msg.path)
+		}
+		if msg.err == nil {
+			break
+		}
+		for p, j := range m.working { // не отменилось — подключение идёт дальше
+			if j == jobCancel {
+				m.working[p] = jobConnect
+			}
+		}
+		if reason := describe(msg.err); reason != "not connected" { // уже отключились — и хорошо
+			m.errs[msg.path] = reason
+		}
+
 	case scanTickMsg:
 		if msg.gen != m.scanGen {
 			return m, nil // отсчёт сброшен ручным R
+		}
+		if m.tab != tabAvailable {
+			// Сканирование мешает самому подключению, а списка сетей сейчас
+			// не видно: просканируем, когда на него вернутся.
+			m.stale = true
+			return m, scanAfter(m.scanGen)
 		}
 		return m, tea.Batch(m.rescan(), scanAfter(m.scanGen))
 
@@ -472,32 +579,42 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.err = msg.err.Error()
 		} else {
 			v.pass = msg.pass
-			v.ready(m.st)
+			m.fitSecret()
 		}
 		m.follow()
 		gen := v.gen
 		return m, tea.Tick(RevealFor, func(time.Time) tea.Msg { return hideMsg{gen} })
 
 	case authRequestMsg:
+		a := &authField{req: msg.req, picked: time.Now()}
 		if v := m.secret; v != nil && v.pass == nil && v.err == "" && !v.open {
-			v.auth = &authField{req: msg.req, picked: time.Now()}
-		} else if m.vpn.authFor != "" && m.vpn.auth == nil {
-			m.vpn.auth = &authField{req: msg.req, picked: time.Now()} // добавить или удалить VPN
+			a.what = strings.TrimSuffix(askText[map[revealKind]string{showPassword: "p", showQR: "g"}[v.kind]], "?")
+			v.auth = a
+		} else if m.vpn.authFor != "" && m.vpn.auth == nil && !m.leaving {
+			a.what = "delete " + m.vpn.authFor
+			if m.vpn.authFor == authForAdd {
+				a.what = "add vpn"
+			}
+			m.vpn.auth = a
 		} else {
-			go func() { msg.req.Reply <- nil }() // пароль сейчас никто не ждёт — отказ
+			go msg.req.Cancel() // пароль сейчас никто не ждёт — отказ
+			return m, m.waitAuth()
 		}
-		return m, m.waitAuth()
+		m.follow() // под строкой появилось поле
+		return m, tea.Batch(m.waitAuth(), a.watch())
 
 	case authResultMsg:
-		if a := m.activeAuth(); a != nil {
-			a.checking = false
-			if msg.err != nil {
-				a.err, a.picked = msg.err.Error(), time.Now()
-			} else if v := m.secret; v != nil && v.auth == a {
-				v.auth = nil // принят — дальше ответит помощник
-			} else {
-				m.vpn.auth = nil
+		if a := m.activeAuth(); a.of(msg.req) {
+			a.result(msg.err)
+			if msg.err == nil {
+				m.closeAuth() // принят — дальше ответит помощник
 			}
+		}
+
+	case authGoneMsg:
+		if a := m.activeAuth(); a.of(msg.req) {
+			a.wipe()
+			m.closeAuth()
 		}
 
 	case hideMsg:
@@ -558,17 +675,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // follow держит курсор на той же сети, когда список меняется, и видимым.
 func (m *model) follow() {
 	paths := m.paths()
-	has := func(p dbus.ObjectPath) bool {
-		for _, r := range m.rows() {
-			if r.path == p {
-				return true
-			}
+	if f := m.field; f != nil && f.kind == fPassword {
+		if _, ok := m.snap.Networks[f.net]; !ok {
+			f.wipe() // сеть ушла из зоны, пока вводили пароль
+			m.field = nil
 		}
-		return false
-	}
-	if f := m.field; f != nil && f.kind == fPassword && !has(f.path) {
-		f.wipe() // сеть ушла из зоны, пока вводили пароль
-		m.field = nil
 	}
 	n := m.input().count()
 	switch {
@@ -613,6 +724,15 @@ func (m *model) move(dir int) {
 
 func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := theme.Key(msg)
+	if m.leaving {
+		switch k {
+		case "ctrl+c":
+			return m.close() // действие доведёт до конца Finish
+		case "esc", "backspace":
+			m.leaving = false // остаёмся
+		}
+		return m, nil
+	}
 	if k == "ctrl+c" {
 		return m.exit()
 	}
@@ -638,6 +758,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.vpn.ask != "" {
 		return m.vpnAskKey(k)
 	}
+	if m.devs != nil {
+		return m.devKey(k)
+	}
 	if items := m.menuOpen(); items != nil {
 		return m.menuKey(k, items)
 	}
@@ -661,7 +784,8 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.move(+1)
 	case "left", "right":
 		if !m.mini {
-			m.switchTab(k)
+			cmd := m.switchTab(k)
+			return m, cmd
 		}
 	case "enter":
 		if m.cursor < 0 {
@@ -678,9 +802,15 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if rows := m.rows(); m.tab == tabAvailable && m.cursor < len(rows) {
 			return m.rowEnter(s, rows[m.cursor])
 		}
-	case "c", "p", "g", "t", "x":
+	case "d":
+		return m.openDevs(), nil
+	case "c", "f", "p", "g", "t", "x":
 		if m.tab == tabVPN && k == "x" {
 			return m.vpnAskDelete()
+		}
+		if rows := m.rows(); k == "f" && m.tab == tabAvailable && m.cursor >= 0 && m.cursor < len(rows) && rows[m.cursor].newPass() {
+			r := rows[m.cursor]
+			return m.askNewPass(r.path, r.path, r.name), nil
 		}
 		// Действия меню — и без меню, сразу клавишей.
 		if r, ok := m.knownAt(); ok {
@@ -715,8 +845,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // switchTab — ←/→ по вкладкам (по кругу). Курсор в списке — на первую
-// строку новой вкладки, на radio — остаётся.
-func (m *model) switchTab(k string) {
+// строку новой вкладки, на radio — остаётся. Вернулись к сетям вокруг, а
+// авторескан за это время пропускали, — сканируем сразу.
+func (m *model) switchTab(k string) tea.Cmd {
 	d := 1
 	if k == "left" {
 		d = int(nTabs) - 1
@@ -730,6 +861,12 @@ func (m *model) switchTab(k string) {
 		}
 	}
 	m.follow()
+	if m.tab != tabAvailable || !m.stale {
+		return nil
+	}
+	m.stale = false
+	m.scanGen++
+	return tea.Batch(m.rescan(), scanAfter(m.scanGen))
 }
 
 // menuKey — клавиша при открытом меню (CLAUDE.md): ↑/↓ — выбрать пункт,
@@ -763,20 +900,21 @@ func (m model) runItem(key string) (tea.Model, tea.Cmd) {
 	r, ok := m.knownAt()
 	m.menu = nil
 	m.follow()
-	if !ok || m.working[r.path] {
+	if j := m.working[r.path]; !ok || j == jobCancel || j == jobOther || j == jobConnect && key != "c" {
 		return m, nil
 	}
 	delete(m.errs, r.path)
-	w, s := m.w, m.status()
+	w := m.w
 	switch key {
 	case "c":
-		m.working[r.path] = true
 		if r.connected || r.connecting {
-			return m, func() tea.Msg { return connectMsg{path: r.path, err: w.disconnect(s.devPath)} }
+			return m.disconnect(r.path)
 		}
-		return m, func() tea.Msg { return connectMsg{path: r.path, err: w.connect(r.net, r.name, "")} }
+		return m.connect(r.path, r.net, r.name, r.typ == "psk")
+	case "f":
+		return m.askNewPass(r.path, r.net, r.name), nil
 	case "t":
-		m.working[r.path] = true
+		m.working[r.path] = jobOther
 		return m, func() tea.Msg { return knownMsg{r.path, w.setAutoConnect(r.path, !r.auto)} }
 	case "x", "p":
 		m.ask, m.askAct = r.path, key // забыть и показать пароль — только после вопроса и Enter
@@ -789,6 +927,50 @@ func (m model) runItem(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// connect — подключиться к известной или открытой сети net; path — её
+// строка, saved — у неё сохранённый пароль.
+func (m model) connect(path, net dbus.ObjectPath, name string, saved bool) (tea.Model, tea.Cmd) {
+	m.starting(path)
+	w := m.w
+	return m, func() tea.Msg { return connectMsg{path: path, saved: saved, err: w.connect(net, name, "")} }
+}
+
+// starting — начинаем подключение строки path. Другое, если шло, iwd
+// оборвёт сам: это не ошибка.
+func (m *model) starting(path dbus.ObjectPath) {
+	m.dropConnects()
+	m.working[path] = jobConnect
+}
+
+// dropConnects — подключения, что в пути, больше не нужны: чем бы они ни
+// кончились, это не ошибка.
+func (m *model) dropConnects() {
+	for p, j := range m.working {
+		if j == jobConnect {
+			m.working[p] = jobCancel
+		}
+	}
+}
+
+// disconnect — отключиться от сети строки path или отменить подключение к ней.
+func (m model) disconnect(path dbus.ObjectPath) (tea.Model, tea.Cmd) {
+	m.dropConnects()
+	if m.working[path] == jobNone {
+		m.working[path] = jobOther
+	}
+	w, dev := m.w, m.status().devPath
+	return m, func() tea.Msg { return disconnectMsg{path, w.disconnect(dev)} }
+}
+
+// askNewPass — F: поле нового пароля для сохранённой сети net в строке path.
+func (m model) askNewPass(path, net dbus.ObjectPath, name string) model {
+	if m.working[path] == jobNone {
+		delete(m.errs, path)
+		m.field = &field{kind: fPassword, path: path, net: net, name: name, again: true, picked: time.Now()}
+	}
+	return m
+}
+
 // show — показать под строкой пароль или QR сети r. Пароль сети с паролем
 // читает помощник (через pkexec — пароль системы каждый раз).
 func (m model) show(r knownRow, kind revealKind) (tea.Model, tea.Cmd) {
@@ -797,12 +979,27 @@ func (m model) show(r knownRow, kind revealKind) (tea.Model, tea.Cmd) {
 	m.secret = &secretView{path: r.path, kind: kind, name: r.name, hidden: r.hidden, open: r.typ == "open", gen: m.sGen}
 	gen := m.sGen
 	if m.secret.open {
-		m.secret.ready(m.st)
+		m.fitSecret()
 		m.follow()
 		return m, tea.Tick(RevealFor, func(time.Time) tea.Msg { return hideMsg{gen} })
 	}
 	m.follow()
 	return m, m.reveal(r.name, gen)
+}
+
+// fitSecret — построить показанный QR под размер окна.
+func (m *model) fitSecret() {
+	if m.secret == nil {
+		return
+	}
+	w, h := m.width, m.height
+	if h > 0 {
+		h = max(h-qrRows, 1)
+	}
+	if w > 0 {
+		w = max(w-labelIn, 1)
+	}
+	m.secret.fit(m.st, w, h)
 }
 
 // hideSecret скрывает пароль или QR и затирает их. Если ещё ждали
@@ -813,10 +1010,7 @@ func (m *model) hideSecret() {
 		return
 	}
 	if a := v.auth; a != nil {
-		a.wipe()
-		if !a.checking {
-			go func() { a.req.Reply <- nil }()
-		}
+		a.refuse()
 	}
 	v.wipe()
 	m.secret = nil
@@ -824,11 +1018,21 @@ func (m *model) hideSecret() {
 
 // activeAuth — поле пароля системы, которое ждёт ввода: для показа
 // пароля сети или для VPN; nil — никакое.
-func (m *model) activeAuth() *authField {
+func (m model) activeAuth() *authField {
 	if v := m.secret; v != nil && v.auth != nil {
 		return v.auth
 	}
 	return m.vpn.auth
+}
+
+// closeAuth убирает поле пароля системы: запрос кончился.
+func (m *model) closeAuth() {
+	if v := m.secret; v != nil && v.auth != nil {
+		v.auth = nil
+	} else {
+		m.vpn.auth = nil
+	}
+	m.follow()
 }
 
 // dropAuth — отказаться от пароля системы: поле закрыть, polkit — отказ.
@@ -858,21 +1062,9 @@ func (m model) authKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case "enter":
-		if len(a.text) == 0 {
-			return m, nil
-		}
-		pass := []byte(string(a.text))
-		a.wipe()
-		a.checking, a.err = true, ""
-		req := a.req
-		return m, func() tea.Msg {
-			req.Reply <- pass
-			return authResultMsg{<-req.Result}
-		}
+		return m, a.submit()
 	}
-	if text, ok := theme.EditText(msg, a.text, 256); ok {
-		a.text = text
-	}
+	a.key(msg)
 	return m, nil
 }
 
@@ -882,8 +1074,6 @@ func (m model) authKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 func (m model) askKey(k string) (tea.Model, tea.Cmd) {
 	path, act := m.ask, m.askAct
 	switch k {
-	case "ctrl+c":
-		return m.exit()
 	case act:
 		return m, nil // та же клавиша ещё раз — ничего
 	case "enter":
@@ -900,13 +1090,15 @@ func (m model) askKey(k string) (tea.Model, tea.Cmd) {
 			return m.show(r, kind)
 		}
 		w := m.w
-		m.working[path] = true
+		m.working[path] = jobOther
 		return m, func() tea.Msg { return knownMsg{path, w.forget(path)} }
 	}
 	m.ask, m.askAct = "", ""
 	return m, nil
 }
 
+// exit — закрыть окно. Идёт действие с VPN — сначала дождаться его конца:
+// брошенная на полпути смена оставила бы без сети.
 func (m model) exit() (tea.Model, tea.Cmd) {
 	if m.field != nil {
 		m.field.wipe()
@@ -916,6 +1108,30 @@ func (m model) exit() (tea.Model, tea.Cmd) {
 	if m.embedded { // окно ещё откроют снова: не закрываемся, картинки оставляем
 		return m, func() tea.Msg { return DoneMsg{} }
 	}
+	if m.vpn.working() {
+		m.leaving = true
+		return m, nil
+	}
+	return m.close()
+}
+
+// leave — действие с VPN кончилось, а окно ждало этого, чтобы закрыться.
+// Не вышло — остаёмся: иначе ошибку никто не увидит. Отказ от пароля — не
+// ошибка: окно и закрывали.
+func (m model) leave(err error) (model, tea.Cmd) {
+	switch {
+	case !m.leaving || m.vpn.working():
+		return m, nil
+	case err != nil && !errors.Is(err, errCanceled):
+		m.leaving = false
+		return m, nil
+	}
+	mm, cmd := m.close()
+	return mm.(model), cmd
+}
+
+// close закрывает окно сразу.
+func (m model) close() (tea.Model, tea.Cmd) {
 	m.quit = true
 	return m, tea.Sequence(tea.Raw(m.ant.forget()+m.vmap.pics.Forget()), tea.Quit) // картинки — из памяти терминала
 }
@@ -947,37 +1163,26 @@ func (m model) retry() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// rowEnter — Enter на сети: подключённая (или подключающаяся) —
-// отключиться; известная или открытая — подключиться; с паролем — поле
+// rowEnter — Enter на сети: подключённая — отключиться; подключается —
+// отменить; известная или открытая — подключиться; с паролем — поле
 // пароля в строке; WEP и незнакомая корпоративная — «not supported».
 func (m model) rowEnter(s status, r netRow) (tea.Model, tea.Cmd) {
-	if m.working[r.path] {
+	if j := m.working[r.path]; j == jobCancel || j == jobOther {
 		return m, nil
 	}
 	delete(m.errs, r.path)
-	w := m.w
 	switch {
 	case r.active || r.path == s.netPath:
-		dev := s.devPath
-		m.working[r.path] = true
-		return m, func() tea.Msg { return connectMsg{path: r.path, err: w.disconnect(dev)} }
+		return m.disconnect(r.path)
 	case !r.supported():
 		m.notes[r.path] = "not supported"
 	case r.known || r.typ == "open":
-		m.working[r.path] = true
-		return m, func() tea.Msg { return connectMsg{path: r.path, err: w.connect(r.path, r.name, "")} }
+		return m.connect(r.path, r.path, r.name, r.known && r.typ == "psk")
 	default:
-		m.field = &field{kind: fPassword, path: r.path, name: r.name, picked: time.Now()}
+		m.field = &field{kind: fPassword, path: r.path, net: r.path, name: r.name, picked: time.Now()}
 	}
 	return m, nil
 }
-
-// Пароль WPA — от 8 до 63 знаков; имя сети — до 32 байт.
-const (
-	passMin = 8
-	passMax = 63
-	ssidMax = 32
-)
 
 // fieldKey — клавиша, пока в строке поле ввода: буквы — в поле, Enter —
 // дальше, Esc или Backspace на пустом поле — отмена.
@@ -999,15 +1204,9 @@ func (m model) fieldKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.submit()
 	}
-	limit := passMax
-	if f.kind == fHiddenName {
-		limit = ssidMax
-	}
-	if text, ok := theme.EditText(msg, f.text, limit); ok {
-		f.text, f.err = text, ""
-		if f.kind == fHiddenName && len(string(text)) > ssidMax {
-			f.text = text[:len(text)-1] // имя сети — до 32 байт, не знаков
-		}
+	if text, ok, err := editText(msg, f.text, f.check()); ok {
+		f.text = text
+		f.say(err)
 	}
 	return m, nil
 }
@@ -1032,14 +1231,15 @@ func (m model) submit() (tea.Model, tea.Cmd) {
 	m.field = nil
 	w, s := m.w, m.status()
 	if f.kind == fHiddenPass {
+		m.starting("")
 		m.follow()
 		return m, func() tea.Msg {
 			return connectMsg{hidden: f.name, withPass: pass != "", err: w.connectHidden(s.devPath, f.name, pass)}
 		}
 	}
-	m.working[f.path] = true
+	m.starting(f.path)
 	return m, func() tea.Msg {
-		return connectMsg{path: f.path, withPass: true, err: w.connect(f.path, f.name, pass)}
+		return connectMsg{path: f.path, withPass: true, err: w.connect(f.net, f.name, pass)}
 	}
 }
 
@@ -1048,6 +1248,9 @@ func (m model) hints() []theme.KeyHint {
 	quit := theme.KeyHint{Key: "q", Do: "quit"}
 	if m.embedded {
 		quit.Do = "back" // окно закрывается, программа-хозяин — нет
+	}
+	if m.leaving {
+		return []theme.KeyHint{{Key: "esc", Do: "stay"}}
 	}
 	if f := m.field; f != nil {
 		do := "connect"
@@ -1069,6 +1272,10 @@ func (m model) hints() []theme.KeyHint {
 		do := map[string]string{"x": "forget", "p": "show password", "g": "show qr"}[m.askAct]
 		return []theme.KeyHint{{Key: "enter", Do: do}, {Key: "esc", Do: "cancel"}}
 	}
+	if m.devs != nil {
+		n := strconv.Itoa(len(devRows(m.snap)))
+		return []theme.KeyHint{{Key: "enter", Do: "select"}, {Key: "1–" + n, Do: "adapter"}, {Key: "esc", Do: "close"}}
+	}
 	if items := m.menuOpen(); items != nil {
 		keys := ""
 		for _, it := range items {
@@ -1080,10 +1287,14 @@ func (m model) hints() []theme.KeyHint {
 	tabs := theme.KeyHint{Key: "←→", Do: "tabs"}
 	if m.cursor < 0 {
 		h := radioHints(s)
+		h = h[:len(h)-1] // выход — последним
 		if s.on() && len(m.paths()) > 0 {
-			h = append(h[:len(h)-1], theme.KeyHint{Key: "↓", Do: "networks"}, quit)
+			h = append(h, theme.KeyHint{Key: "↓", Do: "networks"})
 		}
-		return h
+		if m.severalDevs() {
+			h = append(h, theme.KeyHint{Key: "d", Do: "adapter"})
+		}
+		return append(h, quit)
 	}
 	if m.tab == tabVPN {
 		return m.vpnHints()
@@ -1098,6 +1309,8 @@ func (m model) hints() []theme.KeyHint {
 					do = "auto"
 				case "p":
 					do = "pass"
+				case "f":
+					do = "new pass"
 				case "g":
 					do = "qr"
 				}
@@ -1109,10 +1322,15 @@ func (m model) hints() []theme.KeyHint {
 	var h []theme.KeyHint
 	if rows := m.rows(); m.cursor < len(rows) {
 		switch r := rows[m.cursor]; {
-		case r.active || r.path == s.netPath:
+		case r.path == s.netPath && !s.blinking():
 			h = append(h, theme.KeyHint{Key: "enter", Do: "disconnect"})
+		case r.active || r.path == s.netPath:
+			h = append(h, theme.KeyHint{Key: "enter", Do: "cancel"})
 		case r.supported():
 			h = append(h, theme.KeyHint{Key: "enter", Do: "connect"})
+			if r.newPass() {
+				h = append(h, theme.KeyHint{Key: "f", Do: "new pass"})
+			}
 		}
 	}
 	if m.mini {
@@ -1141,8 +1359,8 @@ func (m model) View() tea.View {
 		}
 		v = tea.NewView(render(screen{
 			st: m.st, now: m.now, s: s, d: m.diag, hasDiag: m.hasDiag, width: m.width, height: m.height, window: m.window, mini: m.mini, embedded: m.embedded,
-			av: m.ant.view(m.st, s, m.diag, m.hasDiag, m.now), list: list, radio: m.cursor < 0 && !m.blurred,
-			hints: m.hints(), help: m.help, listErr: m.tabErr(), vpn: m.vpn, mc: mc,
+			av: m.ant.view(m.st, s, m.diag, m.hasDiag, m.now), list: list, radio: m.cursor < 0 && !m.blurred && m.devs == nil,
+			hints: m.hints(), help: m.help, listErr: m.tabErr(), vpn: m.vpn, mc: mc, leaving: m.leaving,
 		}))
 	}
 	v.AltScreen = m.window                  // окно — целиком наше

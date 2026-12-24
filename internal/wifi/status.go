@@ -84,7 +84,7 @@ func derive(snap snapshot, busErr error) status {
 	case !snap.Running:
 		return fail(errNotRunning.Error())
 	}
-	dev, ok := pickDevice(snap.Devices)
+	dev, ok := pickDevice(snap)
 	if !ok {
 		return fail(errNoDevice.Error())
 	}
@@ -122,18 +122,32 @@ func derive(snap snapshot, busErr error) status {
 	return s
 }
 
-// pickDevice — интерфейс, который показываем: первый в режиме станции,
-// иначе просто первый.
-func pickDevice(devs []device) (device, bool) {
-	for _, d := range devs {
-		if d.Mode == "station" {
+// pickDevice — интерфейс, который показываем: выбранный (snap.Show), а пока
+// не выбран — самый полезный: подключённый, потом включённый, потом любой в
+// режиме станции.
+func pickDevice(snap snapshot) (device, bool) {
+	rank := func(d device) int {
+		switch {
+		case d.Station != nil && d.Station.State != "" && d.Station.State != "disconnected":
+			return 4
+		case d.Station != nil:
+			return 3
+		case d.Mode == "station":
+			return 2
+		}
+		return 1
+	}
+	var best device
+	top := 0
+	for _, d := range snap.Devices {
+		if d.Path == snap.Show {
 			return d, true
 		}
+		if r := rank(d); r > top {
+			best, top = d, r
+		}
 	}
-	if len(devs) > 0 {
-		return devs[0], true
-	}
-	return device{}, false
+	return best, top > 0
 }
 
 func firstLine(s string) string {

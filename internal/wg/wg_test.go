@@ -1,6 +1,7 @@
 package wg
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -118,6 +119,18 @@ func TestValidate(t *testing.T) {
 		{FEndpoint, func(c *Config) { c.Endpoint = "a b:51820" }},
 		{FEndpoint, func(c *Config) { c.Endpoint = "host:51820\nPostUp = sh" }},
 		{FMTU, func(c *Config) { c.MTU = 100 }},
+		// Зона IPv6: после «%» netip принимает любой текст.
+		{FDNS, func(c *Config) { c.DNS = []string{"fe80::1%x\nPostUp = sh"} }},
+		{FDNS, func(c *Config) { c.DNS = []string{"fe80::1%eth0"} }},
+		{FAddress, func(c *Config) { c.Address = []string{"fe80::1%eth0"} }},
+		{FAddress, func(c *Config) { c.Address = []string{"fe80::1%x\nPostUp = sh"} }},
+		{FEndpoint, func(c *Config) { c.Endpoint = "[fe80::1%x\nPostUp = sh]:51820" }},
+		{FEndpoint, func(c *Config) { c.Endpoint = "[fe80::1%eth0]:51820" }},
+		{FEndpoint, func(c *Config) { c.Endpoint = "host:+51820" }},
+		// base64 в Go пропускает переводы строк внутри ключа.
+		{FPrivate, func(c *Config) { c.PrivateKey = keyA[:20] + "\n" + keyA[20:] }},
+		{FPublic, func(c *Config) { c.PublicKey = keyB + "\r\n" }},
+		{FPreshared, func(c *Config) { c.PresharedKey = "\n" + keyC }},
 	} {
 		c := good()
 		bad.edit(&c)
@@ -130,6 +143,31 @@ func TestValidate(t *testing.T) {
 	c.Endpoint = "[2001:db8::1]:51820"
 	if err := c.Validate(); err != nil {
 		t.Errorf("ipv6 endpoint: %v", err)
+	}
+}
+
+// Что бы ни пришло помощнику, в готовом конфиге нет ни одной лишней строки:
+// управляющий знак в любом месте любого поля — отказ.
+func TestControlCharacters(t *testing.T) {
+	fields := map[string]func(*Config, string){
+		FName:      func(c *Config, s string) { c.Name = "ho" + s + "me" },
+		FPrivate:   func(c *Config, s string) { c.PrivateKey = keyA[:9] + s + keyA[9:] },
+		FAddress:   func(c *Config, s string) { c.Address = []string{"10.2.0.2", s + "10.2.0.3" + s} },
+		FDNS:       func(c *Config, s string) { c.DNS = []string{"10.2.0.1", s + "10.2.0.4" + s} },
+		FPublic:    func(c *Config, s string) { c.PublicKey = keyB + s },
+		FPreshared: func(c *Config, s string) { c.PresharedKey = s + keyC },
+		FEndpoint:  func(c *Config, s string) { c.Endpoint = "vpn.example.com" + s + ":51820" },
+	}
+	for name, edit := range fields {
+		for _, ctl := range []string{"\n", "\r", "\x00", "\x1b", "\t", "\u0085"} {
+			c := Config{Name: "home", PrivateKey: keyA, Address: []string{"10.2.0.2"}, DNS: []string{"10.2.0.1"},
+				PublicKey: keyB, Endpoint: "vpn.example.com:51820"}
+			edit(&c, ctl)
+			var fe *FieldError
+			if out, err := Render(c); !errors.As(err, &fe) || fe.Field != name {
+				t.Errorf("%s with %q: %v\n%s", name, ctl, err, out)
+			}
+		}
 	}
 }
 
@@ -169,5 +207,34 @@ func TestKeepalive(t *testing.T) {
 		if c, err := Parse(text); err != nil || c.Keepalive != want {
 			t.Errorf("%q: %d %v, want %d", text, c.Keepalive, err, want)
 		}
+	}
+}
+
+// Split — конфиг пускает в туннель не всё: о том, что в MagicOS пойдёт весь
+// трафик, надо сказать.
+func TestSplit(t *testing.T) {
+	for ips, want := range map[string]bool{
+		"0.0.0.0/0, ::/0":                     false,
+		"0.0.0.0/0":                           false,
+		"0.0.0.0/1, 128.0.0.0/1":              false,
+		"":                                    false,
+		"10.0.0.0/8":                          true,
+		"10.0.0.0/8, 192.168.10.0/24":         true,
+		"0.0.0.0/1":                           true,
+		"::/0":                                true,
+		"128.0.0.0/2, 0.0.0.0/2, 10.1.1.1/32": true,
+	} {
+		c, err := Parse(strings.Replace(provider, "AllowedIPs = 10.0.0.0/8", "AllowedIPs = "+ips, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Split(); got != want {
+			t.Errorf("%q: %v, want %v", ips, got, want)
+		}
+	}
+	// Помощнику с правами root это знать незачем.
+	c, _ := Parse(provider)
+	if b, _ := json.Marshal(c); strings.Contains(string(b), "10.0.0.0/8") || !strings.Contains(string(b), "endpoint") {
+		t.Errorf("json: %s", b)
 	}
 }
