@@ -23,10 +23,11 @@ const (
 	graphDot  = 0.17 // радиус точки, в строках
 	graphThin = 0.05 // толщина линии
 	graphName = 0.8  // высота букв
+	graphLink = 0.45 // яркость связи, которая не ветвь (graphtree.go)
 	graphDim  = 0.35 // во что тускнеет остальное, когда выбрана точка
 	GraphChar = 28   // длиннее имя обрезается
-	graphHubs = 12   // у скольких узлов имя видно всегда
-	graphHub  = 5    // и сколько для этого нужно связей
+	graphHubs = 16   // у скольких узлов имя видно всегда
+	graphHub  = 4    // и сколько для этого нужно связей
 	namesMax  = 5000 // сколько нарисованных имён помнить
 )
 
@@ -200,7 +201,7 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 		gray[i] = inkOf(c, f.gray[3], f.bg)
 	}
 	dim := func(c uint8) uint8 { return uint8(float64(c) * graphDim) }
-	edge, dot, word := gray[0], gray[2], gray[2]
+	edge, dot, word := gray[1], gray[2], gray[2]
 	if f.at >= 0 {
 		edge, dot, word = dim(edge), dim(dot), dim(word)
 	}
@@ -211,8 +212,12 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 	// Точки — одного размера; граф далеко — все мельче, чтобы не слиться.
 	r := ch * graphDot * min(max(f.view.zoom*LinkLen/ch, 0.35), 1)
 	wide := max(ch*graphThin, 1) * min(max(f.view.zoom*LinkLen/ch, 0.5), 1)
-	for _, e := range d.edges {
-		k.line(at[e[0]], at[e[1]], edge, wide)
+	for i, e := range d.edges { // ветви — ярче остальных связей
+		c := edge
+		if !d.branch[i] {
+			c = uint8(float64(c) * graphLink)
+		}
+		k.line(at[e[0]], at[e[1]], c, wide)
 	}
 	lit := map[int32]bool{}
 	if f.at >= 0 {

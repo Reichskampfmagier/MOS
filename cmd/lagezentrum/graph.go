@@ -27,6 +27,7 @@ import (
 //   - Стрелки выбирают соседнюю точку, Enter открывает; + и − — масштаб, 0 — весь
 //     граф.
 //
+// Граф держится на главных связях — ветвях (graphtree.go), остальные линии тусклее.
 // Все точки одного размера, всё серое. Имена — у скольких хватает места, сначала у
 // тех, на кого больше ссылок (graphdraw.go). Где стоит какая точка — graphsim.go.
 
@@ -74,11 +75,13 @@ type graph struct {
 
 // graphData — точки и связи.
 type graphData struct {
-	paths []string
-	names []string
-	edges [][2]int32
-	near  [][]int32 // с кем связана точка
-	order []int32   // чьи имена важнее: на кого больше ссылок
+	paths  []string
+	names  []string
+	edges  [][2]int32
+	near   [][]int32 // с кем связана точка
+	branch []bool    // какие связи — ветви (graphtree.go)
+	group  []int32   // кто с кем держится вместе
+	order  []int32   // чьи имена важнее
 }
 
 // graphView — что на экране: zoom — пикселей в единице раскладки, x, y — её точка в
@@ -242,7 +245,15 @@ func readGraph(base string, files *baseFiles) tea.Cmd {
 		for i := range d.paths {
 			d.order = append(d.order, int32(i))
 		}
-		slices.SortStableFunc(d.order, func(a, b int32) int { return len(d.near[b]) - len(d.near[a]) })
+		// Важнее тот, вокруг кого больше связей: и своих, и у соседей — тема важнее листа.
+		weight := make([]int, len(d.paths))
+		for i, near := range d.near {
+			for _, n := range near {
+				weight[i] += len(d.near[n])
+			}
+		}
+		slices.SortStableFunc(d.order, func(a, b int32) int { return weight[b] - weight[a] })
+		d.branch, d.group = graphBranches(len(d.paths), d.edges)
 		return graphDataMsg{base, d.named()}
 	}
 }
@@ -280,7 +291,7 @@ func (m model) graphRead(msg graphDataMsg) (model, tea.Cmd) {
 	g.graphData, g.pos = msg.data, nil
 	g.gen++
 	g.at = slices.Index(g.paths, at)
-	sim := newGraphSim(g.paths, g.edges, old)
+	sim := newGraphSim(g.graphData, old)
 	if same { // только порядок другой (файл переименовали) — всё на своих местах
 		sim.alpha = 0
 		g.pos, g.sim = slices.Clone(sim.pos), sim

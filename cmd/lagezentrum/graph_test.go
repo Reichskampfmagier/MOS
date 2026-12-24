@@ -45,6 +45,7 @@ func dataOf(paths []string, edges [][2]int32) graphData {
 	for i := range paths {
 		d.order = append(d.order, int32(i))
 	}
+	d.branch, d.group = graphBranches(len(paths), edges)
 	return d.named()
 }
 
@@ -53,7 +54,7 @@ func TestGraphSpeed(t *testing.T) {
 	st := theme.New()
 	for _, n := range []int{12, 150, 1000, 5000} {
 		paths, edges := randomGraph(n)
-		s := newGraphSim(paths, edges, nil)
+		s := newGraphSim(dataOf(paths, edges), nil)
 		start := time.Now()
 		steps := 0
 		for !s.done() {
@@ -117,10 +118,14 @@ func (lv *live) press1(k string) {
 // calm — точки улеглись, последний кадр у терминала.
 func (lv *live) calm() {
 	lv.t.Helper()
-	lv.pump("граф", func(m model) bool {
+	ok := func(m model) bool {
 		f, ok := m.wantGraph(m.layout())
 		return ok && m.graph.calm && m.graph.pending.id == 0 && m.graph.shown.same() == f
-	})
+	}
+	for end := time.Now().Add(7 * time.Second); !ok(lv.m) && time.Now().Before(end); { // граф движется не спеша
+		lv.wait(50 * time.Millisecond)
+	}
+	lv.pump("граф", ok)
 }
 
 // overDot — мышь над точкой файла p.
@@ -309,7 +314,7 @@ func TestGraphNoPics(t *testing.T) {
 func TestGraphDots(t *testing.T) {
 	st := theme.New()
 	paths, edges := randomGraph(12)
-	s := newGraphSim(paths, edges, nil)
+	s := newGraphSim(dataOf(paths, edges), nil)
 	s.run(time.Second)
 	d := dataOf(paths, nil) // без линий и имён — одни точки
 	d.near = dataOf(paths, edges).near
@@ -371,6 +376,7 @@ func TestGraphDrag(t *testing.T) {
 	m1.Button = tea.MouseLeft
 	m2 := m1
 	m2.X, m2.Y = lv.m.layout().editX+2, 2
+	rest := slices.Clone(g.pos)
 	was, wasNear, wasLong, view := g.shown.place(g.pos[i]), g.pos[near], long(), g.view
 	lv.update(tea.MouseClickMsg(m1))
 	lv.update(tea.MouseMotionMsg(m2))
@@ -388,12 +394,13 @@ func TestGraphDrag(t *testing.T) {
 	if g.rev-rev < 5 {
 		t.Error("движения не видно: кадров", g.rev-rev)
 	}
-	mid := vec{}
-	for _, p := range g.pos {
-		mid.x, mid.y = mid.x+p.x/float64(len(g.pos)), mid.y+p.y/float64(len(g.pos))
+	for j, p := range g.pos {
+		if d := math.Hypot(p.x-rest[j].x, p.y-rest[j].y); d > LinkLen/2 {
+			t.Error("не вернулась", g.paths[j], d)
+		}
 	}
-	if math.Abs(long()-wasLong) > wasLong/5 || math.Hypot(mid.x, mid.y) > LinkLen || g.pos[i] == held || g.view != view {
-		t.Error("не уравновесился", long(), wasLong, mid, g.pos[i], held)
+	if math.Abs(long()-wasLong) > wasLong/5 || g.pos[i] == held || g.view != view {
+		t.Error("не уравновесился", long(), wasLong, g.pos[i], held)
 	}
 	if !lv.m.graphOn() {
 		t.Error("файл открылся")
@@ -406,5 +413,114 @@ func TestGraphDrag(t *testing.T) {
 	lv.calm()
 	if g.press.on || math.Abs(long()-wasLong) > wasLong/5 {
 		t.Error("за окном", long(), wasLong)
+	}
+}
+
+// Две темы с подтемами, мостик между ними и лишние связи.
+func topicGraph() ([]string, [][2]int32) {
+	var paths []string
+	var edges [][2]int32
+	add := func(from int32) int32 {
+		x := int32(len(paths))
+		paths = append(paths, fmt.Sprintf("%d.md", x))
+		if from >= 0 {
+			edges = append(edges, [2]int32{from, x})
+		}
+		return x
+	}
+	for range 2 {
+		top := add(-1)
+		for range 3 {
+			sub := add(top)
+			for range 4 {
+				add(sub)
+			}
+			edges = append(edges, [2]int32{sub + 1, sub + 2}) // листья знают друг друга
+		}
+	}
+	return paths, append(edges, [2]int32{0, 16}, [2]int32{3, 20}, [2]int32{8, 25})
+}
+
+// Ветви: всё связанное остаётся связанным, лишних нет, и они — от темы к подтемам, а
+// не случайные связи между листьями; те же связи — те же ветви.
+func TestGraphBranches(t *testing.T) {
+	paths, edges := topicGraph()
+	branch, group := graphBranches(len(paths), edges)
+	n := 0
+	for i, e := range edges {
+		n += btoi(branch[i])
+		leaf := func(x int32) bool { return x%16 != 0 && (x%16)%5 != 1 }
+		if leaf(e[0]) && leaf(e[1]) && branch[i] {
+			t.Error("ветвь между листьями", e)
+		}
+	}
+	if n != len(paths)-1 || !branch[slices.Index(edges, [2]int32{0, 16})] {
+		t.Error("ветвей", n, "из", len(paths)-1)
+	}
+	if group[1] != group[4] || group[1] == group[6] || group[20] != group[17] {
+		t.Error(group)
+	}
+	for range 5 {
+		if b, g := graphBranches(len(paths), edges); !slices.Equal(b, branch) || !slices.Equal(g, group) {
+			t.Fatal("каждый раз по-разному")
+		}
+	}
+	if b, g := graphBranches(3, nil); len(b) != 0 || len(g) != 3 {
+		t.Error(b, g)
+	}
+}
+
+// Ветви не пересекаются, пути не спутаны: ни сразу, ни когда граф улёгся.
+func TestGraphUntangled(t *testing.T) {
+	paths, edges := topicGraph()
+	d := dataOf(paths, edges)
+	s := newGraphSim(d, nil)
+	side := func(a, b, c vec) bool { return (b.x-a.x)*(c.y-a.y) > (b.y-a.y)*(c.x-a.x) }
+	check := func(when string) {
+		for i, e := range edges {
+			for j, f := range edges[:i] {
+				if !d.branch[i] || !d.branch[j] || e[0] == f[0] || e[0] == f[1] || e[1] == f[0] || e[1] == f[1] {
+					continue
+				}
+				a, b, x, y := s.pos[e[0]], s.pos[e[1]], s.pos[f[0]], s.pos[f[1]]
+				if side(a, b, x) != side(a, b, y) && side(x, y, a) != side(x, y, b) {
+					t.Error(when, "пересекаются", e, f)
+				}
+			}
+		}
+	}
+	check("сразу")
+	for !s.done() {
+		s.step()
+	}
+	check("улёгся")
+}
+
+// На глазах ничто не летит быстрее graphFast, а тронутый граф не срывается с места.
+func TestGraphCalmMoves(t *testing.T) {
+	d := dataOf(randomGraph(150))
+	s := newGraphSim(d, nil)
+	for !s.done() {
+		s.step()
+	}
+	rest := slices.Clone(s.pos)
+	s.heat()
+	for !s.done() {
+		s.step()
+	}
+	for i, p := range s.pos {
+		if m := math.Hypot(p.x-rest[i].x, p.y-rest[i].y); m > LinkLen/4 {
+			t.Error("сорвалась с места", d.paths[i], m)
+		}
+	}
+	s.held, s.at = 0, vec{-2000, 0}
+	s.heat()
+	for !s.done() {
+		if s.step(); s.speed > graphFast+1e-9 {
+			t.Fatal("слишком быстро", s.speed)
+		}
+	}
+	if m := math.Hypot(s.pos[1].x-rest[1].x, s.pos[1].y-rest[1].y); m < LinkLen {
+		t.Error("связанная не потянулась", m)
 	}
 }
