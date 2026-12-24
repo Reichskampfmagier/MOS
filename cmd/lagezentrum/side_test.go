@@ -75,23 +75,26 @@ func shownFields(m model) string {
 }
 
 func TestSideView(t *testing.T) {
-	m := withMenu(t, 130, 26)
+	m := withMenu(t, 130, 30)
 	want := strings.Trim(`
 ›▾ views
      ● all
      + add
+ ▸ filter                none
  ▾ sort
      1 name             a → z
      + add
- ▸ columns             8 / 10`, "\n")
+ ▸ columns             8 / 10
+ ▸ source               Книги`, "\n")
 	if got := menuText(m); got != want {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
 	}
 	m = tkeys(t, row(t, m, "columns"), "right down down down right")
 	m = tkeys(t, row(t, m, "c:статус"), "enter right")
-	m = tkeys(t, row(t, m, "sort"), "left up up up up left")
+	m = tkeys(t, row(t, m, "sort"), "left up up up up up left")
 	want = strings.Trim(`
 ›▸ views                  all
+ ▸ filter                none
  ▸ sort                  name
  ▾ columns
    ▸ ● name
@@ -112,7 +115,8 @@ func TestSideView(t *testing.T) {
    ▸ ● folder
    ▸ ○ created
    ▸ ○ changed
-     + add`, "\n")
+     + add
+ ▸ source               Книги`, "\n")
 	if got := menuText(m); got != want {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
 	}
@@ -441,7 +445,7 @@ func TestSideMouse(t *testing.T) {
 		t.Fatal("вид из списка")
 	}
 	m = drive(t, m, tea.MouseMotionMsg{X: m.layout().sideX + 5, Y: y("v:all") + 2})
-	if m.shownTable().side.cur != "sort" {
+	if m.shownTable().side.cur != "filter" {
 		t.Fatal("курсор не идёт за мышью:", m.shownTable().side.cur)
 	}
 	// Поле открыто, щёлкнули по таблице — оно закрылось.

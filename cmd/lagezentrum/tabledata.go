@@ -27,6 +27,7 @@ type tableReadMsg struct {
 	text       string // файл как есть: не изменился — не разбирается заново
 	db         database.Database
 	notes      []database.Note
+	gone       map[string]bool // источники, папки которых нет
 	err        error
 }
 
@@ -87,8 +88,13 @@ func readTable(base, path string, cache *noteCache, watch *treeWatch) tea.Cmd {
 				}
 			}
 		}
+		msg.gone = map[string]bool{}
 		for _, s := range msg.db.Sources {
-			visit(strings.TrimPrefix(s.Folder, database.Root))
+			dir := strings.TrimPrefix(s.Folder, database.Root)
+			if st, err := os.Stat(filepath.Join(base, dir)); err != nil || !st.IsDir() {
+				msg.gone[s.Folder] = true
+			}
+			visit(dir)
 		}
 		watch.set(dirs)
 		slices.Sort(files)
@@ -185,6 +191,9 @@ func (m model) tableRead(msg tableReadMsg) (model, tea.Cmd) {
 	}
 	m.load.busy = false
 	if t := m.tables[msg.path]; t != nil {
+		if t.pending == 0 && t.edits == m.load.edits {
+			t.gone = msg.gone
+		}
 		switch {
 		case t.pending > 0: // на экране уже новее, чем на диске: прочитаем, когда запишется (tableDone)
 		case t.edits != m.load.edits:

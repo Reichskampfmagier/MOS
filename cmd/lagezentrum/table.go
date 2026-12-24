@@ -25,6 +25,7 @@ type table struct {
 	text  string
 	db    database.Database
 	notes []database.Note
+	gone  map[string]bool // источники, папки которых нет
 	view  int
 	name  string // имя вида: номера сдвигаются
 

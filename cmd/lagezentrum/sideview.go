@@ -46,10 +46,15 @@ func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool
 		s = st.Header
 	case r.dim:
 		s = st.Dim
-	case r.kind != rowColumn && r.kind != rowView:
+	case r.kind != rowColumn && r.kind != rowView && r.kind != rowSource:
 		s = st.Row
 	}
 	in := t.side.input
+	here := in != nil && in.at == r.key
+	if here && in.prefix != "" { // введённая часть — вместо прежнего
+		r.text, r.value, r.parts = in.prefix, "", [3]string{}
+		s = st.Row
+	}
 	if in != nil && r.kind == rowItem && r.item == in.sel {
 		cursor = true
 	}
@@ -78,10 +83,11 @@ func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool
 		}
 		return pad(b[:0]+strings.Repeat(" ", max(r.pad-1, 0))+chip, w)
 	}
-	if in != nil && in.typing && in.at == r.key { // поле — на месте имени или значения
-		if r.kind == rowWidth {
-			b += s.Render(r.text + "  ")
-			used += ansi.StringWidth(r.text) + 2
+	if here && in.typing { // поле — на месте имени или значения
+		if in.prefix != "" {
+			p := ansi.Truncate(safeName(r.text), max(w-used-SideFieldMin, 1), "…") + "  "
+			b += s.Render(p)
+			used += ansi.StringWidth(p)
 		}
 		used--
 		b = ansi.Truncate(b, used, "")
@@ -104,7 +110,31 @@ func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool
 		right, rw = vs.Render(v), ansi.StringWidth(v)
 	}
 	room := max(w-used-rw-1-btoi(rw > 0), 0)
-	name := ansi.Truncate(safeName(r.text), room, "…")
+	if r.kind == rowRule && r.parts[0] != "" {
+		return pad(b+ruleLine(st, s, r, room, cursor)+s.Render(strings.Repeat(" ", btoi(rw > 0)))+right+s.Render(" "), w)
+	}
+	name := safeName(r.text)
+	if n := ansi.StringWidth(name); r.kind == rowSource && n > room { // у пути важнее конец
+		name = ansi.TruncateLeft(name, n-room+1, "…")
+	}
+	name = ansi.Truncate(name, room, "…")
 	b += s.Render(name + strings.Repeat(" ", max(w-used-rw-1-ansi.StringWidth(name), 0)))
 	return pad(b+right+s.Render(" "), w)
 }
+
+// ruleLine — условие шириной w; сравнение — тусклее поля и значения.
+func ruleLine(st theme.Styles, s lipgloss.Style, r sideRow, w int, cursor bool) string {
+	op := s
+	if !cursor {
+		op = st.Dim
+	}
+	line := s.Render(safeName(r.parts[0])+" ") + op.Render(r.parts[1])
+	if v := safeName(r.parts[2]); v != "" {
+		line += s.Render(" " + v)
+	}
+	line = ansi.Truncate(line, w, "…")
+	return line + s.Render(strings.Repeat(" ", max(w-lipgloss.Width(line), 0)))
+}
+
+// SideFieldMin — столько места остаётся полю за уже введённой частью условия.
+const SideFieldMin = 12

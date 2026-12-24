@@ -23,6 +23,8 @@ import (
 //	▾ columns           столбцы базы и сведения о файле
 //	  ▸ ● rating
 //
+// Разделы filter и source — siderules.go.
+//
 // Каждое изменение сразу видно в таблице, история отмены у них общая. Выбирают
 // из списка под своей строкой, вводят — прямо в ней: это sideInput. Вид —
 // sideview.go, место на экране — layout.go.
@@ -73,7 +75,7 @@ func (m model) remember(t *table) tea.Cmd {
 		return nil
 	}
 	s := savedTable{View: t.name}
-	for _, k := range []string{sideViews, sideSort, sideColumns} {
+	for _, k := range []string{sideViews, sideFilter, sideSort, sideColumns, sideSource} {
 		if t.side.open[k] {
 			s.Open = append(s.Open, k)
 		}
@@ -97,9 +99,13 @@ const (
 	rowKind // у столбца: вид, ширина, вариант
 	rowWidth
 	rowOption
-	rowAdd  // «+ add»; name — раздел
-	rowItem // пункт открытого списка
-	rowAsk  // вопрос над ним
+	rowRule     // условие
+	rowGroup    // группа условий
+	rowSource   // папка-источник
+	rowNewFiles // где создавать заметки
+	rowAdd      // «+ add»; name — раздел
+	rowItem     // пункт открытого списка
+	rowAsk      // вопрос над ним
 )
 
 // sideRow — строка меню.
@@ -118,6 +124,10 @@ type sideRow struct {
 	value string // справа
 	dim   bool
 	item  int // номер пункта
+
+	where ruleAt // условие или группа, куда добавляет «+ add»
+	rule  database.Rule
+	parts [3]string // условие по частям
 }
 
 // sideRows — строки меню вместе с открытым списком. В read строк «+ add» нет.
@@ -164,6 +174,12 @@ func (t *table) sideRows(write bool) []sideRow {
 		}
 		plus(sideViews, "", 1, 5)
 	}
+	if section(sideFilter, countOf(database.CountRules(v.Filter), "rule")) {
+		t.ruleRows(add, ruleAt{}, v.Filter, 1, 5, write)
+		if write {
+			add(sideRow{kind: rowAdd, key: "+" + ruleAt{}.key(), name: sideRules, depth: 1, pad: 5, text: "+ add", dim: true})
+		}
+	}
 	var by []string
 	for _, l := range v.Sort {
 		by = append(by, fieldTitle(l.Field))
@@ -175,9 +191,6 @@ func (t *table) sideRows(write bool) []sideRow {
 		plus(sideSort, "", 1, 5)
 	}
 	fields := t.db.Fields(t.view)
-	if !section(sideColumns, fmt.Sprintf("%d / %d", len(t.fields)+1, len(fields)+1)) {
-		return rows
-	}
 	column := func(name string, shown bool, width int) {
 		key := "c:" + name
 		open := t.side.open[key]
@@ -205,11 +218,16 @@ func (t *table) sideRows(write bool) []sideRow {
 			plus(sideOptions, name, 2, 7)
 		}
 	}
-	column(database.FileName, true, v.NameWidth)
-	for _, f := range fields {
-		column(f.Name, !f.Hidden, f.Width)
+	if section(sideColumns, fmt.Sprintf("%d / %d", len(t.fields)+1, len(fields)+1)) {
+		column(database.FileName, true, v.NameWidth)
+		for _, f := range fields {
+			column(f.Name, !f.Hidden, f.Width)
+		}
+		plus(sideColumns, "", 1, 5)
 	}
-	plus(sideColumns, "", 1, 5)
+	if section(sideSource, t.sourcesTotal()) {
+		t.sourceRows(add, write)
+	}
 	return rows
 }
 
@@ -375,6 +393,10 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 
 // sideFold — раскрыть строку или свернуть.
 func (m model) sideFold(t *table, key string, open bool) (model, tea.Cmd) {
+	if strings.HasPrefix(key, "f:") { // группа условий: раскрыта, пока не свернули
+		t.side.open["!"+key] = !open
+		return m, nil
+	}
 	t.side.open[key] = open
 	return m, m.remember(t)
 }
@@ -382,15 +404,24 @@ func (m model) sideFold(t *table, key string, open bool) (model, tea.Cmd) {
 // sideEnter — главное действие строки.
 func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
 	switch r.kind {
-	case rowSection:
+	case rowSection, rowSource:
 		return m.sideFold(t, r.key, !r.open)
 	case rowView:
 		return m.showView(t, r.name)
 	}
 	if !m.set.Write {
+		if r.fold {
+			return m.sideFold(t, r.key, !r.open)
+		}
 		return m, nil
 	}
 	switch r.kind {
+	case rowRule:
+		return m.askRule(t, r.key, r.where.folder, r.rule, func(m model, to database.Rule) (model, tea.Cmd) { return m.setRule(t, r, to) })
+	case rowGroup:
+		return m.changeGroup(t, r)
+	case rowNewFiles:
+		return m.changeNewFiles(t, r)
 	case rowLevel:
 		down := false
 		for _, l := range t.db.Views[t.view].Sort {
@@ -463,6 +494,10 @@ func (m model) sideMove(t *table, r sideRow, d int) (model, tea.Cmd) {
 		if r.name != database.FileName { // имя всегда первое
 			return m.viewDo(t, func(db *database.Database, i int) error { return db.MoveField(i, r.name, d) })
 		}
+	case rowRule, rowGroup:
+		return m.moveRule(t, r, d)
+	case rowSource:
+		return m.baseDo(t, func(db *database.Database) error { return db.MoveSource(r.name, d) })
 	case rowOption:
 		return m.baseDo(t, func(db *database.Database) error { return db.MoveOption(r.col, r.name, d) })
 	}
@@ -476,7 +511,7 @@ func (m model) sideAsk(t *table, r sideRow) (model, tea.Cmd) {
 	switch {
 	case r.kind == rowView && len(t.db.Views) == 1:
 		m.err = "the only view"
-	case r.kind == rowView, r.kind == rowLevel, r.kind == rowOption:
+	case r.kind == rowView, r.kind == rowLevel, r.kind == rowOption, r.kind == rowRule, r.kind == rowGroup, r.kind == rowSource:
 		t.side.ask = true
 	case r.kind == rowColumn && !strings.HasPrefix(r.name, database.FilePrefix):
 		notes := t.db.NotesWith(r.name, t.notes)
@@ -507,6 +542,10 @@ func (m model) sideDelete(t *table, r sideRow) (model, tea.Cmd) {
 		return m, tea.Batch(cmd, m.remember(t))
 	case rowLevel:
 		return m.viewDo(t, func(db *database.Database, i int) error { return db.RemoveLevel(i, r.name) })
+	case rowRule, rowGroup:
+		return m.removeRule(t, r)
+	case rowSource:
+		return m.baseDo(t, func(db *database.Database) error { return db.RemoveSource(r.name) })
 	case rowOption:
 		return m.baseDo(t, func(db *database.Database) error { return db.RemoveOption(r.col, r.name) })
 	case rowColumn:
@@ -557,11 +596,14 @@ func (it sideItem) text() string {
 type sideInput struct {
 	at     string
 	ask    string // вопрос над списком
+	prefix string // что в строке уже введено
 	typing bool   // есть поле
 	field  cellField
 	list   []sideItem
 	sel    int    // -1 — не выбрано: Enter берёт набранное
 	back   string // где был курсор: Esc вернёт
+
+	folders func(list []string) // пришли папки базы знаний: в список
 
 	// done — Enter; false — не подошло, ввод остаётся открытым.
 	done func(m model, text, pick string) (model, tea.Cmd, bool)
@@ -667,10 +709,13 @@ func (m model) sideInputKey(t *table, msg tea.KeyPressMsg, k string) (model, tea
 }
 
 // typed — новый текст в поле: в списке снова ничего не выбрано, а где брать можно
-// только из него — выбран первый.
+// только из него — выбран тот, что набран целиком, или первый.
 func (in *sideInput) typed(text []rune) {
 	in.field.text = text
-	in.sel = min(in.sel, 0)
+	if in.sel >= 0 {
+		typed := strings.TrimSpace(string(text))
+		in.sel = max(slices.IndexFunc(in.items(), func(it sideItem) bool { return strings.EqualFold(it.text(), typed) }), 0)
+	}
 }
 
 // sideDone — выбрано: пункт i либо, если он -1, набранное.
@@ -685,6 +730,14 @@ func (m model) sideDone(t *table, in *sideInput, i int) (model, tea.Cmd) {
 		t.side.close()
 	}
 	return m, tea.Batch(cmd, m.startTick())
+}
+
+// sideFolders — папки прочитаны: в список поля, если оно ещё открыто.
+func (m model) sideFolders(msg sideFoldersMsg) model {
+	if t := m.shownTable(); t != nil && t.side.input == msg.in {
+		msg.in.folders(msg.list)
+	}
+	return m
 }
 
 // sidePasteMsg — вставить text в поле in.
@@ -728,6 +781,8 @@ func askNotes(what, at string, notes []string, do func(m model, notes []string) 
 func (m model) sideRename(t *table, r sideRow) (model, tea.Cmd) {
 	in := &sideInput{at: r.key, typing: true, field: cellField{was: r.name}, sel: -1}
 	switch {
+	case r.kind == rowSource:
+		return m.changeSource(t, r)
 	case r.kind == rowView:
 		in.done = func(m model, name, _ string) (model, tea.Cmd, bool) {
 			if name == "" || name == r.name {
@@ -780,7 +835,7 @@ func (m model) sideWidth(t *table, r sideRow) (model, tea.Cmd) {
 	if was == "auto" {
 		was = ""
 	}
-	in := &sideInput{at: r.key, typing: true, field: cellField{was: was}, sel: -1}
+	in := &sideInput{at: r.key, prefix: r.text, typing: true, field: cellField{was: was}, sel: -1}
 	in.done = func(m model, text, _ string) (model, tea.Cmd, bool) {
 		w := 0
 		if text != "" && text != "auto" {
@@ -827,6 +882,16 @@ func (m model) sideKinds(t *table, r sideRow) (model, tea.Cmd) {
 // раздел строки r.
 func (m model) sideAdd(t *table, r sideRow) (model, tea.Cmd) {
 	where, col := sideColumns, ""
+	switch {
+	case r.kind == rowRule:
+		return m.addRule(t, r.where.group())
+	case r.kind == rowGroup, r.kind == rowAdd && r.name == sideRules:
+		return m.addRule(t, r.where)
+	case r.kind == rowSection && r.name == sideFilter:
+		return m.addRule(t, ruleAt{})
+	case r.kind == rowSource, r.kind == rowNewFiles, r.name == sideSource && (r.kind == rowSection || r.kind == rowAdd):
+		return m.addSource(t)
+	}
 	switch r.kind {
 	case rowSection:
 		where = r.name
@@ -952,7 +1017,8 @@ func (m model) sideAt(t *table, x, y int) (r sideRow, i int, ok bool) {
 	return rows[i], i, true
 }
 
-// sideClick — щелчок в меню: как Enter; по треугольнику столбца — раскрыть.
+// sideClick — щелчок в меню: как Enter; по треугольнику столбца или группы —
+// раскрыть.
 func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 	t := m.shownTable()
 	if t == nil {
@@ -964,7 +1030,7 @@ func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	t.side.moveTo(t.sideRows(m.set.Write), i)
-	if x := ms.X - m.layout().sideX - r.pad; r.kind == rowColumn && x >= 0 && x < 2 {
+	if x := ms.X - m.layout().sideX - r.pad; (r.kind == rowColumn || r.kind == rowGroup) && x >= 0 && x < 2 {
 		return m.sideFold(t, r.key, !r.open)
 	}
 	return m.sideEnter(t, r)
@@ -1030,7 +1096,7 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 			h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"})
 		}
 		do := "save"
-		if !in.typing {
+		if !in.typing || in.sel >= 0 {
 			do = "pick"
 		}
 		return append(h, theme.KeyHint{Key: "enter", Do: do}, theme.KeyHint{Key: "esc", Do: "cancel"}), true
@@ -1043,8 +1109,8 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		return nil, false
 	}
 	r := rows[s.index(rows)]
-	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowAdd: "add"}[r.kind]
-	if do != "" && (m.set.Write || r.kind <= rowView) {
+	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowAdd: "add"}[r.kind]
+	if do != "" && (m.set.Write || r.kind <= rowView || r.kind == rowSource) {
 		h = append(h, theme.KeyHint{Key: "enter", Do: do})
 	}
 	if m.set.Write {
@@ -1052,8 +1118,10 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		own := !strings.HasPrefix(r.name, database.FilePrefix)
 		if r.kind == rowView || r.kind == rowColumn && own {
 			h = append(h, theme.KeyHint{Key: "ctrl+n", Do: "rename"})
+		} else if r.kind == rowSource {
+			h = append(h, theme.KeyHint{Key: "ctrl+n", Do: "change"})
 		}
-		if r.kind == rowView || r.kind == rowLevel || r.kind == rowOption || r.kind == rowColumn {
+		if r.kind == rowView || r.kind == rowLevel || r.kind == rowOption || r.kind == rowColumn || r.kind == rowRule || r.kind == rowGroup || r.kind == rowSource {
 			if own || r.kind == rowLevel {
 				h = append(h, theme.KeyHint{Key: "alt+x", Do: "delete"})
 			}

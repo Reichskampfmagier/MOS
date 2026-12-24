@@ -24,6 +24,9 @@ func fieldTitle(name string) string {
 	return safeName(strings.TrimPrefix(name, database.FilePrefix))
 }
 
+// checkGlyph — галочка: ● или ○.
+func checkGlyph(v string) string { return theme.Glyph(onOff(v == "true")) }
+
 // cell — текст ячейки; odd — значение не подходит виду столбца или не понято:
 // оно тусклое.
 func (t *table) cell(r database.Row, col int) (text string, odd bool) {
@@ -38,9 +41,9 @@ func (t *table) cell(r database.Row, col int) (text string, odd bool) {
 	case kind == database.Check:
 		switch {
 		case v.Empty() || v[0] == "false":
-			return theme.Glyph(theme.Inactive), true
+			return checkGlyph("false"), true
 		case v[0] == "true":
-			return theme.Glyph(theme.Active), false
+			return checkGlyph("true"), false
 		}
 	case v.Empty():
 		return "", false

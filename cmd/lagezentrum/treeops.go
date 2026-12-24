@@ -506,6 +506,9 @@ func doOp(base string, v *nvim.Nvim, op opFunc) treeOpMsg {
 	}
 	r, steps, moves, gone := op(base)
 	r.moves, r.gone, r.steps, r.at = moves, gone, steps, time.Now()
+	if err := followDatabases(base, moves); err != nil && r.err == nil { // follow.go
+		r.err = err
+	}
 	left := slices.Clone(gone) // откуда ушли: пустая папка-спутник удаляется сама
 	for _, mv := range moves {
 		left = append(left, mv[0])
@@ -629,6 +632,11 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 		dirs = append(dirs, d)
 	}
 	cmds := []tea.Cmd{readTree(m.base, dirs...), m.saveTree()}
+	if len(msg.moves) > 0 && m.table() != "" { // источники могли переехать
+		var read tea.Cmd
+		m, read = m.readShown()
+		cmds = append(cmds, read)
+	}
 	if msg.open != "" && m.ed != nil && !m.nvimDown {
 		m = m.openFile(msg.open) // в текущей вкладке (tabs.go)
 		m.focus = focusEditor

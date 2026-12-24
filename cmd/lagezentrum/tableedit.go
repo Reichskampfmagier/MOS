@@ -258,6 +258,10 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 		var made tableAction
 		switch {
 		case o.back || o.again:
+			if len(last.steps) == 0 {
+				dbFiles.Lock()
+				defer dbFiles.Unlock()
+			}
 			r, made = last.revert(base, v)
 			if r.err == nil || errors.As(r.err, &partly{}) || errors.Is(r.err, errChanged) || errors.Is(r.err, errNothingToUndo) { // это уже не отменить никогда
 				*from = (*from)[:len(*from)-1]
@@ -267,6 +271,8 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 			r.err = r.files.err
 			made = tableAction{steps: r.files.steps, at: r.files.at}
 		default:
+			dbFiles.Lock()
+			defer dbFiles.Unlock()
 			made.edits, r.err = o.write(base, path, v)
 			made.many, made.view = len(o.notes) > 0, o.view
 		}
@@ -735,6 +741,9 @@ func (t *table) follow(moves [][2]string) {
 	t.notes = slices.Clone(t.notes)
 	for i := range t.notes {
 		t.notes[i].Path = movedPath(t.notes[i].Path, moves)
+	}
+	if db := t.db.Clone(); db.Follow(moves) { // в файле — то же самое (follow.go)
+		t.db = db
 	}
 	t.key = movedPath(t.key, moves)
 	for i := range t.keep {

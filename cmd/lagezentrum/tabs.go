@@ -305,7 +305,9 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 		}
 	}
 	for _, t := range m.tables {
-		t.follow(moves)
+		if t.follow(moves); t.ready && t.err == "" && len(moves) > 0 {
+			t.build()
+		}
 		m.jobs.add(func() { t.log.follow(moves) })
 	}
 	for p := range m.conflicts {

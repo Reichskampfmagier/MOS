@@ -275,6 +275,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.tableDone(msg) // tableedit.go
 	case tablePasteMsg:
 		return m.tablePaste(msg) // tablefield.go
+	case sideFoldersMsg:
+		return m.sideFolders(msg), nil // side.go
 	case sidePasteMsg:
 		return m.sidePaste(msg) // side.go
 	case tableChangedMsg:
