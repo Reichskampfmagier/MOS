@@ -720,24 +720,28 @@ func gpus() []string {
 	return rows
 }
 
-// discreteGPUs — классы дискретных карт для миниатюры: встроенные в
-// процессор не считаются (решение автора). Одинаковые на рисунке — один
-// раз. Класс — по дефолтному потреблению (gpuWatts → gpuSizeOf).
+// discreteGPUs — классы дискретных карт для миниатюры: по одной на каждую
+// карту, и на одинаковые тоже (решение автора). Класс — по дефолтному
+// потреблению (gpuWatts → gpuSizeOf).
 func discreteGPUs() []gpuSize {
-	seen := map[string]bool{}
-	var cards []gpuCard
-	for _, c := range gpuCards() {
-		if seen[c.name] || integrated(c.path) {
-			continue
-		}
-		seen[c.name] = true
-		cards = append(cards, c)
-	}
+	cards := discrete(gpuCards())
 	watts := gpuWatts(cards)
 	var out []gpuSize
 	for _, c := range cards {
 		w, ok := watts[pciBus(c.pci)]
 		out = append(out, gpuSizeOf(w, ok))
+	}
+	return out
+}
+
+// discrete — карты без встроенных в процессор: те на рисунке — не карта, а
+// подпись у процессора (integratedGPUs).
+func discrete(cards []gpuCard) []gpuCard {
+	var out []gpuCard
+	for _, c := range cards {
+		if !integrated(c.path) {
+			out = append(out, c)
+		}
 	}
 	return out
 }

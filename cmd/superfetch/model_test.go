@@ -289,6 +289,31 @@ func TestHardwareBlocks(t *testing.T) {
 	}
 }
 
+// TestTwinGPUs — две одинаковые видеокарты на рисунке — две (решение
+// автора), а в тексте — «2x …». Встроенная среди них не считается.
+func TestTwinGPUs(t *testing.T) {
+	bridge := filepath.Join(t.TempDir(), "pci0000:00")
+	card := func(path ...string) gpuCard {
+		dir := filepath.Join(append([]string{bridge}, path...)...)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return gpuCard{name: "GeForce RTX 4070 · nvidia", path: dir, pci: filepath.Base(dir)}
+	}
+	cards := []gpuCard{
+		card("0000:00:02.0"),
+		card("0000:00:01.0", "0000:01:00.0"),
+		card("0000:00:03.0", "0000:02:00.0"),
+	}
+	got := discrete(cards)
+	if len(got) != 2 || got[0].pci != "0000:01:00.0" || got[1].pci != "0000:02:00.0" {
+		t.Errorf("дискретные: %v, нужно две карты за портами", got)
+	}
+	if rows := entries("gpu", []string{got[0].name, got[1].name}); len(rows) != 1 || rows[0].val != "2x "+cards[0].name {
+		t.Errorf("текст: %v, нужно одну строку «2x …»", rows)
+	}
+}
+
 // TestIntegratedGPU — миниатюра не рисует видеокарту, встроенную в
 // процессор (решение автора): устройство прямо под host-мостом считается
 // встроенным, за PCIe-портом — нет. Пути — как в sysfs: …/pci0000:00/
