@@ -73,7 +73,14 @@ Scope {
 	property bool chose: false   // выбирали стрелками или мышью
 
 	// press — нажали win+space: меню — если продержат holdMs.
+	// Раскладки ещё не известны (layouttool не ответил) — сразу следующая:
+	// win+space должно работать и без меню.
 	function press() {
+		if (layouts.length === 0) {
+			I3.dispatch("input type:keyboard xkb_switch_layout next")
+			data.running = true
+			return
+		}
 		if (open || layouts.length < 2)
 			return
 		pressedAt = Date.now()
@@ -138,6 +145,14 @@ Scope {
 		function onMods(depressed) {
 			if (menu.open && menu.grabbing && depressed === 0)
 				menu.finish(true) // модификаторов не осталось — win отпущен
+		}
+		// Помощник упал при открытом меню: об отпускании win он уже не
+		// скажет — клавиатуру берёт окно меню, как без помощника.
+		function onLost() {
+			if (!menu.open || !menu.grabbing)
+				return
+			menu.grabbing = false
+			I3.dispatch("mode default")
 		}
 	}
 
@@ -210,6 +225,19 @@ Scope {
 					console.warn("layouttool --menu-data:", e)
 				}
 			}
+		}
+	}
+
+	// Не ответил (sway ещё не готов, утилита обновляется) — спросить ещё, всё
+	// реже: через 1, 2, 4… секунды, потом раз в минуту.
+	Timer {
+		property int tries: 0
+		interval: Math.min(1000 * Math.pow(2, tries), 60000)
+		repeat: true
+		running: menu.layouts.length === 0
+		onTriggered: {
+			tries++
+			data.running = true
 		}
 	}
 

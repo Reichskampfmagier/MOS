@@ -115,7 +115,7 @@ func (m model) render() string {
 	} else {
 		add(indent + st.Hint.Render(bar))
 	}
-	return strings.Join(out, "\n") + theme.Gap() // окно чуть выше низа терминала
+	return strings.Join(out, "\n") + theme.GapIn(m.height, len(out)) // окно чуть выше низа терминала
 }
 
 // listLines — свои раскладки; у строки с вопросом — «remove?».
@@ -131,7 +131,7 @@ func (m model) listLines(st theme.Styles, w, lw int) []string {
 		}
 		if m.ask == i {
 			// Вопрос — у строки, справа; строка короче, чтобы он влез.
-			q := " " + m.st.Chip(theme.Error, "remove?")
+			q := " " + m.st.Chip(theme.Alert, "remove?")
 			r := layouts.Row(st, l, state, lw, w-lipgloss.Width(q), i == m.cursor)
 			out[i] = r + q
 			continue
@@ -188,6 +188,5 @@ func hintLine(st theme.Styles, hints []theme.KeyHint) string {
 	return b.String()
 }
 
-// canAdd — можно ли добавить раскладку: на круговом меню мест не больше
-// MaxRadial.
-func (m model) canAdd() bool { return !m.radial || len(m.ls) < MaxRadial }
+// canAdd — можно ли добавить раскладку: больше MaxLayouts клавиатура не держит.
+func (m model) canAdd() bool { return len(m.ls) < MaxLayouts }

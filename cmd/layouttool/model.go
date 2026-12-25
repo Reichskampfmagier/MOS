@@ -21,10 +21,16 @@ type (
 	}
 	// appliedMsg — команда sway выполнена (k — раскладки после неё).
 	appliedMsg struct {
-		prev []layout // список до изменения: вернуть, если sway отказал
+		undo *undo // не nil — ничего не изменилось: вернуть, как было
 		err  error
 		k    swayKeyboard
 		kerr error
+	}
+	// undo — что было до изменения, от которого отказался sway.
+	undo struct {
+		ls     []layout
+		cursor int
+		radial bool
 	}
 	pulseMsg time.Time
 )
@@ -34,6 +40,7 @@ type model struct {
 	ls  []layout // свои раскладки, по порядку
 	// active — какая из ls включена; -1 — неизвестно.
 	active int
+	names  []string // те же раскладки, как их называет sway
 
 	cursor  int             // -1 — строка radial menu, иначе номер раскладки
 	radial  bool            // смена раскладки круговым меню
@@ -47,6 +54,7 @@ type model struct {
 
 	st       theme.Styles
 	width    int
+	height   int
 	now      time.Time
 	ticking  bool
 	help     bool // h зажата
@@ -77,7 +85,7 @@ func newModel(cat, ls []layout, k swayKeyboard, radial, infield bool, events <-c
 // sync берёт у sway, какая раскладка включена. Если раскладок у sway
 // столько же, сколько в списке, номер совпадает с нашим.
 func (m *model) sync(k swayKeyboard) {
-	m.active = -1
+	m.active, m.names = -1, k.Names
 	if len(k.Names) == len(m.ls) && k.Active >= 0 && k.Active < len(m.ls) {
 		m.active = k.Active
 	}
@@ -125,7 +133,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.st = theme.ForBackground(msg.Color)
 
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()
@@ -139,18 +147,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, pulse()
 
 	case kbdMsg:
-		if !m.busy { // пока идёт своя команда, промежуточные раскладки не в счёт
+		// Пока идёт своя команда, промежуточные раскладки не в счёт; с другими
+		// именами — не та клавиатура (экранная, удалённый доступ).
+		if !m.busy && slices.Equal(msg.k.Names, m.names) {
 			m.sync(msg.k)
 		}
 		return m, wait(msg.ch)
 
 	case appliedMsg:
 		m.busy = false
+		if u := msg.undo; u != nil {
+			m.ls, m.cursor, m.radial = u.ls, u.cursor, u.radial
+		}
 		if msg.err != nil {
-			if msg.prev != nil {
-				m.ls = msg.prev
-				m.cursor = min(m.cursor, len(m.ls)-1)
-			}
 			m.status, m.isErr = msg.err.Error(), true
 		}
 		if msg.kerr == nil {
@@ -160,6 +169,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyReleaseMsg:
 		if m.help && m.releases && theme.Key(tea.KeyPressMsg(msg)) == "h" {
 			m.help = false
+		}
+
+	case tea.PasteMsg:
+		if m.add != nil {
+			m.status, m.isErr = "", false
+			if !m.add.Paste(msg.Content) {
+				m.status, m.isErr = "too long", true
+			}
 		}
 
 	case tea.KeyPressMsg:
@@ -173,13 +190,13 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if k == "ctrl+c" {
 		return m.exit()
 	}
+	m.status, m.isErr = "", false
 	if m.add != nil {
 		return m.pickKey(msg, k)
 	}
 	if k == "backspace" {
 		k = "esc" // вне текстовых полей Backspace — то же, что Esc
 	}
-	m.status, m.isErr = "", false
 
 	// Вопрос «remove?» подтверждает только Enter; повторное X ничего не
 	// меняет, любая другая клавиша снимает вопрос.
@@ -228,7 +245,11 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		if !m.canAdd() {
-			m.status = "radial menu fits " + strconv.Itoa(MaxRadial) + " layouts"
+			m.status = strconv.Itoa(MaxLayouts) + " layouts max"
+			return m, nil
+		}
+		if !known(m.ls) {
+			m.status, m.isErr = errUnknown.Error(), true
 			return m, nil
 		}
 		if !m.busy {
@@ -246,41 +267,63 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // setRadial — включить или выключить смену раскладки круговым меню
 // и сохранить. Не сохранилось — остаётся как было.
 func (m model) setRadial(on bool) (tea.Model, tea.Cmd) {
-	if on == m.radial {
+	if on == m.radial || m.busy {
 		return m, nil
 	}
-	if on && len(m.ls) > MaxRadial {
-		m.status = "radial menu fits " + strconv.Itoa(MaxRadial) + " layouts"
+	if !known(m.ls) {
+		m.status, m.isErr = errUnknown.Error(), true
 		return m, nil
 	}
-	if m.busy {
-		return m, nil
-	}
-	if err := saveFlag(RadialFile, on); err != nil {
-		m.status, m.isErr = err.Error(), true
-		return m, nil
-	}
+	was := m.undo()
 	m.radial, m.busy = on, true
 	ls := m.ls
 	return m, tea.Batch(m.tick(), func() tea.Msg {
-		// win+space — меню или следующая раскладка: сразу в sway и в файл.
-		err := saveLayouts(ls, on)
-		if err == nil {
-			err = swaymsg(winSpace(on)...)
+		var msg appliedMsg
+		if msg.err = applyRadial(ls, on); msg.err != nil {
+			msg.undo = &was
+		} else if on {
+			msg.err = startShell()
 		}
-		if err == nil && !on {
-			swaymsg(unbindRelease) // ошибка — его и не было
-		}
-		if err == nil && on {
-			// Меню рисует графический слой: если он ещё не запущен — запустить.
-			if e := exec.Command("systemctl", "--user", "start", "--no-block", ShellUnit).Run(); e != nil {
-				err = e
-			}
-		}
-		k, kerr := readSway()
-		return appliedMsg{err: err, k: k, kerr: kerr}
+		msg.k, msg.kerr = readSway(ls)
+		return msg
 	})
 }
+
+// applyRadial — win+space открывает меню или включает следующую раскладку:
+// сначала sway, и только если он принял, — в файлы. Не вышло — всё, как было.
+func applyRadial(ls []layout, on bool) error {
+	err := bindWinSpace(on)
+	if err == nil {
+		err = saveLayouts(ls, on)
+	}
+	if err == nil {
+		if err = saveFlag(RadialFile, on); err != nil {
+			saveLayouts(ls, !on)
+		}
+	}
+	if err != nil {
+		bindWinSpace(!on)
+	}
+	return err
+}
+
+// bindWinSpace — сочетание win+space в sway сейчас, без файлов.
+func bindWinSpace(radial bool) error {
+	err := swaymsg(winSpace(radial)...)
+	if err == nil && !radial {
+		swaymsg(unbindRelease) // ошибка — его и не было
+	}
+	return err
+}
+
+// startShell — меню рисует графический слой: не запущен — запустить.
+// Переменная — для тестов.
+var startShell = func() error {
+	return exec.Command("systemctl", "--user", "start", "--no-block", ShellUnit).Run()
+}
+
+// undo — как сейчас: чтобы вернуть, если sway откажет.
+func (m model) undo() undo { return undo{m.ls, m.cursor, m.radial} }
 
 // setInfield — включить или выключить подпись раскладки прямо в поле.
 // Помощника (layouttool --indicator) запускает и останавливает quickshell,
@@ -307,8 +350,7 @@ func (m model) pickKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	next := append(slices.Clone(m.ls), l)
-	m.cursor = len(next) - 1
-	return m.apply(next)
+	return m.apply(next, len(next)-1)
 }
 
 // candidates — раскладки для добавления: каких ещё нет в списке и
@@ -326,9 +368,10 @@ func (m model) switchTo(i int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.busy = true
+	ls := m.ls
 	return m, tea.Batch(m.tick(), func() tea.Msg {
 		err := swaymsg(switchCmd(i))
-		k, kerr := readSway()
+		k, kerr := readSway(ls)
 		return appliedMsg{err: err, k: k, kerr: kerr}
 	})
 }
@@ -340,8 +383,7 @@ func (m model) remove(i int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	next := slices.Delete(slices.Clone(m.ls), i, i+1)
-	m.cursor = min(m.cursor, len(next)-1)
-	return m.apply(next)
+	return m.apply(next, min(m.cursor, len(next)-1))
 }
 
 // reorder сдвигает выбранную раскладку вверх или вниз. Порядок — это и
@@ -353,14 +395,18 @@ func (m model) reorder(dir int) (tea.Model, tea.Cmd) {
 	}
 	next := slices.Clone(m.ls)
 	next[m.cursor], next[j] = next[j], next[m.cursor]
-	m.cursor = j
-	return m.apply(next)
+	return m.apply(next, j)
 }
 
-// apply ставит новый список раскладок: сначала sway, и только если он
-// принял, — в файл. Включённой остаётся та же раскладка, если она есть.
-func (m model) apply(next []layout) (tea.Model, tea.Cmd) {
+// apply ставит новый список раскладок (выбор — на строке cursor): сначала
+// sway, и только если он принял, — в файл. Включённой остаётся та же
+// раскладка, если она есть. Пока идёт прошлая команда — ничего не меняет.
+func (m model) apply(next []layout, cursor int) (tea.Model, tea.Cmd) {
 	if m.busy {
+		return m, nil
+	}
+	if !known(next) {
+		m.status, m.isErr = errUnknown.Error(), true
 		return m, nil
 	}
 	active := 0
@@ -371,16 +417,17 @@ func (m model) apply(next []layout) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
-	prev, radial := m.ls, m.radial
-	m.ls, m.busy = next, true
+	was, wasActive := m.undo(), m.active
+	m.ls, m.cursor, m.busy = next, cursor, true
 	return m, tea.Batch(m.tick(), func() tea.Msg {
-		msg := appliedMsg{err: swaymsg(applyCmds(next, active)...)}
+		msg := appliedMsg{err: setLayouts(next, active, was.ls, wasActive)}
 		if msg.err != nil {
-			msg.prev = prev // sway не принял — ничего не изменилось
-		} else {
-			msg.err = saveLayouts(next, radial) // sway уже с новым списком: его и показываем
+			msg.undo = &was // sway не принял — ничего не изменилось
+			msg.k, msg.kerr = readSway(was.ls)
+			return msg
 		}
-		msg.k, msg.kerr = readSway()
+		msg.err = saveLayouts(next, was.radial) // sway уже с новым списком: его и показываем
+		msg.k, msg.kerr = readSway(next)
 		return msg
 	})
 }

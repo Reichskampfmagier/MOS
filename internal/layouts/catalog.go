@@ -59,8 +59,10 @@ type xkbItem struct {
 }
 
 // LoadCatalog читает каталог раскладок. Файла extras может не быть.
+// Раскладка, описанная в обоих файлах, — в списке один раз.
 func LoadCatalog() ([]Layout, error) {
 	var all []Layout
+	seen := map[string]bool{}
 	for i, f := range CatalogFiles {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -73,7 +75,12 @@ func LoadCatalog() ([]Layout, error) {
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, ls...)
+		for _, l := range ls {
+			if !seen[l.ID()] {
+				seen[l.ID()] = true
+				all = append(all, l)
+			}
+		}
 	}
 	return all, nil
 }

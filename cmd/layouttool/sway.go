@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // Раскладки ведёт sway: утилита читает их через get_inputs и меняет
@@ -18,20 +19,48 @@ type swayKeyboard struct {
 	Active int      `json:"xkb_active_layout_index"`
 }
 
-// keyboard — первая клавиатура с раскладками: настройки type:keyboard
-// у всех одни.
-func keyboard(inputs []swayKeyboard) (swayKeyboard, bool) {
-	for _, in := range inputs {
-		if in.Type == "keyboard" && len(in.Names) > 0 {
-			return in, true
+// likeness — насколько имена раскладок клавиатуры похожи на список ls: сколько
+// совпало; -1 — раскладок другое число.
+func likeness(ls []layout, names []string) int {
+	if len(ls) != len(names) {
+		return -1
+	}
+	n := 0
+	for i, l := range ls {
+		if l.Desc == names[i] {
+			n++
 		}
 	}
-	return swayKeyboard{}, false
+	return n
 }
 
-// readSway — раскладки sway сейчас: их имена и какая включена.
-func readSway() (swayKeyboard, error) {
-	out, err := exec.Command("swaymsg", "-r", "-t", "get_inputs").Output()
+// keyboard — клавиатура, по которой судить о раскладках. Настройки
+// type:keyboard у настоящих клавиатур одни, но экранная клавиатура или
+// удалённый доступ создают свою, с другим списком. Поэтому — самая похожая
+// на свой список ls, а если таких нет — та, где раскладок больше.
+func keyboard(inputs []swayKeyboard, ls []layout) (best swayKeyboard, ok bool) {
+	score := -1
+	for _, in := range inputs {
+		if in.Type != "keyboard" || len(in.Names) == 0 {
+			continue
+		}
+		s := likeness(ls, in.Names)
+		if !ok || s > score || s == score && len(in.Names) > len(best.Names) {
+			best, score, ok = in, s, true
+		}
+	}
+	return best, ok
+}
+
+// runSway запускает swaymsg; переменная — для тестов.
+var runSway = func(args ...string) ([]byte, error) {
+	return exec.Command("swaymsg", append([]string{"-r"}, args...)...).Output()
+}
+
+// readSway — раскладки sway сейчас: их имена и какая включена. ls — список,
+// который там должен быть (keyboard).
+func readSway(ls []layout) (swayKeyboard, error) {
+	out, err := runSway("-t", "get_inputs")
 	if err != nil {
 		return swayKeyboard{}, errors.New("sway is not running")
 	}
@@ -39,7 +68,7 @@ func readSway() (swayKeyboard, error) {
 	if err := json.Unmarshal(out, &inputs); err != nil {
 		return swayKeyboard{}, err
 	}
-	k, ok := keyboard(inputs)
+	k, ok := keyboard(inputs, ls)
 	if !ok {
 		return swayKeyboard{}, errors.New("no keyboard")
 	}
@@ -48,8 +77,7 @@ func readSway() (swayKeyboard, error) {
 
 // applyCmds — команды sway, ставящие список ls. Сначала вариант
 // сбрасывается: sway не примет раскладку, которой нет (например, старый
-// вариант у нового кода), и тогда не изменится ничего. Последней —
-// включить раскладку active.
+// вариант у нового кода). Последней — включить раскладку active.
 func applyCmds(ls []layout, active int) []string {
 	names := make([]string, len(ls))
 	vars := make([]string, len(ls))
@@ -69,18 +97,32 @@ func applyCmds(ls []layout, active int) []string {
 // switchCmd — команда sway, включающая раскладку номер i.
 func switchCmd(i int) string { return fmt.Sprintf("input type:keyboard xkb_switch_layout %d", i) }
 
-// swaymsg выполняет команды по одной: если одна не прошла, дальше не идём.
+// swaymsg отправляет команды sway одним запуском. Не прошла одна — sway всё
+// равно выполняет остальные: вернуть, как было, — дело того, кто звал.
 func swaymsg(cmds ...string) error {
-	for _, c := range cmds {
-		out, err := exec.Command("swaymsg", "-r", c).Output()
-		if msg := swayError(out); msg != "" {
-			return errors.New(msg)
-		}
-		if err != nil {
-			return errors.New("sway is not running")
-		}
+	out, err := runSway(strings.Join(cmds, "; "))
+	if msg := swayError(out); msg != "" {
+		return errors.New(msg)
+	}
+	if err != nil {
+		return errors.New("sway is not running")
 	}
 	return nil
+}
+
+// setLayouts ставит в sway список next с включённой active. Отказал —
+// возвращает прежний список prev с включённой was: часть команд уже
+// выполнена (варианты сброшены), и без этого до следующего входа работали
+// бы не те раскладки.
+func setLayouts(next []layout, active int, prev []layout, was int) error {
+	if !known(next) {
+		return errUnknown
+	}
+	err := swaymsg(applyCmds(next, active)...)
+	if err != nil && known(prev) {
+		swaymsg(applyCmds(prev, max(was, 0))...) // ошибка важнее та, первая
+	}
+	return err
 }
 
 // swayError — текст ошибки из ответа sway; пусто — всё прошло.
@@ -115,16 +157,18 @@ func (e swayEvent) keyboard() (swayKeyboard, bool) {
 }
 
 // subscribe следит за событиями sway types (например, input). Когда
-// sway закрыл поток, канал закрывается.
-func subscribe(types ...string) (<-chan swayEvent, error) {
+// sway закрыл поток, канал закрывается. stop останавливает слежение: сам
+// swaymsg заметил бы, что его не слушают, только при следующем событии.
+func subscribe(types ...string) (events <-chan swayEvent, stop func(), err error) {
 	list, _ := json.Marshal(types)
 	cmd := exec.Command("swaymsg", "-r", "-m", "-t", "subscribe", string(list))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM} // закрыли терминал — тоже
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ch := make(chan swayEvent)
 	go func() {
@@ -141,5 +185,5 @@ func subscribe(types ...string) (<-chan swayEvent, error) {
 			}
 		}
 	}()
-	return ch, nil
+	return ch, func() { cmd.Process.Kill() }, nil
 }

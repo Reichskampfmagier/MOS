@@ -249,6 +249,11 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.help && m.releases && theme.Key(tea.KeyPressMsg(msg)) == "h" {
 			m.help = false
 		}
+	case tea.PasteMsg: // вставка — пока только в поиск раскладки
+		if m.inside && m.cursor == itemKeyboard && m.kbd.add != nil && !m.inst.on {
+			m.kbd.add.Paste(msg.Content)
+		}
+
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}

@@ -14,13 +14,13 @@ import (
 )
 
 func main() {
-	cat, err := layouts.LoadCatalog()
-	if err != nil {
-		fail(err)
-	}
 	if len(os.Args) > 1 && os.Args[1] == "--indicator" {
 		indicatorMain()
 		return
+	}
+	cat, err := layouts.LoadCatalog()
+	if err != nil {
+		fail(err)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--menu-data" {
 		if err := printMenuData(cat); err != nil {
@@ -32,9 +32,14 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	events, _ := subscribe("input") // не вышло — просто без слежения за win+space
+	events, stop, err := subscribe("input")
+	if err != nil {
+		stop = func() {} // просто без слежения за win+space
+	}
 	// Без alt-screen: окно рисуется прямо под командой.
-	if _, err := tea.NewProgram(newModel(cat, ls, k, loadFlag(RadialFile), loadFlag(InfieldFile), events)).Run(); err != nil {
+	_, err = tea.NewProgram(newModel(cat, ls, k, loadFlag(RadialFile), loadFlag(InfieldFile), events)).Run()
+	stop()
+	if err != nil {
 		fail(err)
 	}
 }
@@ -47,32 +52,21 @@ func fail(err error) {
 	os.Exit(1)
 }
 
-// current — раскладки сейчас: из своего файла, если он про то же, что
-// включено в sway (там точнее: с вариантами), иначе — как у sway.
+// current — раскладки сейчас: из своего файла, если в sway их столько же
+// (там точнее: с вариантами), иначе — как у sway. Имена не сверяются: у
+// некоторых раскладок имя в карте клавиатуры не такое, как в каталоге
+// («Russian (international, EN)» sway называет «English (US)»).
 func current(cat []layout) ([]layout, swayKeyboard, error) {
-	k, err := readSway()
-	if err != nil {
-		return nil, k, err
-	}
 	ls, ok, err := loadLayouts(cat)
 	if err != nil {
+		return nil, swayKeyboard{}, err
+	}
+	k, err := readSway(ls)
+	if err != nil {
 		return nil, k, err
 	}
-	if !ok || !same(ls, k.Names) {
+	if !ok || len(ls) != len(k.Names) {
 		ls = fromSway(cat, k.Names) // файла ещё нет или sway настроен иначе
 	}
 	return ls, k, nil
-}
-
-// same — тот же ли список, что у sway (sway знает только полные имена).
-func same(ls []layout, names []string) bool {
-	if len(ls) != len(names) {
-		return false
-	}
-	for i, l := range ls {
-		if l.Desc != names[i] {
-			return false
-		}
-	}
-	return true
 }

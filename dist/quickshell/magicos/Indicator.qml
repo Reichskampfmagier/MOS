@@ -7,8 +7,9 @@
 //     работает ввод Wayland: её ставит туда помощник layouttool --indicator
 //     (метод ввода; quickshell им быть не умеет), подчёркнутым текстом на
 //     месте курсора. Помощника запускает этот файл, пока настройка включена;
-//   - если in-field hint выключено — у нижнего левого угла окна в фокусе:
-//     отдельное маленькое окно-слой, клавиатуру не берёт, мышь пропускает.
+//   - если in-field hint выключено или место метода ввода занято (fcitx,
+//     ibus) — у нижнего левого угла окна в фокусе: отдельное маленькое
+//     окно-слой, клавиатуру не берёт, мышь пропускает.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -50,6 +51,7 @@ Scope {
 	// infield — настройка из layouttool (файл layout-infield: on/off).
 	readonly property bool infield: setting.loaded && setting.text().trim() === "on"
 	property bool fieldActive: false // помощник: в фокусе поле с вводом Wayland
+	property bool blocked: false     // помощнику негде работать: место метода ввода занято
 
 	FileView {
 		id: setting
@@ -63,11 +65,17 @@ Scope {
 		id: helper
 		command: [Quickshell.env("MAGICOS_LAYOUTTOOL") || "layouttool", "--indicator"]
 		running: false
+		// 3 — exitNoInput из cmd/layouttool/indicator.go: запускать снова
+		// незачем, пока настройку не переключат; подпись — у окна.
+		onExited: code => {
+			if (code === 3)
+				ind.blocked = true
+		}
 	}
 	// Включили — запустить, выключили — остановить: место метода ввода
-	// освобождается для fcitx и ibus. Сам помощник не перезапускается:
-	// если он вышел (например, метод ввода уже занят), подпись — у окна.
+	// освобождается для fcitx и ibus.
 	onInfieldChanged: {
+		blocked = false
 		if (!infield && helperSocket.connected) {
 			// Выйти — тому помощнику, что работает, даже если запускал его
 			// прежний quickshell: место метода ввода свободно.
@@ -93,16 +101,21 @@ Scope {
 					ind.mods(Number(f[1]))
 			}
 		}
-		onConnectedChanged: if (!connected) ind.fieldActive = false
+		onConnectedChanged: {
+			if (connected)
+				return
+			ind.fieldActive = false
+			ind.lost()
+		}
 	}
 	// Помощник слушает сокет не сразу после запуска, а мог быть запущен и
 	// раньше (прежним quickshell, тогда новый сразу выходит) — поэтому
 	// подключаемся, пока настройка включена, кто бы его ни запустил; нет
-	// ни одного — запускаем снова.
+	// ни одного (упал) — запускаем снова, если есть где работать.
 	Timer {
 		interval: 300
 		repeat: true
-		running: ind.infield && !helperSocket.connected
+		running: ind.infield && !ind.blocked && !helperSocket.connected
 		triggeredOnStart: true
 		onTriggered: {
 			if (!helper.running)
@@ -118,6 +131,7 @@ Scope {
 	readonly property bool canGrab: infield && helperSocket.connected && fieldActive
 	signal key(int code, bool pressed) // код evdev
 	signal mods(int depressed)         // маска модификаторов xkb
+	signal lost()                      // помощника больше нет: клавиш от него не будет
 
 	function grab() { command("grab") }
 	function ungrab() { command("ungrab") }
@@ -141,9 +155,9 @@ Scope {
 
 	PanelWindow {
 		id: win
-		// Подпись в поле включена — прямоугольника нет совсем: пока меню
+		// Подпись в поле работает — прямоугольника нет совсем: пока меню
 		// открыто, клавиатура у меню, и поле на это время «не в фокусе».
-		visible: ind.shown && !ind.infield && ind.target.valid && ind.targetScreen !== null
+		visible: ind.shown && (!ind.infield || ind.blocked) && ind.target.valid && ind.targetScreen !== null
 		color: "transparent"
 		exclusionMode: ExclusionMode.Ignore
 		WlrLayershell.layer: WlrLayer.Overlay

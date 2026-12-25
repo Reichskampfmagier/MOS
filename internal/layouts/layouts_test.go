@@ -1,6 +1,8 @@
 package layouts
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +69,31 @@ func TestPicker(t *testing.T) {
 	}
 	if _, picked, done := NewPicker(time.Now()).Key(key("esc"), "esc", found); picked || !done {
 		t.Error("esc must close without a pick")
+	}
+}
+
+// Раскладка из обоих файлов каталога — в списке один раз.
+func TestLoadCatalogNoDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	main, extra := filepath.Join(dir, "evdev.xml"), filepath.Join(dir, "extras.xml")
+	os.WriteFile(main, []byte(sampleXML), 0o644)
+	os.WriteFile(extra, []byte(strings.Replace(sampleXML, "<name>dvorak<", "<name>rare<", 1)), 0o644)
+	defer func(f []string) { CatalogFiles = f }(CatalogFiles)
+	CatalogFiles = []string{main, extra}
+	cat, err := LoadCatalog()
+	if err != nil || len(cat) != 4 || cat[3].ID() != "us(rare)" {
+		t.Fatalf("%+v %v", cat, err)
+	}
+}
+
+// Вставка в поиск — как набранное: выбор и окно списка — с начала.
+func TestPickerPaste(t *testing.T) {
+	p := NewPicker(time.Now())
+	p.Sel, p.Off = 3, 2
+	if !p.Paste("rus\n") || string(p.Query) != "rus" || p.Sel != 0 || p.Off != 0 {
+		t.Errorf("%+v", p)
+	}
+	if p.Paste(strings.Repeat("x", queryLimit)) || string(p.Query) != "rus" {
+		t.Errorf("too long: %q", string(p.Query))
 	}
 }

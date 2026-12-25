@@ -27,9 +27,6 @@ import (
 // раскладку первой, A — добавить (поиск по каталогу), X — убрать, потом
 // Enter, alt+↑↓ — порядок.
 
-// maxLayouts — столько раскладок помещается в круговое меню layouttool.
-const maxLayouts = 4
-
 // loadCatalog — каталог раскладок; в тестах подменяется.
 var loadCatalog = layouts.LoadCatalog
 
@@ -112,8 +109,8 @@ func (m model) kbdKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			f.ask = true
 		}
 	case "a":
-		if len(f.ls) >= maxLayouts {
-			f.msg = "radial menu fits " + strconv.Itoa(maxLayouts) + " layouts"
+		if len(f.ls) >= layouts.MaxLayouts {
+			f.msg = strconv.Itoa(layouts.MaxLayouts) + " layouts max"
 			return m, nil
 		}
 		if f.cat == nil {
@@ -157,7 +154,7 @@ func (m model) kbdLines(w int) []string {
 		}
 		cur := m.inside && i == f.cursor
 		if cur && f.ask {
-			q := " " + st.Chip(theme.Error, "remove?")
+			q := " " + st.Chip(theme.Alert, "remove?")
 			out = append(out, layouts.Row(st, l, state, lw, w-lipgloss.Width(q), true)+q)
 			continue
 		}
@@ -186,7 +183,7 @@ func (m model) kbdHints() []theme.KeyHint {
 	if f.cursor > 0 {
 		h = append(h, theme.KeyHint{Key: "enter", Do: "first"})
 	}
-	if len(f.ls) < maxLayouts {
+	if len(f.ls) < layouts.MaxLayouts {
 		h = append(h, theme.KeyHint{Key: "a", Do: "add"})
 	}
 	if len(f.ls) > 1 {

@@ -13,6 +13,13 @@ import (
 	"magicos/internal/theme"
 )
 
+// MaxLayouts — сколько раскладок может быть у клавиатуры сразу: больше
+// четырёх групп в карту xkb не помещается.
+const MaxLayouts = 4
+
+// queryLimit — самый длинный запрос в поле поиска, в знаках.
+const queryLimit = 40
+
 // PickRows — сколько строк видно в списке «add layout».
 const PickRows = 8
 
@@ -66,7 +73,7 @@ func (p *Picker) Key(msg tea.KeyPressMsg, k string, found []Layout) (l Layout, p
 		}
 		return found[min(p.Sel, len(found)-1)], true, true
 	default:
-		if q, ok := theme.EditText(msg, p.Query, 40); ok {
+		if q, ok := theme.EditText(msg, p.Query, queryLimit); ok {
 			p.Query, p.Sel, p.Off = q, 0, 0
 		}
 		return l, false, false
@@ -79,6 +86,16 @@ func (p *Picker) Key(msg tea.KeyPressMsg, k string, found []Layout) (l Layout, p
 		p.Off = p.Sel - PickRows + 1
 	}
 	return l, false, false
+}
+
+// Paste — вставка (tea.PasteMsg) в поле поиска; false — текст не влезает,
+// поле прежнее.
+func (p *Picker) Paste(text string) bool {
+	q, _, ok := theme.PasteText(text, p.Query, len(p.Query), queryLimit)
+	if ok {
+		p.Query, p.Sel, p.Off = q, 0, 0
+	}
+	return ok
 }
 
 // Lines — поле поиска и найденное шириной w; now — время кадра.

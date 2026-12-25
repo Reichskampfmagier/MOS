@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -173,48 +177,266 @@ func TestReorder(t *testing.T) {
 	}
 }
 
-func TestRadialToggle(t *testing.T) {
+// fakeSway — вместо swaymsg: записывает команды, отвечает по refuse (какую
+// команду отклонить) и отдаёт keyboards на get_inputs.
+type fakeSway struct {
+	sent      []string
+	refuse    string
+	keyboards []swayKeyboard
+}
+
+func newFakeSway(t *testing.T) *fakeSway {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	f := &fakeSway{}
+	run, start := runSway, startShell
+	t.Cleanup(func() { runSway, startShell = run, start })
+	startShell = func() error { return nil }
+	runSway = func(args ...string) ([]byte, error) {
+		if args[0] == "-t" {
+			return json.Marshal(f.keyboards)
+		}
+		f.sent = append(f.sent, args[0])
+		if f.refuse != "" && strings.Contains(args[0], f.refuse) {
+			return []byte(`[{"success":true},{"success":false,"error":"no such thing"},{"success":true}]`), errors.New("exit status 2")
+		}
+		return []byte(`[{"success":true}]`), nil
+	}
+	return f
+}
+
+// finish выполняет команду модели и отдаёт ей ответ sway.
+func finish(t *testing.T, m model, cmd tea.Cmd) model {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("no command")
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		msg = batch[len(batch)-1]() // первая — мигание
+	}
+	tm, _ := m.Update(msg.(appliedMsg))
+	return tm.(model)
+}
+
+func TestRadialToggle(t *testing.T) {
+	newFakeSway(t)
 	m := testModel(t)
-	// done — sway и systemd ответили (команду в тесте не выполняем).
-	done := func(m model) model {
-		tm, _ := m.Update(appliedMsg{kerr: errors.New("test")})
-		return tm.(model)
+	step := func(key string, want bool) {
+		t.Helper()
+		var cmd tea.Cmd
+		m, cmd = press(m, key)
+		m = finish(t, m, cmd)
+		if m.radial != want || loadFlag(RadialFile) != want || m.isErr {
+			t.Errorf("%s: radial %v file %v status %q", key, m.radial, loadFlag(RadialFile), m.status)
+		}
 	}
-	m, _ = press(m, "up", "up", "up", "enter")
-	if !m.radial || !loadFlag(RadialFile) {
-		t.Error("enter on radial must turn it on and save")
+	m, _ = press(m, "up", "up", "up")
+	step("enter", true)
+	step("left", false)
+	if _, cmd := press(m, "left"); cmd != nil { // уже off — остаётся off
+		t.Error("← twice must do nothing")
 	}
-	m, _ = press(done(m), "left")
-	if m.radial || loadFlag(RadialFile) {
-		t.Error("← must turn it off")
+	step("right", true)
+}
+
+// sway отказал: переключатель, его файл и layout.conf — прежние.
+func TestRadialRefused(t *testing.T) {
+	f := newFakeSway(t)
+	m := testModel(t)
+	if err := saveLayouts(m.ls, false); err != nil {
+		t.Fatal(err)
 	}
-	m, _ = press(done(m), "left") // уже off — остаётся off
-	if m.radial {
-		t.Error("← twice must stay off")
-	}
-	m, _ = press(done(m), "right")
-	if !m.radial || !loadFlag(RadialFile) {
-		t.Error("→ must turn it on")
+	f.refuse = "layoutmenu open"
+	m, _ = press(m, "up", "up", "up")
+	m, cmd := press(m, "enter")
+	m = finish(t, m, cmd)
+	p, _ := confPath(LayoutFile)
+	conf, _ := os.ReadFile(p)
+	if m.radial || loadFlag(RadialFile) || !m.isErr || strings.Contains(string(conf), "layoutmenu") {
+		t.Errorf("radial %v file %v status %q conf:\n%s", m.radial, loadFlag(RadialFile), m.status, conf)
 	}
 }
 
-// На круговом меню — не больше MaxRadial раскладок.
-func TestRadialMax(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	cat := catalog(t)
+// Больше четырёх раскладок клавиатура не держит — и без кругового меню.
+func TestMaxLayouts(t *testing.T) {
 	m := testModel(t)
-	m.ls = cat[:5]
-	m.cursor = rowRadial
-	m, _ = press(m, "right")
-	if m.radial {
-		t.Error("radial must not turn on with 5 layouts")
-	}
-	m.ls, m.radial = cat[:4], true
+	m.ls = catalog(t)[:MaxLayouts]
 	m.cursor = 0
 	m, _ = press(m, "a")
-	if m.add != nil {
-		t.Error("a must not open the picker with 4 layouts and radial on")
+	if m.add != nil || m.status != "4 layouts max" {
+		t.Errorf("picker %v status %q", m.add, m.status)
+	}
+	m.ls = m.ls[:MaxLayouts-1]
+	if m, _ = press(m, "a"); m.add == nil {
+		t.Error("a must open the picker with 3 layouts")
+	}
+}
+
+// Экранная клавиатура со своей раскладкой, даже первая в списке, не
+// подменяет свой список, а её события не сбивают включённую раскладку.
+func TestVirtualKeyboard(t *testing.T) {
+	cat := catalog(t)
+	ls := []layout{cat[4], cat[2]}
+	virtual := swayKeyboard{Type: "keyboard", Names: []string{"English (US)"}}
+	other := swayKeyboard{Type: "keyboard", Names: []string{"English (US)", "German"}}
+	mine := swayKeyboard{Type: "keyboard", Names: []string{"EurKEY (US)", "Russian"}, Active: 1}
+	mouse := swayKeyboard{Type: "pointer"}
+	if k, ok := keyboard([]swayKeyboard{mouse, virtual, other, mine}, ls); !ok || k.Active != 1 {
+		t.Errorf("own list: %+v", k)
+	}
+	if k, _ := keyboard([]swayKeyboard{virtual, mine}, nil); k.Active != 1 { // файла ещё нет
+		t.Errorf("no list: %+v", k)
+	}
+	if _, ok := keyboard([]swayKeyboard{mouse}, ls); ok {
+		t.Error("mouse is not a keyboard")
+	}
+	tm, _ := testModel(t).Update(kbdMsg{k: virtual})
+	if m := tm.(model); m.active != 1 {
+		t.Errorf("active %d after a foreign event", m.active)
+	}
+	mine.Active = 0
+	tm, _ = testModel(t).Update(kbdMsg{k: mine})
+	if m := tm.(model); m.active != 0 {
+		t.Errorf("active %d after own event", m.active)
+	}
+}
+
+// Имя в карте клавиатуры бывает не таким, как в каталоге: своему файлу
+// верим, если число раскладок то же.
+func TestCurrentTrustsFile(t *testing.T) {
+	f := newFakeSway(t)
+	cat := catalog(t)
+	if err := saveLayouts([]layout{cat[4], cat[3]}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.keyboards = []swayKeyboard{{Type: "keyboard", Names: []string{"EurKEY (US)", "English (US)"}}}
+	ls, _, err := current(cat)
+	if err != nil || len(ls) != 2 || ls[1].ID() != "ru(phonetic)" {
+		t.Errorf("%+v %v", ls, err)
+	}
+	f.keyboards[0].Names = []string{"Russian"} // sway настроен иначе
+	if ls, _, _ = current(cat); len(ls) != 1 || ls[0].ID() != "ru" {
+		t.Errorf("%+v", ls)
+	}
+}
+
+// sway не принял новый список: прежний ставится заново (варианты уже
+// сброшены), на экране и в файле — тоже прежний.
+func TestRefusedRestores(t *testing.T) {
+	f := newFakeSway(t)
+	cat := catalog(t)
+	ls := []layout{cat[1], cat[2]} // dvorak, ru
+	k := swayKeyboard{Type: "keyboard", Names: []string{"English (Dvorak)", "Russian"}, Active: 1}
+	f.keyboards = []swayKeyboard{k}
+	m := newModel(cat, ls, k, false, false, nil)
+	f.refuse = `"us,ru,eu"`
+	m, _ = press(m, "a", "e", "u", "r")
+	m, cmd := press(m, "enter")
+	m = finish(t, m, cmd)
+	if len(f.sent) != 2 || f.sent[1] != strings.Join(applyCmds(ls, 1), "; ") {
+		t.Errorf("sent %q", f.sent)
+	}
+	if len(m.ls) != 2 || m.cursor != 1 || m.active != 1 || m.status != "no such thing" || !m.isErr {
+		t.Errorf("%+v cursor %d active %d status %q", m.ls, m.cursor, m.active, m.status)
+	}
+	if _, ok, _ := loadLayouts(cat); ok {
+		t.Error("refused list was saved")
+	}
+}
+
+// Раскладка, кода которой нет, никуда не отправляется; убрать её можно.
+func TestUnknownLayout(t *testing.T) {
+	f := newFakeSway(t)
+	cat := catalog(t)
+	k := swayKeyboard{Type: "keyboard", Names: []string{"My layout", "Russian"}, Active: 1}
+	f.keyboards = []swayKeyboard{k}
+	m := newModel(cat, fromSway(cat, k.Names), k, false, false, nil)
+	for _, keys := range [][]string{{"a"}, {"up", "up", "enter"}, {"up", "up", "up", "right"}} {
+		if keys[0] == "up" {
+			m.infield = true // Enter на in-field hint раскладок не касается
+		}
+		n, _ := press(m, keys...)
+		if keys[len(keys)-1] != "enter" && (n.busy || n.add != nil || !n.isErr) {
+			t.Errorf("%q: busy %v status %q", keys, n.busy, n.status)
+		}
+	}
+	tm, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt})
+	if n := tm.(model); cmd != nil || n.cursor != 1 || !n.isErr {
+		t.Errorf("reorder: cursor %d status %q", n.cursor, n.status)
+	}
+	if err := saveLayouts(m.ls, false); err == nil {
+		t.Error("saved")
+	}
+	if len(f.sent) != 0 {
+		t.Errorf("sent %q", f.sent)
+	}
+	m, cmd = press(m, "up", "x", "enter")
+	if m = finish(t, m, cmd); len(m.ls) != 1 || m.isErr {
+		t.Errorf("remove: %+v %q", m.ls, m.status)
+	}
+}
+
+// Быстрые alt+↑: пока sway занят, курсор не уходит от своей раскладки.
+func TestReorderBusy(t *testing.T) {
+	cat := catalog(t)
+	m := newModel(cat, cat[:3], swayKeyboard{Names: make([]string, 3), Active: 2}, false, false, nil)
+	for range 2 {
+		tm, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt})
+		m = tm.(model)
+	}
+	if m.cursor != 1 || m.ls[1].ID() != cat[2].ID() {
+		t.Errorf("cursor %d ls %+v", m.cursor, m.ls)
+	}
+}
+
+// Настройки — ссылка (dotfiles): она остаётся, меняется файл за ней.
+func TestSaveKeepsLink(t *testing.T) {
+	newFakeSway(t)
+	p, _ := confPath(LayoutFile)
+	real := filepath.Join(t.TempDir(), "layout.conf")
+	os.WriteFile(real, nil, 0o644)
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.Symlink(real, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveLayouts(catalog(t)[:1], false); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(p); err != nil || to != real {
+		t.Errorf("link %q %v", to, err)
+	}
+	if b, _ := os.ReadFile(real); !strings.Contains(string(b), `xkb_layout "us"`) {
+		t.Errorf("target %q", b)
+	}
+}
+
+// Вставка — в поле поиска, а вне его ничего не делает.
+func TestPastePicker(t *testing.T) {
+	paste := func(m model, s string) model {
+		tm, _ := m.Update(tea.PasteMsg{Content: s})
+		return tm.(model)
+	}
+	m := paste(testModel(t), "x")
+	if m.ask != -1 {
+		t.Error("paste outside a field")
+	}
+	m, _ = press(m, "a")
+	if m = paste(m, "dvorak\n"); string(m.add.Query) != "dvorak" || len(m.candidates()) != 1 {
+		t.Errorf("query %q", string(m.add.Query))
+	}
+	if m = paste(m, strings.Repeat("x", 100)); string(m.add.Query) != "dvorak" || m.status != "too long" {
+		t.Errorf("query %q status %q", string(m.add.Query), m.status)
+	}
+}
+
+// Низкий терминал: отступ снизу сжимается, верх окна не теряется.
+func TestLowTerminal(t *testing.T) {
+	m := testModel(t)
+	m.height = 9
+	if n := strings.Count(m.render(), "\n") + 1; n > 9 {
+		t.Errorf("%d lines", n)
 	}
 }
 
@@ -265,11 +487,11 @@ func TestRender(t *testing.T) {
 	}
 }
 
-// Данные меню: не больше MaxRadial, включённая — только если sway про тот же список.
+// Данные меню: не больше MaxLayouts, включённая — только если sway про тот же список.
 func TestMenuData(t *testing.T) {
 	cat := catalog(t)
 	d := newMenuData(cat[:5], swayKeyboard{Names: make([]string, 5), Active: 4})
-	if len(d.Layouts) != MaxRadial || d.Active != -1 || d.Layouts[1].Label != "En" {
+	if len(d.Layouts) != MaxLayouts || d.Active != -1 || d.Layouts[1].Label != "En" {
 		t.Errorf("%+v", d)
 	}
 	d = newMenuData(cat[:2], swayKeyboard{Names: make([]string, 2), Active: 1})
@@ -301,5 +523,24 @@ func TestHintText(t *testing.T) {
 	}
 	if _, _, ok := hintText("show Ru"); ok {
 		t.Error("bad command accepted")
+	}
+}
+
+// После stop процесс swaymsg не остаётся ждать следующего события.
+func TestSubscribeStops(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "swaymsg"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	ch, stop, err := subscribe("input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	select {
+	case <-ch: // поток закрыт — процесс закончился
+	case <-time.After(5 * time.Second):
+		t.Fatal("swaymsg is still running")
 	}
 }

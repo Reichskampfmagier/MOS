@@ -44,6 +44,9 @@ const (
 	KeyRightMeta = 126
 )
 
+// ErrInputMethodBusy — место метода ввода занято другой программой.
+var ErrInputMethodBusy = errors.New("another input method is running (fcitx, ibus?)")
+
 // InputMethod — подключение метода ввода.
 type InputMethod struct {
 	c      *conn
@@ -56,9 +59,11 @@ type InputMethod struct {
 	serial    uint32 // сколько пришло done: его отдаём в commit
 	pending   bool
 	pendingOn bool
+	busy      bool // место занято (unavailable)
 }
 
-// OpenInputMethod подключается к композитору и занимает место метода ввода.
+// OpenInputMethod подключается к композитору и занимает место метода ввода;
+// оно уже занято — ErrInputMethodBusy.
 func OpenInputMethod() (*InputMethod, error) {
 	c, err := dial()
 	if err != nil {
@@ -93,9 +98,14 @@ func OpenInputMethod() (*InputMethod, error) {
 		return nil, errors.New("wayland: no input method support (not sway?)")
 	}
 	m.im = c.newID(m.onIM)
-	c.send(imm, 0, seat, m.im) // get_input_method
-	if err := c.flush(); err != nil {
+	c.send(imm, 0, seat, m.im)           // get_input_method
+	if err := roundtrip(c); err != nil { // «занято» sway отвечает сразу
+		c.c.Close()
 		return nil, err
+	}
+	if m.busy {
+		c.c.Close()
+		return nil, ErrInputMethodBusy
 	}
 	go m.loop()
 	return m, nil
@@ -131,6 +141,7 @@ func (m *InputMethod) onIM(op uint16, _ *msg) {
 		}
 		m.events <- doneSerial(m.serial)
 	case 6: // unavailable
+		m.busy = true
 		m.events <- Unavailable{}
 	}
 }

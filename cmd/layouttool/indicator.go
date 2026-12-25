@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"magicos/internal/theme"
 	"magicos/internal/wl"
@@ -32,14 +34,20 @@ import (
 //	ungrab      — отдать клавиатуру полю
 //
 // В ответ помощник сообщает, есть ли сейчас поле с вводом Wayland:
-// «active 1» / «active 0». Нет — меню рисует подпись само, у окна в фокусе.
+// «active 1» / «active 0».
 //
 // Помощник включают в layouttool (in-field hint, файл InfieldFile), и
 // запускает его quickshell, пока включено. Выключено — места метода ввода
-// он не занимает (fcitx, ibus свободны).
+// он не занимает (fcitx, ibus свободны). Место занято — помощник выходит с
+// кодом exitNoInput: quickshell больше его не запускает и рисует подпись у
+// окна в фокусе.
 
 // IndicatorSocket — имя сокета помощника в XDG_RUNTIME_DIR.
 const IndicatorSocket = "magicos-layout-indicator.sock"
+
+// exitNoInput — код выхода: методом ввода стать нельзя (место занято или sway
+// его не даёт), запускать снова незачем. То же число — в Indicator.qml.
+const exitNoInput = 3
 
 // hintText — текст для команды от меню: «● Ru»; show=false — убрать;
 // ok=false — непонятная команда.
@@ -58,6 +66,23 @@ func hintText(line string) (text string, show, ok bool) {
 	return "", false, false
 }
 
+// openInput занимает место метода ввода. Занято — пробует ещё раз чуть позже:
+// прежний помощник мог не успеть его отдать.
+func openInput() (*wl.InputMethod, error) {
+	im, err := wl.OpenInputMethod()
+	if errors.Is(err, wl.ErrInputMethodBusy) {
+		time.Sleep(500 * time.Millisecond)
+		im, err = wl.OpenInputMethod()
+	}
+	return im, err
+}
+
+// noInput — выйти с кодом exitNoInput.
+func noInput(err error) {
+	fmt.Fprintln(os.Stderr, "layouttool: "+err.Error())
+	os.Exit(exitNoInput)
+}
+
 // indicatorMain — помощник: метод ввода с подписью в поле.
 func indicatorMain() {
 	debug := os.Getenv("LAYOUTTOOL_DEBUG") != ""
@@ -71,17 +96,16 @@ func indicatorMain() {
 		c.Close()
 		return // помощник уже работает
 	}
+	im, err := openInput()
+	if err != nil {
+		noInput(err)
+	}
 	os.Remove(path) // остался от упавшего
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		fail(err)
 	}
 	defer os.Remove(path)
-
-	im, err := wl.OpenInputMethod()
-	if err != nil {
-		fail(err)
-	}
 
 	// Меню (quickshell) — клиенты сокета: от них команды, им — «active».
 	var mu sync.Mutex
@@ -191,7 +215,8 @@ func indicatorMain() {
 			case wl.Modifiers:
 				broadcast(fmt.Sprintf("mods %d", e.Depressed))
 			case wl.Unavailable:
-				fail(fmt.Errorf("another input method is running (fcitx, ibus?)"))
+				os.Remove(path)
+				noInput(wl.ErrInputMethodBusy)
 			}
 		case err := <-im.Err():
 			fail(err)

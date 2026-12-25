@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"magicos/internal/layouts"
 )
 
@@ -66,5 +68,26 @@ func TestKeyboard(t *testing.T) {
 	m = press(m, "backspace")
 	if m.inside {
 		t.Error("backspace must leave like esc")
+	}
+}
+
+// Вставка в поиск раскладки — как набранное; вне поиска ничего не делает.
+func TestKeyboardPaste(t *testing.T) {
+	loadCatalog = func() ([]layouts.Layout, error) {
+		return []layouts.Layout{{Layout: "ru", Short: "ru", Desc: "Russian"}, {Layout: "de", Short: "de", Desc: "German"}}, nil
+	}
+	paste := func(m model) model {
+		mm, _ := m.Update(tea.PasteMsg{Content: "rus\n"})
+		return mm.(model)
+	}
+	m := newModel()
+	m.width, m.height = 160, 50
+	m.cursor = itemKeyboard
+	m = press(paste(press(m, "enter")), "a")
+	if len(m.kbd.add.Query) != 0 {
+		t.Fatalf("query %q", string(m.kbd.add.Query))
+	}
+	if m = paste(m); !strings.Contains(frame(m), "Russian") || strings.Contains(frame(m), "German") {
+		t.Fatalf("search frame:\n%s", frame(m))
 	}
 }

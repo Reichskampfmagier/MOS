@@ -5,9 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"magicos/internal/layouts"
+	"magicos/internal/safefile"
 )
 
 // Список раскладок переживает сеанс в файле настроек sway: его подключает
@@ -94,6 +96,19 @@ func loadLayouts(cat []layout) (ls []layout, ok bool, err error) {
 	return ls, len(ls) > 0, nil
 }
 
+// unknown — код раскладки, которую sway назвал, а в каталоге её нет (своя,
+// из ~/.config/xkb): настоящего кода sway не сообщает. Такую ни в sway, ни в
+// файл отправлять нельзя.
+const unknown = "?"
+
+// errUnknown — в списке раскладка без кода.
+var errUnknown = errors.New("unknown layout, remove it first")
+
+// known — у всех ли раскладок списка есть код.
+func known(ls []layout) bool {
+	return !slices.ContainsFunc(ls, func(l layout) bool { return l.Layout == unknown })
+}
+
 // fromSway — список раскладок по именам, которые сообщил sway.
 func fromSway(cat []layout, names []string) []layout {
 	var ls []layout
@@ -101,7 +116,7 @@ func fromSway(cat []layout, names []string) []layout {
 		if l, ok := layouts.ByDesc(cat, n); ok {
 			ls = append(ls, l)
 		} else {
-			ls = append(ls, layout{Layout: "?", Desc: n})
+			ls = append(ls, layout{Layout: unknown, Desc: n})
 		}
 	}
 	return ls
@@ -109,11 +124,14 @@ func fromSway(cat []layout, names []string) []layout {
 
 // saveLayouts записывает список раскладок и что делает win+space.
 func saveLayouts(ls []layout, radial bool) error {
+	if !known(ls) {
+		return errUnknown
+	}
 	p, err := confPath(LayoutFile)
 	if err != nil {
 		return err
 	}
-	return writeFile(p, layoutConf(ls, radial))
+	return safefile.Write(p, []byte(layoutConf(ls, radial)), 0o644)
 }
 
 // loadFlag — включена ли настройка из файла name (ConfDir): «on» или
@@ -136,29 +154,5 @@ func saveFlag(name string, on bool) error {
 	if on {
 		v = "on\n"
 	}
-	return writeFile(p, v)
-}
-
-// writeFile пишет файл целиком или не пишет вовсе: через временный файл
-// рядом и переименование.
-func writeFile(path, data string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.WriteString(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return safefile.Write(p, []byte(v), 0o644)
 }

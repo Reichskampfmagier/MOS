@@ -3,18 +3,20 @@ package main
 import (
 	"encoding/json"
 	"os"
+
+	"magicos/internal/layouts"
 )
 
 // Круговое меню раскладок — графический слой, quickshell
 // (dist/quickshell/magicos/LayoutMenu.qml). Данные ему даёт layouttool
-// --menu-data: раскладки по порядку (не больше MaxRadial) и какая включена.
+// --menu-data: раскладки по порядку (не больше MaxLayouts) и какая включена.
 // Переключает раскладку меню само — командой sway.
 
 // ShellUnit — служба графического слоя (quickshell), где живёт меню.
 const ShellUnit = "magicos-shell.service"
 
-// MaxRadial — сколько раскладок помещается на круговом меню.
-const MaxRadial = 4
+// MaxLayouts — предел раскладок; на круговом меню мест столько же.
+const MaxLayouts = layouts.MaxLayouts
 
 // menuData — данные для меню.
 type menuData struct {
@@ -29,7 +31,7 @@ type menuLayout struct {
 
 func newMenuData(ls []layout, k swayKeyboard) menuData {
 	d := menuData{Layouts: []menuLayout{}, Active: -1}
-	for _, l := range ls[:min(len(ls), MaxRadial)] {
+	for _, l := range ls[:min(len(ls), MaxLayouts)] {
 		d.Layouts = append(d.Layouts, menuLayout{l.Label(), l.Desc})
 	}
 	if len(k.Names) == len(ls) && k.Active >= 0 && k.Active < len(d.Layouts) {
