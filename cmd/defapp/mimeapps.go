@@ -1,311 +1,245 @@
 package main
 
-// Хранилище связей — ~/.config/mimeapps.list (XDG): файл хранится строка
-// за строкой, при сохранении переписывается только раздел [Default
-// Applications], остальное остаётся как есть. В спецификации раздел
-// зовётся «[Default Application]» (единственное число), на практике же
-// большинство инструментов пишет «[Default Applications]»: при чтении
-// признаём оба написания, при записи сохраняем то, что было в файле.
+// Хранилище связей — ~/.config/mimeapps.list (XDG): меняется только раздел
+// [Default Applications] и только строки нужного типа, остальное остаётся
+// как есть. Правка идёт по свежему содержимому (safefile.Update): файл
+// меняют и браузеры, и второе окно defapp.
 //
-// В файле ключи — MIME-типы (text/plain), на экране показываем расширения
-// (txt): перевод делает mimeMap по системным таблицам типов.
+// Кроме него связи бывают в других файлах: сначала система смотрит в
+// ~/.config/sway-mimeapps.list, а чего нет в обоих — в /etc/xdg и в папках
+// данных. defapp их показывает, но не меняет.
 
 import (
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
+
+	"magicos/internal/desktop"
+	"magicos/internal/safefile"
 )
 
-// defaultHeader — заголовок раздела для создаваемого файла: написание из
-// практики, каким его пишут системные инструменты.
+// defaultHeader — раздел с приложениями по умолчанию. Другие написания
+// (например, «[Default Application]») система не читает.
 const defaultHeader = "[Default Applications]"
 
-// mimeEntry — одна связь: MIME-тип (или что ввели сами) → приложение.
+// mimeEntry — одна связь из файла: MIME-тип → приложения через «;».
 type mimeEntry struct{ key, value string }
 
-// secLine — строка внутри раздела: либо связь (e — её номер в entries),
-// либо что-то другое (комментарий, пустая строка) — хранится как есть.
-type secLine struct {
-	text string
-	e    int // -1 у строк, не являющихся связями
+// assoc — связь, которая действует.
+type assoc struct {
+	mimeEntry
+	file   string // файл, из которого она взята
+	own    bool   // в своём файле она тоже есть: её можно удалить
+	locked bool   // файл главнее своего: из defapp связь не сменить
 }
 
-// mimeStore — mimeapps.list.
+// mimeStore — файлы связей.
 type mimeStore struct {
-	path    string
-	pre     []string // строки до раздела, как есть
-	post    []string // строки после раздела, как есть
-	header  string   // строка-заголовок раздела
-	body    []secLine
-	entries []mimeEntry
-	mode    fs.FileMode // права, которые сохраняем при записи
+	path  string            // свой файл: только он меняется
+	files []string          // все, по важности; свой — среди них
+	names map[string]string // приложения, которые есть в системе
 }
 
-func storePath() (string, error) {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
+// systemStore — файлы этой сессии в порядке спецификации (MIME Applications
+// Associations 1.0.1): в каждой папке сначала файл рабочей среды.
+func systemStore() (*mimeStore, error) {
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(config) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		dir = filepath.Join(home, ".config")
+		config = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "mimeapps.list"), nil
-}
-
-func isDefaultHeader(line string) bool {
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "[default application]", "[default applications]":
-		return true
+	system := os.Getenv("XDG_CONFIG_DIRS")
+	if system == "" {
+		system = "/etc/xdg"
 	}
-	return false
-}
-
-// loadStore читает файл. Нет файла — пустое хранилище: он будет создан
-// при первом сохранении.
-func loadStore(path string) (*mimeStore, error) {
-	s := &mimeStore{path: path, header: defaultHeader, mode: 0o644}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
+	dirs := append([]string{config}, filepath.SplitList(system)...)
+	for _, d := range desktop.Dirs() {
+		dirs = append(dirs, filepath.Join(d, "applications"))
 	}
-	if err != nil {
-		return s, err
-	}
-	if fi, err := os.Stat(path); err == nil {
-		s.mode = fi.Mode().Perm()
-	}
-	lines := strings.Split(string(data), "\n")
-	if n := len(lines); n > 0 && lines[n-1] == "" {
-		lines = lines[:n-1] // завершающий перевод строки — не строка
-	}
-	head := -1
-	for i, ln := range lines {
-		if isDefaultHeader(ln) {
-			head = i
-			s.header = strings.TrimSpace(ln)
-			break
+	s := &mimeStore{path: filepath.Join(config, "mimeapps.list")}
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
 		}
-	}
-	if head < 0 {
-		s.pre = lines // раздела нет — при сохранении дописываем его в конец
-		return s, nil
-	}
-	end := len(lines)
-	for i := head + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	s.pre, s.post = lines[:head], lines[end:]
-	for _, ln := range lines[head+1 : end] {
-		sl := secLine{text: ln, e: -1}
-		if k, v, ok := strings.Cut(ln, "="); ok {
-			if k = strings.TrimSpace(k); k != "" {
-				sl.e = len(s.entries)
-				s.entries = append(s.entries, mimeEntry{key: k, value: strings.TrimSpace(v)})
+		for _, d := range strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":") {
+			if d != "" && !strings.Contains(d, "/") {
+				s.files = append(s.files, filepath.Join(dir, strings.ToLower(d)+"-mimeapps.list"))
 			}
 		}
-		s.body = append(s.body, sl)
+		s.files = append(s.files, filepath.Join(dir, "mimeapps.list"))
 	}
 	return s, nil
 }
 
-// set — связь: существующую заменить, новой дописать в конец раздела.
-func (s *mimeStore) set(key, value string) {
-	for i := range s.entries {
-		if s.entries[i].key != key {
-			continue
+// load — действующие связи: у каждого типа — из самого важного файла, где у
+// него указано приложение, которое есть в системе (нигде нет — просто из
+// самого важного). Ошибка — только о своём файле: чужие, которые не читаются, система
+// тоже пропускает.
+func (s *mimeStore) load() ([]assoc, error) {
+	var out []assoc
+	at := map[string]int{} // тип → номер в out
+	locked := true         // до своего файла идут те, что главнее
+	for _, f := range s.files {
+		own := f == s.path
+		if own {
+			locked = false
 		}
-		s.entries[i].value = value
-		for j := range s.body {
-			if s.body[j].e == i {
-				s.body[j].text = key + "=" + value
+		data, err := os.ReadFile(f)
+		if own && errors.Is(err, fs.ErrNotExist) {
+			if _, lerr := os.Lstat(f); lerr == nil {
+				return nil, safefile.ErrDangling // связи есть, но диск с ними не открыт
 			}
+		} else if own && err != nil {
+			return nil, err
 		}
-		return
-	}
-	s.entries = append(s.entries, mimeEntry{key, value})
-	s.body = append(s.body, secLine{text: key + "=" + value, e: len(s.entries) - 1})
-}
-
-// remove — убрать связь; сообщает ли что-то нашли.
-func (s *mimeStore) remove(key string) bool {
-	for i := range s.entries {
-		if s.entries[i].key != key {
-			continue
-		}
-		s.entries = append(s.entries[:i], s.entries[i+1:]...)
-		body := s.body[:0]
-		for _, sl := range s.body {
+		for _, e := range parseDefaults(string(data)) {
+			a := assoc{e, f, own, locked && s.installed(e.value)}
+			i, ok := at[e.key]
 			switch {
-			case sl.e == i: // строка связи уходит
-				continue
-			case sl.e > i:
-				sl.e--
+			case !ok:
+				at[e.key] = len(out)
+				out = append(out, a)
+			case !s.installed(out[i].value) && s.installed(e.value):
+				a.own = own || out[i].own
+				out[i] = a
+			case own && !out[i].locked:
+				out[i].own = true
 			}
-			body = append(body, sl)
 		}
-		s.body = body
-		return true
 	}
-	return false
+	return out, nil
 }
 
-// save — записывает файл: временный файл в том же каталоге, затем
-// переименование (неполный файл не остаётся), права — как у исходного.
-func (s *mimeStore) save() error {
+// installed — есть ли в системе хоть одно приложение из значения связи.
+func (s *mimeStore) installed(value string) bool {
+	return slices.ContainsFunc(splitApps(value), func(id string) bool { return s.names[id] != "" })
+}
+
+// set — открывать типы keys приложением app.
+func (s *mimeStore) set(keys []string, app string) error {
+	return s.update(func(lines []string) []string {
+		for _, k := range keys {
+			lines = editDefault(lines, k, app)
+		}
+		return lines
+	})
+}
+
+// remove убирает связь типа key из своего файла.
+func (s *mimeStore) remove(key string) error {
+	return s.update(func(lines []string) []string { return editDefault(lines, key, "") })
+}
+
+func (s *mimeStore) update(fn func(lines []string) []string) error {
+	return safefile.Update(s.path, 0o644, func(old []byte) ([]byte, error) {
+		var lines []string
+		if text := strings.TrimSuffix(string(old), "\n"); text != "" {
+			lines = strings.Split(text, "\n")
+		}
+		lines = fn(lines)
+		if len(lines) == 0 {
+			return old, nil
+		}
+		return []byte(strings.Join(lines, "\n") + "\n"), nil
+	})
+}
+
+// cutEntry — связь в строке файла; комментарий — не связь.
+func cutEntry(line string) (e mimeEntry, ok bool) {
+	line = strings.TrimSpace(line)
+	k, v, ok := strings.Cut(line, "=")
+	if k = strings.TrimSpace(k); !ok || k == "" || line[0] == '#' {
+		return mimeEntry{}, false
+	}
+	return mimeEntry{k, strings.TrimSpace(v)}, true
+}
+
+// parseDefaults — связи из текста файла. Тип записан дважды — действует
+// последняя строка, как в самой системе (GLib).
+func parseDefaults(text string) []mimeEntry {
+	var out []mimeEntry
+	in := false
+	for line := range strings.SplitSeq(text, "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") {
+			in = t == defaultHeader
+			continue
+		}
+		e, ok := cutEntry(line)
+		if !in || !ok {
+			continue
+		}
+		if i := slices.IndexFunc(out, func(x mimeEntry) bool { return x.key == e.key }); i >= 0 {
+			out[i] = e
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// editDefault ставит приложение app первым у типа key; прежние остаются за
+// ним запасными: система берёт их, если первое удалят. Строка у типа в итоге
+// одна. app "" — убрать связь.
+func editDefault(lines []string, key, app string) []string {
 	var out []string
-	out = append(out, s.pre...)
-	out = append(out, s.header)
-	for _, sl := range s.body {
-		out = append(out, sl.text)
-	}
-	out = append(out, s.post...)
-
-	dir := filepath.Dir(s.path)
-	f, err := os.CreateTemp(dir, ".mimeapps.list.*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp) // при неудаче временный файл убирается; при успехе он уже переименован
-	if _, err := f.WriteString(strings.Join(out, "\n") + "\n"); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Chmod(s.mode); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
-}
-
-// firstApp — первое приложение из значения: значение может быть списком
-// через «;», первое и есть приложение по умолчанию.
-func firstApp(value string) string {
-	for _, p := range strings.Split(value, ";") {
-		if p = strings.TrimSpace(p); p != "" {
-			return p
+	var apps []string // прежние приложения: действующая (последняя) строка — первой
+	at, end := -1, -1 // где стояла строка типа и где кончается раздел
+	in := false
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		head := strings.HasPrefix(t, "[")
+		if head {
+			in = t == defaultHeader
+		} else if e, ok := cutEntry(line); in && ok && e.key == key {
+			apps = append(splitApps(e.value), apps...)
+			at = len(out)
+			continue
+		}
+		out = append(out, line)
+		if in && t != "" {
+			end = len(out)
 		}
 	}
-	return ""
-}
-
-// mimeMap — перевод между расширениями и MIME-типами по системным
-// таблицам: /usr/share/mime/globs2 (основная, с весами) и /etc/mime.types.
-// Ввод (расширение → MIME) берётся из globs2; показ (MIME → расширение) —
-// из mime.types: порядок его расширений общепринятый (image/jpeg: jpg,
-// jpeg, jpe, jfif), а в globs2 порядок алфавитный — первое там расширение
-// бывает случайным (jfif). Чего в mime.types нет — первое из globs2.
-type mimeMap struct {
-	extToMime map[string]string
-	mimeToExt map[string]string
-}
-
-func loadMimeMap() mimeMap {
-	return loadMimeMapFrom("/usr/share/mime/globs2", "/etc/mime.types")
-}
-
-func loadMimeMapFrom(globs2, types string) mimeMap {
-	mm := mimeMap{extToMime: map[string]string{}, mimeToExt: map[string]string{}}
-	weight := map[string]int{}     // расширение → вес из globs2
-	globExt := map[string]string{} // mime → первое расширение из globs2 (для показа)
-	// globs2: «вес:mime:*.ext», по одному glob в строке; glob с двоеточиями
-	// — всё, что после второго двоеточия.
-	if data, err := os.ReadFile(globs2); err == nil {
-		for _, ln := range strings.Split(string(data), "\n") {
-			parts := strings.SplitN(ln, ":", 3)
-			if len(parts) < 3 {
-				continue
-			}
-			w, err := strconv.Atoi(parts[0])
-			if err != nil || parts[1] == "" {
-				continue
-			}
-			if !strings.HasPrefix(parts[2], "*.") {
-				continue
-			}
-			ext := strings.ToLower(parts[2][2:])
-			if ext == "" || strings.ContainsAny(ext, "*?[\\") {
-				continue
-			}
-			if old, ok := weight[ext]; !ok || w > old {
-				weight[ext] = w
-				mm.extToMime[ext] = parts[1]
-			}
-			if _, ok := globExt[parts[1]]; !ok {
-				globExt[parts[1]] = ext // запас для показа, если mime.types молчит
-			}
+	if app == "" {
+		return out
+	}
+	value := app
+	been := map[string]bool{app: true}
+	for _, a := range apps {
+		if !been[a] {
+			been[a] = true
+			value += ";" + a
 		}
 	}
-	// mime.types: «mime ext1 ext2 …» — первое расширение и есть
-	// общепринятое; остальное — запас для extToMime, чего в globs2 нет.
-	if data, err := os.ReadFile(types); err == nil {
-		for _, ln := range strings.Split(string(data), "\n") {
-			if strings.HasPrefix(ln, "#") {
-				continue
-			}
-			f := strings.Fields(ln)
-			if len(f) < 2 {
-				continue
-			}
-			mime, first := f[0], ""
-			for _, e := range f[1:] {
-				if e = strings.ToLower(strings.TrimPrefix(e, ".")); e == "" {
-					continue
-				}
-				if _, ok := mm.extToMime[e]; !ok {
-					mm.extToMime[e] = mime
-				}
-				if first == "" {
-					first = e
-				}
-			}
-			if first != "" {
-				mm.mimeToExt[mime] = first
-			}
-		}
+	if len(been) > 1 {
+		value += ";"
 	}
-	for mime, ext := range globExt { // чего в mime.types нет — показываем первым из globs2
-		if _, ok := mm.mimeToExt[mime]; !ok {
-			mm.mimeToExt[mime] = ext
-		}
+	line := key + "=" + value
+	switch {
+	case at >= 0:
+		return slices.Insert(out, at, line)
+	case end >= 0:
+		return slices.Insert(out, end, line)
 	}
-	return mm
+	if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+		out = append(out, "")
+	}
+	return append(out, defaultHeader, line)
 }
 
-// toType — как показывать ключ из файла: если для этого MIME в таблицах
-// есть расширение — показываем его, иначе сам ключ (x-scheme-handler/…
-// и то, что ввели сами).
-func (mm mimeMap) toType(key string) string {
-	if e, ok := mm.mimeToExt[key]; ok {
-		return e
+// splitApps — id приложений из значения связи.
+func splitApps(value string) []string {
+	var out []string
+	for _, a := range strings.Split(value, ";") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
 	}
-	return key
-}
-
-// toMime — во что превращается введённое в поле добавления: строка с «/»
-// — MIME-тип (строчными, как есть), иначе расширение: точка отрезается,
-// переводится в строчные, ищется в таблицах; не найдено — как ввели.
-func (mm mimeMap) toMime(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	if strings.Contains(s, "/") {
-		return strings.ToLower(s)
-	}
-	s = strings.ToLower(strings.TrimPrefix(s, "."))
-	if m, ok := mm.extToMime[s]; ok {
-		return m
-	}
-	return s
+	return out
 }

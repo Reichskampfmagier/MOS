@@ -1,8 +1,8 @@
 // defapp — строчная утилита MagicOS для смены приложения, открывающего
-// тип файла по умолчанию. Показывает связи из ~/.config/mimeapps.list
-// («txt — nano», «html — firefox»): Enter открывает список приложений
-// для выбранного типа, a добавляет новую связь, x убирает с подтверждением.
-// Хранилище системное: трогаем только раздел [Default Applications].
+// тип файла по умолчанию. Показывает связи («txt — nano», «html — firefox»):
+// F открывает список приложений для выбранного типа, a добавляет новую
+// связь, x убирает с подтверждением. Хранилище системное: в
+// ~/.config/mimeapps.list меняется только раздел [Default Applications].
 package main
 
 import (
@@ -11,20 +11,24 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/desktop"
 	"magicos/internal/theme"
 )
 
 func main() {
-	path, err := storePath()
+	store, err := systemStore()
 	if err != nil {
 		fail(err)
 	}
-	store, err := loadStore(path)
+	dirs := desktop.Dirs()
+	apps := loadAppList(dirs)
+	store.names = apps.names
+	list, err := store.load()
 	if err != nil {
-		fail(err)
+		fail(fmt.Errorf("%s: %w", store.path, err))
 	}
 	// Без alt-screen: меню рисуется прямо под командой.
-	if _, err := tea.NewProgram(newModel(store, loadMimeMap(), loadAppList())).Run(); err != nil {
+	if _, err := tea.NewProgram(newModel(store, list, loadMimeMap(dirs, "/etc/mime.types"), apps)).Run(); err != nil {
 		fail(err)
 	}
 }
