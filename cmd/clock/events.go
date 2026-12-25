@@ -65,7 +65,7 @@ func eventState(e clock.Event, now time.Time) theme.State {
 	case clock.Seen:
 		return theme.Seen
 	}
-	days := int(dayStart(e.Time().In(now.Location())).Sub(dayStart(now)).Hours()+12) / 24
+	days := int(dayStart(e.Time().In(now.Location())).Sub(dayStart(now)) / (24 * time.Hour))
 	switch {
 	case days <= 0:
 		return theme.Paused
@@ -113,10 +113,10 @@ func eventEditor(id uint32, hour, minute int) editor {
 	return newEditor(id, []int{hour, minute}, []int{23, 59}, 1)
 }
 
-// at — момент hour:minute в день day (по местному времени).
-func at(day time.Time, hour, minute int) time.Time {
+// at — момент hour:minute в день day в поясе loc.
+func at(day time.Time, hour, minute int, loc *time.Location) time.Time {
 	y, mo, d := day.Date()
-	return time.Date(y, mo, d, hour, minute, 0, 0, day.Location())
+	return clock.Moment(y, mo, d, hour, minute, loc)
 }
 
 // shownEvents — события, которые сейчас на экране: открытого списка
@@ -187,7 +187,7 @@ func (m model) saveEventTime() (tea.Model, tea.Cmd) {
 			day = dayStart(e.Time().In(m.now.Location())) // переносим в его же дне
 		}
 	}
-	when, id := at(day, v[0], v[1]), m.ed.id
+	when, id := at(day, v[0], v[1], m.now.Location()), m.ed.id
 	if !when.After(time.Now()) {
 		m.actErr = clock.ErrPast.Error()
 		return m.repaint()

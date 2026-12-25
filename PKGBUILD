@@ -28,13 +28,13 @@ depends=(
 	'gpu-screen-recorder' 'grim' 'slurp' 'wl-clipboard' 'swappy'  # screenspy: повтор и запись, скриншоты, буфер, редактор
 	'cliphist'                                                    # clip: история буфера обмена
 	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
-	'dmidecode'                                                     # superfetch: планки памяти (R — только с root, через pkexec)
+	'dmidecode'                                                     # superfetch: планки памяти (только с root, через pkexec)
 	'neovim>=0.13.0'                                              # lagezentrum: встроенный редактор (версия — из репозиториев Arch, на ней проверено)
 	'yay'                                                         # помощник AUR: yay-bin из репозитория MagicOS (собранный из AUR yay тоже подходит)
 )
 optdepends=('networkmanager: everything except Wi-Fi and WireGuard VPN (wired, bridges, other VPNs)')
 makedepends=('go' 'git')
-backup=('etc/iwd/main.conf')
+backup=('etc/iwd/main.conf' 'etc/pam.d/magicos-guard')
 install=magicos.install
 
 pkgver() {
@@ -99,6 +99,11 @@ package() {
 	install -d "$pkgdir/usr/lib/systemd/user/timers.target.wants"
 	ln -s ../magicos-screenspy-clean.timer \
 		"$pkgdir/usr/lib/systemd/user/timers.target.wants/magicos-screenspy-clean.timer"
+
+	# clock: служба clockd включена пакетом — иначе после перезагрузки будильники молчали бы, пока не откроют часы.
+	install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"
+	ln -s ../magicos-clockd.service \
+		"$pkgdir/usr/lib/systemd/user/default.target.wants/magicos-clockd.service"
 
 	# Экран входа на tty1: greetd (свои настройки — через дополнение службы), в нём cage и kitty с greeter. После входа —
 	# sway (с --unsupported-gpu, если загружен драйвер NVIDIA). Службу greetd включает magicos.install.

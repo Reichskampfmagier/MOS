@@ -14,7 +14,6 @@ func fakeStore(t *testing.T) (*Store, *time.Time, *int) {
 	changes := 0
 	s := NewStore(func() { changes++ })
 	s.now = func() time.Time { return now }
-	s.after = func(time.Duration, func()) func() bool { return func() bool { return true } }
 	return s, &now, &changes
 }
 
@@ -54,12 +53,12 @@ func TestLifecycle(t *testing.T) {
 
 	must(t, s.Start(id))
 	*now = now.Add(59 * time.Second)
-	s.check()
+	s.Check()
 	if x := status(t, s, id); x.Status != Run {
 		t.Fatalf("fired too early: %+v", x)
 	}
 	*now = now.Add(time.Second)
-	s.check()
+	s.Check()
 	if x := status(t, s, id); x.Status != Alert || x.Left != 0 {
 		t.Fatalf("not fired: %+v", x)
 	}
@@ -108,6 +107,11 @@ func TestRename(t *testing.T) {
 	must(t, s.Rename(id, ""))
 	if x := status(t, s, id); x.Name != "" {
 		t.Fatalf("cleared name = %q", x.Name)
+	}
+	// Команда терминалу и перевод строки в имени до экрана не доходят.
+	must(t, s.Rename(id, "a\x1b[2J\nb\u202ec"))
+	if x := status(t, s, id); x.Name != "a[2J bc" {
+		t.Fatalf("unsafe name = %q", x.Name)
 	}
 	if err := s.Rename(id+1, "x"); err != ErrNotFound {
 		t.Fatalf("rename missing: %v", err)

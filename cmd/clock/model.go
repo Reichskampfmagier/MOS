@@ -45,18 +45,17 @@ func keyScreen(k string) (screen, bool) {
 
 type (
 	tickMsg  time.Time // смена секунды
-	pulseMsg time.Time // кадр мигания
-	paintMsg struct{}  // пора напечатать крупный текст поверх кадра
-	readyMsg struct{}  // терминал не ответил о клавиатуре — печатаем и так
+	pulseMsg struct {  // смена фазы мигания
+		gen int // какая это заявка (model.pulseGen): отменённые не в счёт
+		at  time.Time
+	}
+	paintMsg struct{} // пора напечатать крупный текст поверх кадра
+	readyMsg struct{} // терминал не ответил о клавиатуре — печатаем и так
 )
 
 // ReadyAfter — сколько ждать ответа терминала, прежде чем печатать крупный
 // текст без него.
 const ReadyAfter = 500 * time.Millisecond
-
-func pulse() tea.Cmd {
-	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) }) // по часам: переключения мигания — ровно в кадр
-}
 
 // tick будит окно ровно тогда, когда на экране сменится цифра: на смене
 // секунды часов или секунды идущего таймера — что раньше. У таймера
@@ -100,6 +99,12 @@ type model struct {
 	now    time.Time
 	layout string // где стоял крупный текст в прошлый раз
 
+	// Кадр собирается один раз за обновление (repaint), а нужен трижды:
+	// крупному тексту, проверке его мест и View.
+	frame string
+	big   []bigText
+	drawn bool // frame и big — от нынешнего состояния
+
 	// ready — окно уже на своём экране и можно печатать крупный текст.
 	// До этого он попал бы в обычный экран терминала и остался бы там
 	// после выхода. Признак — ответ терминала о клавиатуре: Bubble Tea
@@ -108,7 +113,9 @@ type model struct {
 	releases bool // терминал сообщает об отпускании клавиш
 	help     bool // показаны подсказки (h, если строкой не влезли)
 
-	ticking bool // идёт ли таймер мигания
+	pulseAt  time.Time // когда следующий кадр мигания; нулевое — не назначен
+	pulseGen int       // номер последней заявки на него
+	deaf     time.Time // до этого момента клавиши, кроме Esc, не слушаем (ringing.go)
 
 	// Таймеры, будильники, секундомеры.
 	client   *clock.Client
@@ -142,12 +149,14 @@ type model struct {
 	daylight     bool                      // показывать ли световой день (из службы)
 	compact      bool                      // компактный режим: только время и дата (compact.go)
 	compactDef   bool                      // открывать ли окно в компактном режиме (из службы)
+	trouble      string                    // что не так у самой службы («not saved: …»)
 	err          string                    // служба недоступна
 	actErr       string                    // не удалось последнее действие
 }
 
 func newModel() model {
-	return model{st: theme.New(), now: time.Now(), gfx: theme.GraphicsOK(), dials: &dialCache{}, strips: newStripCache()}
+	return model{st: theme.New(), now: clock.Now(), gfx: theme.GraphicsOK(), dials: &dialCache{}, strips: newStripCache(),
+		volume: clock.DefaultVolume, sleep: clock.DefaultSleep, daylight: clock.DefaultDaylight}
 }
 
 func (m model) Init() tea.Cmd {
@@ -160,12 +169,17 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.drawn = false
 	mm, cmd := m.update(msg)
 	m = mm.(model)
-	// Появилось мигающее — запускаем перерисовку по кадрам.
-	if m.pulsing() && !m.ticking {
-		m.ticking = true
-		cmd = tea.Batch(cmd, pulse())
+	// Кадр мигания нужен раньше, чем назначен, — новая заявка, прежняя
+	// отменяется.
+	now := time.Now()
+	if next := m.nextPulse(now); !next.IsZero() && (m.pulseAt.IsZero() || next.Before(m.pulseAt)) {
+		m.pulseAt = next
+		m.pulseGen++
+		gen := m.pulseGen
+		cmd = tea.Batch(cmd, tea.Tick(next.Sub(now), func(t time.Time) tea.Msg { return pulseMsg{gen, t} }))
 	}
 	return m, cmd
 }
@@ -182,18 +196,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.repaint()
 
 	case tickMsg:
-		m.now = time.Time(msg)
+		m.now = clock.Local(time.Time(msg))
 		m, cmd := m.repaint()
 		return m, tea.Batch(cmd, m.tick())
 
 	case pulseMsg:
-		m.now = time.Time(msg)
-		if !m.pulsing() {
-			m.ticking = false
+		if msg.gen != m.pulseGen {
 			return m, nil
 		}
-		m, cmd := m.repaint()
-		return m, tea.Batch(cmd, pulse())
+		m.pulseAt = time.Time{} // следующий назначит Update
+		m.now = clock.Local(msg.at)
+		return m.repaint()
 
 	case paintMsg:
 		return m, m.paint()
@@ -213,8 +226,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case connMsg:
 		if msg.err != nil {
-			m.err = msg.err.Error()
-			return m.repaint()
+			m.client = nil
+			m.err = busError(msg.err)
+			mm, cmd := m.repaint()
+			return mm, tea.Batch(cmd, tea.Tick(RetryEvery, func(time.Time) tea.Msg { return retryMsg{} }))
+		}
+		if m.client != nil {
+			msg.c.Close() // уже подключились
+			return m, nil
 		}
 		m.client, m.changes = msg.c, msg.ch
 		return m, tea.Batch(m.list(), waitChange(m.changes))
@@ -223,6 +242,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.list(), waitChange(m.changes))
 
 	case retryMsg:
+		if m.client == nil {
+			return m, connect
+		}
 		return m, m.list()
 
 	case volSetMsg:
@@ -246,6 +268,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return mm, tea.Batch(cmd, tea.Tick(RetryEvery, func(time.Time) tea.Msg { return retryMsg{} }))
 		}
 		m.err = ""
+		old := m.ringing()
 		m.setLists(msg)
 		var size tea.Cmd
 		switch {
@@ -254,25 +277,37 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// и открыла служба, потому что сработало). Не звенит и так
 			// настроено — в компактный режим.
 			m.listed = true
-			m.goRinging()
-			if m.compactDef && !m.anyRinging() {
+			if !m.goRinging(nil) && m.compactDef {
 				m, size = m.enterCompact()
 			}
-		case m.compact && m.anyRinging():
-			// Сработало — из компактного режима на вкладку тревоги.
-			m.goRinging()
-			m, size = m.leaveCompact()
+		case m.typing():
+			// Посреди ввода экран не меняется: мигает вкладка.
+		default:
+			if m.goRinging(old) && m.compact {
+				m, size = m.leaveCompact()
+			}
 		}
 		// Остаток идущего таймера считается от m.now. Без свежего времени
 		// он вышел бы больше настоящего (5-секундный показал бы 6).
-		m.now = time.Now()
+		m.now = clock.Now()
 		mm, paint := m.repaint()
 		return mm, tea.Batch(size, paint)
+
+	case tea.PasteMsg:
+		if m.name.on {
+			return m.namePaste(msg.Content)
+		}
 
 	case tea.KeyPressMsg:
 		k := theme.Key(msg)
 		if k == "ctrl+c" {
 			return m, tea.Quit
+		}
+		if time.Now().Before(m.deaf) && k != "esc" {
+			return m, nil // печатали в другом окне, а это выскочило
+		}
+		if msg.IsRepeat && !m.name.on && !repeats(k) {
+			return m, nil // зажатая A не создаёт секундомеры десятками
 		}
 		if m.compact {
 			switch k {
@@ -296,9 +331,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "h" && !m.hintsFit() {
 			// Подсказки видны, пока h зажата. Если терминал не сообщает
 			// об отпускании, h включает и выключает их.
-			if msg.IsRepeat {
-				return m, nil
-			}
 			m.help = !m.help || m.releases
 			return m.repaint()
 		}
@@ -329,7 +361,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.pickKey(k) // при выборе дня ←/→ — дни, а не экраны
 		}
 		switch k {
-		case "q", "esc":
+		case "q", "esc", "backspace":
 			return m, tea.Quit
 		case "left":
 			m.scr = (m.scr + nScreens - 1) % nScreens
@@ -355,6 +387,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// repeats — повторять ли действие, пока клавиша k зажата: только у стрелок.
+func repeats(k string) bool {
+	switch k {
+	case "up", "down", "left", "right", "alt+up", "alt+down":
+		return true
+	}
+	return false
+}
+
+// typing — в окне сейчас что-то вводят.
+func (m model) typing() bool { return m.ed.on || m.name.on || m.set.ed.on }
+
 // hintWidth — сколько места под подсказки внизу окна.
 func (m model) hintWidth() int {
 	if m.width >= 24 && m.height >= 8 {
@@ -372,6 +416,12 @@ func (m model) hintsFit() bool {
 // gridShown — подсказки показаны сеткой: h зажата, а строкой они не влезли.
 func (m model) gridShown() bool { return m.help && !m.hintsFit() }
 
+// gridFull — сетке подсказок нужно всё место w×h: на экране времени, в
+// настройках — всегда, на экранах со списком — если на месте списка ей тесно.
+func (m model) gridFull(st theme.Styles, w, h int) bool {
+	return m.gridShown() && (m.scr == scrTime || len(st.HintGrid(m.hints(), w)) > h-TimerUpper-1)
+}
+
 // becomeReady — окно на своём экране: печатаем крупный текст заново.
 func (m model) becomeReady() (tea.Model, tea.Cmd) {
 	if m.ready {
@@ -386,9 +436,10 @@ func (m model) becomeReady() (tea.Model, tea.Cmd) {
 // размер окна), сначала стирается весь экран — иначе старый крупный текст
 // так и остался бы висеть: рисовалка Bubble Tea о нём не знает.
 func (m model) repaint() (model, tea.Cmd) {
-	_, big := m.render()
-	key := fmt.Sprint(m.width, m.height, m.scr, len(big))
-	for _, b := range big {
+	m.frame, m.big = m.render()
+	m.drawn = true
+	key := fmt.Sprint(m.width, m.height, m.scr, len(m.big))
+	for _, b := range m.big {
 		key += fmt.Sprint(b.at, b.scale, len(b.text()))
 	}
 	if key == m.layout {
@@ -404,7 +455,7 @@ func (m model) repaint() (model, tea.Cmd) {
 
 // paint — команда напечатать весь крупный текст текущего кадра.
 func (m model) paint() tea.Cmd {
-	_, big := m.render()
+	_, big := m.shown()
 	if !m.ready || len(big) == 0 {
 		return nil
 	}
@@ -472,11 +523,20 @@ func (b bigText) text() string {
 }
 
 func (m model) View() tea.View {
-	content, _ := m.render()
+	content, _ := m.shown()
 	v := tea.NewView(content)
 	v.AltScreen = true
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
 	return v
+}
+
+// shown — готовый кадр от repaint, а если состояние с тех пор менялось —
+// новый.
+func (m model) shown() (string, []bigText) {
+	if m.drawn {
+		return m.frame, m.big
+	}
+	return m.render()
 }
 
 // render собирает кадр и список крупного текста, который надо напечатать
@@ -500,6 +560,7 @@ func (m model) render() (string, []bigText) {
 	// Слишком тесно для рамки: вкладка, содержимое, подсказки.
 	h := max(m.height-2, 0)
 	body, big := m.body(st, m.width, h)
+	body = strings.Join(clip(strings.Split(body, "\n"), h), "\n")
 	frame := lipgloss.JoinVertical(lipgloss.Center,
 		lipgloss.PlaceHorizontal(m.width, lipgloss.Center,
 			m.tabs(st, m.width, func(n int) string { return strings.Repeat(" ", n) })),
@@ -509,24 +570,32 @@ func (m model) render() (string, []bigText) {
 	return locate(frame, big)
 }
 
-// locate находит в кадре места под крупный текст (theme.Locate).
+// clip — не больше h строк: лишнее вытолкнуло бы из окна нижнюю линию.
+func clip(rows []string, h int) []string { return rows[:min(len(rows), max(h, 0))] }
+
+// locate находит в кадре места под крупный текст (theme.Locate). Текст,
+// чьё место не поместилось, не печатается.
 func locate(frame string, big []bigText) (string, []bigText) {
 	frame, spots := theme.Locate(frame)
-	for i := range big {
-		big[i].at = spots[i]
+	var fit []bigText
+	for i, b := range big {
+		if at, ok := spots[i]; ok {
+			b.at = at
+			fit = append(fit, b)
+		}
 	}
-	return frame, big
+	return frame, fit
 }
 
 // body — содержимое текущего экрана, не больше w×h, и крупный текст в нём
 // (номер в списке = номер места в theme.Reserve).
 func (m model) body(st theme.Styles, w, h int) (string, []bigText) {
-	if m.set.on {
-		return m.settingsView(st, w, h)
-	}
-	if m.gridShown() && !m.scr.isList() {
+	if m.gridFull(st, w, h) || m.gridShown() && !m.scr.isList() {
 		// Подсказки на месте содержимого (у списков — на месте списка).
 		return lipgloss.JoinVertical(lipgloss.Left, st.HintGrid(m.hints(), w)...), nil
+	}
+	if m.set.on {
+		return m.settingsView(st, w, h)
 	}
 	switch m.scr {
 	case scrTime:
@@ -543,35 +612,52 @@ func (m model) body(st theme.Styles, w, h int) (string, []bigText) {
 	return "", nil
 }
 
-// pulsing — нужны ли частые кадры (каждые theme.PulseFrame): на экране
-// что-то мигает (сработавшее, редактируемый блок, место ввода имени) или
-// идёт секундомер с десятыми долями.
-func (m model) pulsing() bool {
-	if m.set.on && m.set.ed.on {
-		return true // мигает правимое время в настройках
+// TenthsEvery — как часто сменяются десятые доли секундомера.
+const TenthsEvery = 100 * time.Millisecond
+
+// nextPulse — когда после now на экране сменится фаза мигания (или десятые
+// доли секундомера): ровно тогда и нужен кадр, а не двадцать раз в секунду.
+// Нулевое время — мигать нечему.
+func (m model) nextPulse(now time.Time) time.Time {
+	var next time.Time
+	soon := func(at time.Time) {
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	every := func(d time.Duration) { soon(now.Truncate(d).Add(d)) } // мигание идёт по часам
+	blink := func(picked time.Time) {                               // а у того, что вводится, — от выбора поля
+		in := now.Sub(picked) % theme.BlinkPeriod
+		if in < theme.BlinkOff {
+			soon(now.Add(theme.BlinkOff - in))
+		} else {
+			soon(now.Add(theme.BlinkPeriod - in))
+		}
 	}
 	if m.anyRinging() {
-		return true // мигает вкладка
+		every(theme.AlertHalf) // мигает вкладка
 	}
-	switch m.scr {
-	case scrTime:
-		return m.watchesRunning() // мигает кнопка STW
-	case scrTimer:
-		return m.ed.on || m.name.on || m.timersPulsing()
-	case scrAlarm:
-		return m.ed.on || m.name.on || m.alarmsPulsing()
-	case scrStopwatch:
-		return m.name.on || m.watchesRunning()
-	case scrCalendar:
-		switch {
-		case m.cal.list != noList:
-			return m.ed.on || m.name.on || eventsRinging(m.listEvents())
-		case m.cal.menu:
-			return m.ed.on || m.name.on || eventsRinging(m.dayEvents())
+	switch {
+	case m.set.on:
+		if m.set.ed.on {
+			blink(m.set.ed.picked)
 		}
-		return m.cal.picking // мигает выбранный день
+	case m.ed.on:
+		blink(m.ed.picked)
+	case m.name.on:
+		blink(m.name.picked)
+	case m.scr == scrCalendar && m.cal.picking && !m.cal.menu && m.cal.list == noList:
+		blink(m.cal.picked) // мигает выбранный день
 	}
-	return false
+	if m.watchesRunning() && !m.set.on && !m.compact {
+		switch m.scr {
+		case scrTime:
+			every(theme.SlowHalf) // мигает кнопка STW
+		case scrStopwatch:
+			every(TenthsEvery)
+		}
+	}
+	return next
 }
 
 // tabs — все вкладки по кругу: текущая ровно по центру, по две соседние

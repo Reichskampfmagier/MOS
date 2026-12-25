@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/clock"
 	"magicos/internal/theme"
@@ -172,7 +173,7 @@ func (m model) timerCell(st theme.Styles, w, h, i, id int) ([]string, []bigText)
 	}
 	board := m.board(st, v[:], col)
 	scale := min(TimeScale, h-3, (w-2)/len(board.text())) // подпись, кнопки, конец
-	parts := []string{st.Header.Render(caption)}
+	parts := []string{st.Header.Render(ansi.Truncate(caption, w, "…"))}
 	var big []bigText
 	if scale >= 2 {
 		board.scale = scale
@@ -222,27 +223,20 @@ func (m model) timerTable(st theme.Styles, w, h, sel int) []string {
 		return place(w, h, lipgloss.JoinVertical(lipgloss.Left, rows...))
 	}
 
-	nameW := 0
-	for _, t := range m.timers {
-		nameW = max(nameW, lipgloss.Width(t.Name))
-		if m.name.on && m.name.id == t.ID {
-			nameW = max(nameW, len(m.name.text)+1)
-		}
+	// Ширина колонок: курсор, номер, [имя], состояние, остаток,
+	// длительность, конец, [прогресс].
+	const cursorW, numW, stateW, leftW, totalW, endW = 2, 3, 10, 12, 11, 11
+	const fixed = cursorW + numW + stateW + leftW + totalW + endW
+	names := make([]string, len(m.timers))
+	for j, t := range m.timers {
+		names[j] = t.Name
 	}
-	type col struct{ w int } // ширина колонки
-	cols := []col{{2}, {3}}  // курсор, номер
+	nameW := m.nameWidth(names, w-fixed-2)
+	barW := w - fixed - 1
 	if nameW > 0 {
-		cols = append(cols, col{max(nameW, 4) + 2})
+		barW -= nameW + 2
 	}
-	cols = append(cols, col{10}, col{12}, col{11}, col{11}) // состояние, остаток, длительность, конец
-	used := 0
-	for _, c := range cols {
-		used += c.w
-	}
-	barW := min(TimerBarMax, w-used-1)
-	if barW >= 5 {
-		cols = append(cols, col{barW}) // прогресс
-	}
+	barW = min(TimerBarMax, barW)
 
 	items := make([]item, len(m.timers))
 	lines := make([]string, len(m.timers))
@@ -256,48 +250,37 @@ func (m model) timerTable(st theme.Styles, w, h, sel int) []string {
 			bg := st.Tint[state]
 			text, glyph, dim = st.Highlight(state), glyph.Background(bg), st.Header.Background(bg)
 		}
-		cell := func(s lipgloss.Style, c col, v string) string { return s.Width(c.w).Render(v) }
+		cell := func(s lipgloss.Style, w int, v string) string { return s.Width(w).Render(v) }
 		var b strings.Builder
-		k := 0
-		next := func() col { c := cols[k]; k++; return c }
 		cursor := " "
 		if on {
 			cursor = theme.GlyphCursor
 		}
-		b.WriteString(cell(text, next(), cursor))
-		b.WriteString(cell(dim, next(), fmt.Sprint(j+1)))
+		b.WriteString(cell(text, cursorW, cursor))
+		b.WriteString(cell(dim, numW, fmt.Sprint(j+1)))
+		name := ""
 		if nameW > 0 {
-			c := next()
-			if m.name.on && m.name.id == t.ID {
-				typed := string(m.name.text)
-				caret := text.Foreground(st.Blink(m.now, m.name.picked)).Render(theme.GlyphCaret)
-				b.WriteString(text.Render(typed) + caret + text.Render(strings.Repeat(" ", max(c.w-len(m.name.text)-1, 0))))
-			} else {
-				b.WriteString(cell(text, c, t.Name))
-			}
+			name = m.nameCell(st, text, nameW, t.ID, t.Name) + text.Render("  ")
 		}
-		c := next()
 		if m.asking(t.ID) {
-			chip := m.deleteChip()
-			b.WriteString(chip + text.Render(strings.Repeat(" ", max(c.w-lipgloss.Width(chip), 0))))
+			b.WriteString(m.askCell(text, stateW) + name) // вопрос первым: в узком окне край строки не виден
 		} else {
-			b.WriteString(glyph.Render(theme.Glyph(state)) + cell(text, col{w: c.w - 1}, " "+t.Status))
+			b.WriteString(name + glyph.Render(theme.Glyph(state)) + cell(text, stateW-1, " "+t.Status))
 		}
 		left := t.Remaining(m.now)
-		b.WriteString(cell(text, next(), hmsString(left)))
-		b.WriteString(cell(dim, next(), hmsString(t.TotalDuration())))
-		b.WriteString(cell(text, next(), timerEnds(m, t)))
-		if k < len(cols) {
-			c := next()
+		b.WriteString(cell(text, leftW, hmsString(left)))
+		b.WriteString(cell(dim, totalW, hmsString(t.TotalDuration())))
+		b.WriteString(cell(text, endW, timerEnds(m, t)))
+		if barW >= 5 {
 			done := 0
 			if total := t.TotalDuration(); total > 0 {
-				done = int(float64(total-left) / float64(total) * float64(c.w))
+				done = int(float64(total-left) / float64(total) * float64(barW))
 			}
-			done = min(max(done, 0), c.w)
+			done = min(max(done, 0), barW)
 			sc := timerColor(st, t.Status) // прошедшее — цветом состояния, остальное — его тёмным
 			bar := text.Foreground(sc)
 			rest := text.Foreground(st.Shade(sc))
-			b.WriteString(bar.Render(strings.Repeat("━", done)) + rest.Render(strings.Repeat("─", c.w-done)))
+			b.WriteString(bar.Render(strings.Repeat("━", done)) + rest.Render(strings.Repeat("─", barW-done)))
 		}
 		row := b.String()
 		if pad := w - lipgloss.Width(row); pad > 0 {
@@ -309,8 +292,8 @@ func (m model) timerTable(st theme.Styles, w, h, sel int) []string {
 		}
 		lines[j] = row
 	}
-	if m.actErr != "" {
-		lines = append(lines, center(st.Error.Render(m.actErr)))
+	if s := m.noticeLine(st, w); s != "" {
+		lines = append(lines, s)
 	}
 	out := m.scrolled(st, lines, items, sel, h)
 	for len(out) < h {

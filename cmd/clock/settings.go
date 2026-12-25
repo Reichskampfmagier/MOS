@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/clock"
 	"magicos/internal/theme"
@@ -77,7 +78,7 @@ func (m model) settingsKey(k string) (tea.Model, tea.Cmd) {
 		save := m.saveVolume(false)
 		mm, paint := m.repaint()
 		return mm, tea.Batch(save, paint)
-	case "esc":
+	case "esc", "backspace":
 		m.set.on = false
 		return m.repaint()
 	}
@@ -255,10 +256,10 @@ func (m model) settingsView(st theme.Styles, w, h int) (string, []bigText) {
 		}
 		rows = append(rows, cursor+label.Width(labelW).Render(settingNames[i])+v)
 	}
-	if m.actErr != "" {
-		rows = append(rows, "", st.Error.Render(m.actErr))
+	if s := m.notice(); s != "" {
+		rows = append(rows, "", st.Error.Render(ansi.Truncate(s, w, "…")))
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, rows...), big
+	return lipgloss.JoinVertical(lipgloss.Left, around(rows, m.set.sel+2, h)...), big
 }
 
 // sleepEditView — правится время: выбранный блок мигает, как на табло.

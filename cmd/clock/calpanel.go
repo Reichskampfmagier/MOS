@@ -112,8 +112,8 @@ func (m model) eventRows(st theme.Styles, w, h int, items []item, cur int) []str
 	default:
 		lines = m.listRows(st, w, items, cur)
 	}
-	if m.actErr != "" {
-		lines = append(lines, center(st.Error.Render(m.actErr)))
+	if s := m.noticeLine(st, w); s != "" {
+		lines = append(lines, s)
 	}
 	out := m.scrolled(st, lines, items, cur, h)
 	for len(out) < h {
@@ -129,7 +129,9 @@ func (m model) dayStrip(st theme.Styles, w int, day time.Time, l []clock.Event, 
 	k := dayHour(w)
 	n := 24 * k
 	indent := max((w-n-2)/2, 1)
-	pos := func(t time.Time) int { return int(t.Sub(day).Hours() * float64(k)) }
+	// По часам на циферблате, а не по прошедшему времени: в день перевода
+	// часов они расходятся.
+	pos := func(t time.Time) int { return (t.Hour()*60 + t.Minute()) * k / 60 }
 
 	// Событие в знаке: видно самое важное — сработавшее, потом остальные.
 	marks := map[int]*clock.Event{}
@@ -144,9 +146,12 @@ func (m model) dayStrip(st theme.Styles, w int, day time.Time, l []clock.Event, 
 			marks[p] = e
 		}
 	}
-	nowP := -1
-	if dayStart(m.now).Equal(day) {
+	nowP := -1 // день впереди: ничего не прошло
+	switch today := dayStart(m.now); {
+	case today.Equal(day):
 		nowP = pos(m.now)
+	case today.After(day):
+		nowP = n
 	}
 	row := make([]cell, w)
 	hours := make([]cell, w)
@@ -158,8 +163,7 @@ func (m model) dayStrip(st theme.Styles, w int, day time.Time, l []clock.Event, 
 		if i%(3*k) == 0 {
 			c.c = st.Gray[0]
 		}
-		end := day.Add(time.Duration(float64(i+1) / float64(k) * float64(time.Hour)))
-		if end.Before(m.now) {
+		if i < nowP {
 			c = cell{'━', st.Shade(st.Gray[1]), nil}
 		}
 		if i == nowP {

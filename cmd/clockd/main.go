@@ -2,7 +2,8 @@
 // MagicOS. Всё живёт здесь, окно
 // clock только рисует. Будильник срабатывает и при закрытом окне. Служба сидит на сессионной шине D-Bus под именем
 // org.magicos.Clock; запускает её systemd при входе в систему или при первом обращении окна. Всё состояние она
-// записывает в файл после каждого изменения и читает при старте (state.go).
+// записывает в файл после каждого изменения и читает при старте (state.go). Ради будильника и таймера спящий
+// компьютер будит systemd (wake.go).
 package main
 
 import (
@@ -25,7 +26,11 @@ import (
 type server struct {
 	s   *clock.Store
 	snd *player
+	bad *trouble
 }
+
+// Trouble — что у службы не так; пустая строка — всё в порядке.
+func (v server) Trouble() (string, *dbus.Error) { return v.bad.String(), nil }
 
 func (v server) Volume() (int32, *dbus.Error) { return int32(v.s.Volume()), nil }
 
@@ -191,6 +196,32 @@ func busErr(err error) *dbus.Error {
 	return dbus.NewError(clock.Interface+".Error."+name, []any{err.Error()})
 }
 
+// SaveRetry — через сколько пробовать снова, если состояние не записалось
+// (например, кончилось место).
+const SaveRetry = time.Minute
+
+// watchZone зовёт changed, когда в системе сменили часовой пояс
+// (systemd-timedated говорит об этом на системной шине).
+func watchZone(changed func()) {
+	conn, err := dbus.ConnectSystemBus()
+	if err == nil {
+		err = conn.AddMatchSignal(
+			dbus.WithMatchObjectPath("/org/freedesktop/timedate1"),
+			dbus.WithMatchInterface("org.freedesktop.DBus.Properties"),
+			dbus.WithMatchMember("PropertiesChanged"),
+		)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "clockd: time zone changes:", err)
+		return
+	}
+	sigs := make(chan *dbus.Signal, 4)
+	conn.Signal(sigs)
+	for range sigs {
+		changed()
+	}
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "clockd:", err)
@@ -209,7 +240,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	saved, err := load(path)
+	saved, damage, err := load(path)
 	if err != nil {
 		return err
 	}
@@ -227,11 +258,21 @@ func run() error {
 		fmt.Fprintln(os.Stderr, "clockd: no sound:", err)
 	}
 	defer snd.Stop()
-	alert := &alerter{conn: conn, snd: snd}
+	emit := func() { conn.Emit(clock.ObjectPath, clock.Interface+"."+clock.Changed) }
+	bad := &trouble{changed: emit}
+	alert := &alerter{signal: func() (int, uint64) { return store.Signal() }, snd: snd, show: func() { showWindow(conn) }}
+	wake := newSleeper(conn, func() time.Time { return store.NextWake() }, func(err error) {
+		text := ""
+		if err != nil {
+			text = "can't wake the computer from sleep"
+		}
+		bad.set(&bad.wake, text)
+	})
 	store = clock.NewStore(func() {
-		conn.Emit(clock.ObjectPath, clock.Interface+"."+clock.Changed)
+		emit()
 		if live.Load() {
-			alert.Update(store.Ringing())
+			alert.Update()
+			wake.Update()
 		}
 		select {
 		case dirty <- struct{}{}:
@@ -239,15 +280,20 @@ func run() error {
 		}
 	})
 	var saving sync.Mutex // снимок и запись — по одному, иначе старый снимок может лечь поверх нового
-	flush := func() {
+	flush := func() error {
 		saving.Lock()
 		defer saving.Unlock()
-		if err := save(path, store.State()); err != nil {
+		err := save(path, store.State())
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "clockd: save:", err)
 		}
+		bad.set(&bad.save, saveTrouble(err))
+		return err
 	}
-	store.Restore(saved) // просроченное сработает сразу
-	srv := server{store, snd}
+	if n := store.Restore(saved); n > 0 {
+		damage = errors.Join(damage, fmt.Errorf("%d records make no sense", n))
+	}
+	srv := server{store, snd, bad}
 	if err := conn.Export(srv, clock.ObjectPath, clock.Interface); err != nil {
 		return err
 	}
@@ -275,16 +321,38 @@ func run() error {
 		return errors.New("already running")
 	}
 
-	// Писать в файл — только когда имя наше: вторая копия службы не должна
+	// Трогать файл — только когда имя наше: вторая копия службы не должна
 	// затереть состояние первой.
+	if damage != nil {
+		name, err := setAside(path)
+		if err != nil {
+			return fmt.Errorf("%w; %w", damage, err)
+		}
+		fmt.Fprintf(os.Stderr, "clockd: %s: %v; saved as %s\n", path, damage, name)
+		bad.set(&bad.damaged, "state was damaged, saved as "+name)
+	}
 	go func() {
-		for range dirty {
-			flush()
+		var retry <-chan time.Time
+		for {
+			select {
+			case <-dirty:
+			case <-retry:
+			}
+			retry = nil
+			if flush() != nil {
+				retry = time.After(SaveRetry)
+			}
 		}
 	}()
+	go wake.run()
 	live.Store(true)
+	if err := store.Run(); err != nil { // просроченное сработает сразу
+		return err
+	}
 	// Сработавшее до старта или пока службы не было.
-	alert.Update(store.Ringing())
+	alert.Update()
+	wake.Update()
+	go watchZone(store.Check)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

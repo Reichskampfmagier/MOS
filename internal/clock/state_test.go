@@ -88,7 +88,7 @@ func TestRestoreFiresWhatWasMissed(t *testing.T) {
 	watch := s.AddStopwatch()
 
 	r := restored(t, s, now.Add(2*time.Hour)) // включили в 14:00
-	r.check()
+	r.Check()
 
 	if x := r.List()[0]; x.ID != timer || x.Status != Alert {
 		t.Fatalf("timer: %+v", x)
@@ -141,7 +141,7 @@ func TestRinging(t *testing.T) {
 		t.Fatal("ringing before the deadline")
 	}
 	*now = now.Add(time.Second)
-	s.check()
+	s.Check()
 	if s.Ringing() != 1 {
 		t.Fatal("not ringing after the deadline")
 	}

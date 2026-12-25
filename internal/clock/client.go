@@ -208,6 +208,14 @@ func (c *Client) SetVolume(p int) error { return c.call("SetVolume", int32(p)).E
 // сохраняя её.
 func (c *Client) PreviewVolume(p int) error { return c.call("PreviewVolume", int32(p)).Err }
 
+// Trouble — что у службы не так, одной короткой строкой («not saved: …»);
+// пустая — всё в порядке.
+func (c *Client) Trouble() (string, error) {
+	var s string
+	err := c.call("Trouble").Store(&s)
+	return s, err
+}
+
 // Changes — канал, в который приходит пустое значение каждый раз, когда
 // служба сообщает об изменении списка.
 func (c *Client) Changes() (<-chan struct{}, error) {

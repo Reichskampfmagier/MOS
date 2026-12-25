@@ -42,13 +42,13 @@ func TestAlarmRingsAndOff(t *testing.T) {
 	s, now, changes := fakeStore(t)
 	id, _ := s.AddAlarm(12, 1, 0)
 	*now = now.Add(59 * time.Second)
-	s.check()
+	s.Check()
 	if a := alarmStatus(t, s, id); a.Status != On {
 		t.Fatalf("too early: %+v", a)
 	}
 	before := *changes
 	*now = now.Add(time.Second) // 12:01:00
-	s.check()
+	s.Check()
 	if a := alarmStatus(t, s, id); a.Status != Ringing || a.At != 0 {
 		t.Fatalf("should ring: %+v", a)
 	}
@@ -58,7 +58,7 @@ func TestAlarmRingsAndOff(t *testing.T) {
 	// Будильник одноразовый: погасили — выключен, сам больше не сработает.
 	must(t, s.AlarmOff(id))
 	*now = now.Add(24 * time.Hour)
-	s.check()
+	s.Check()
 	if a := alarmStatus(t, s, id); a.Status != Off {
 		t.Fatalf("after off: %+v", a)
 	}
@@ -75,7 +75,7 @@ func TestAlarmAfterSleep(t *testing.T) {
 	s, now, _ := fakeStore(t)
 	id, _ := s.AddAlarm(7, 0, 0)   // завтра в 7:00
 	*now = now.Add(30 * time.Hour) // проснулись послезавтра в 18:00
-	s.check()
+	s.Check()
 	if a := alarmStatus(t, s, id); a.Status != Ringing {
 		t.Fatalf("after sleep: %+v", a)
 	}
@@ -112,27 +112,142 @@ func TestAlarmEditRenameRemove(t *testing.T) {
 	}
 }
 
-// Без идущих таймеров служба всё равно сверяется с часами, если есть
-// включённый будильник, и перестаёт, когда ждать нечего.
+// Проверка назначается ровно на ближайший срок, а когда ждать нечего —
+// ни на какой.
 func TestAlarmSchedulesCheck(t *testing.T) {
 	s, _, _ := fakeStore(t)
-	planned := 0
-	s.after = func(d time.Duration, f func()) func() bool {
-		if d > CheckEvery {
-			t.Errorf("check in %v, want ≤ %v", d, CheckEvery)
-		}
-		planned++
-		return func() bool { return true }
-	}
+	var planned time.Time
+	s.plan = func(at time.Time) { planned = at }
 	id, _ := s.AddAlarm(7, 0, 0)
-	if planned == 0 {
-		t.Fatal("alarm on, but no check planned")
+	if want := time.Date(2026, 11, 24, 7, 0, 0, 0, time.UTC); !planned.Equal(want) {
+		t.Fatalf("check at %v, want %v", planned, want)
 	}
 	must(t, s.AlarmOff(id))
-	planned = 0
-	s.check()
-	if planned != 0 {
-		t.Fatal("nothing to wait for, but check planned")
+	if !planned.IsZero() {
+		t.Fatalf("nothing to wait for, but check at %v", planned)
+	}
+}
+
+// Будильник по дням, который не погасили, звонит и на следующий день: и
+// сам, и после перезапуска службы.
+func TestAlarmRepeatsUnstopped(t *testing.T) {
+	s, now, _ := fakeStore(t)
+	id, _ := s.AddAlarm(12, 1, AllDays)
+	*now = now.Add(time.Minute)
+	s.Check()
+	_, first := s.Signal()
+	tomorrow := time.Date(2026, 11, 24, 12, 1, 0, 0, time.UTC)
+	if a := alarmStatus(t, s, id); a.Status != Ringing || a.At != tomorrow.UnixMilli() {
+		t.Fatalf("ringing: %+v", a)
+	}
+	s.Check() // в тот же день второй раз не звонит
+	if _, n := s.Signal(); n != first {
+		t.Fatal("rang twice")
+	}
+	r := restored(t, s, tomorrow)
+	r.Check()
+	if _, n := r.Signal(); n != 2 { // непогашенное после старта и новый звонок
+		t.Fatalf("restored: fired %d", n)
+	}
+	*now = tomorrow
+	s.Check()
+	if _, n := s.Signal(); n != first+1 {
+		t.Fatal("silent the next day")
+	}
+	// Проспал неделю — звонок один, следующий — завтра.
+	*now = tomorrow.AddDate(0, 0, 7).Add(time.Hour)
+	s.Check()
+	if a := alarmStatus(t, s, id); a.At != tomorrow.AddDate(0, 0, 8).UnixMilli() {
+		t.Fatalf("after a week: %+v", a)
+	}
+}
+
+// Прежние версии не хранили срок у звенящего: он назначается заново.
+func TestRestoreOldRinging(t *testing.T) {
+	r, _, _ := fakeStore(t)
+	r.Restore(State{Version: 2, Alarms: []Alarm{{ID: 1, Status: Ringing, Hour: 7, Days: AllDays}, {ID: 2, Status: Ringing, Hour: 7}}})
+	if a := alarmStatus(t, r, 1); a.Status != Ringing || a.At != time.Date(2026, 11, 24, 7, 0, 0, 0, time.UTC).UnixMilli() {
+		t.Fatalf("daily: %+v", a)
+	}
+	if a := alarmStatus(t, r, 2); a.Status != Ringing || a.At != 0 {
+		t.Fatalf("one-shot: %+v", a)
+	}
+}
+
+// Часы врали на год вперёд и поправились — будильник не ждёт следующего
+// года, а таймер — дольше своего времени.
+func TestClockSetBack(t *testing.T) {
+	s, now, _ := fakeStore(t)
+	right := *now
+	*now = now.AddDate(1, 0, 0)
+	id, _ := s.AddAlarm(13, 0, 0)
+	tid, _ := s.Add(time.Minute)
+	must(t, s.Start(tid))
+	*now = right
+	s.Check()
+	if a := alarmStatus(t, s, id); a.At != right.Add(time.Hour).UnixMilli() {
+		t.Fatalf("alarm: %+v", a)
+	}
+	if x := status(t, s, tid); x.Left != 60_000 {
+		t.Fatalf("timer: %+v", x)
+	}
+	// Подвели на две секунды сразу после звонка — второй раз не звонит.
+	daily, _ := s.AddAlarm(12, 30, AllDays)
+	*now = right.Add(30 * time.Minute)
+	s.Check()
+	must(t, s.AlarmStop(daily))
+	*now = now.Add(-2 * time.Second)
+	s.Check()
+	if a := alarmStatus(t, s, daily); a.At != right.Add(24*time.Hour+30*time.Minute).UnixMilli() {
+		t.Fatalf("daily: %+v", a)
+	}
+}
+
+// Переехали: будильник на 7:00 звонит в 7:00 по новому поясу — и на ходу,
+// и после перезапуска службы.
+func TestAlarmFollowsZone(t *testing.T) {
+	kyiv, ny := zone(t, "Europe/Kyiv"), zone(t, "America/New_York")
+	s, now, _ := fakeStore(t)
+	*now = time.Date(2026, 11, 23, 22, 0, 0, 0, kyiv)
+	id, _ := s.AddAlarm(7, 0, 0)
+	saved := s.State()
+	*now = now.In(ny)
+	want := time.Date(2026, 11, 24, 7, 0, 0, 0, ny).UnixMilli()
+	s.Check()
+	if a := alarmStatus(t, s, id); a.At != want {
+		t.Fatalf("live: %v", time.UnixMilli(a.At).In(ny))
+	}
+	r, rnow, _ := fakeStore(t)
+	*rnow = *now
+	r.Restore(saved)
+	if a := alarmStatus(t, r, id); a.At != want {
+		t.Fatalf("restored: %v", time.UnixMilli(a.At).In(ny))
+	}
+}
+
+func zone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	return loc
+}
+
+// Будит компьютер ближайшее из будильников и таймеров, но не событие.
+func TestNextWake(t *testing.T) {
+	s, now, _ := fakeStore(t)
+	if _, err := s.AddEvent(now.Add(time.Minute), "x"); err != nil || !s.NextWake().IsZero() {
+		t.Fatal("an event wakes the computer")
+	}
+	s.AddAlarm(12, 30, 0)
+	if want := now.Add(30 * time.Minute); !s.NextWake().Equal(want) {
+		t.Fatalf("alarm: %v", s.NextWake())
+	}
+	id, _ := s.Add(time.Minute)
+	must(t, s.Start(id))
+	if want := now.Add(time.Minute); !s.NextWake().Equal(want) {
+		t.Fatalf("timer: %v", s.NextWake())
 	}
 }
 
@@ -178,7 +293,7 @@ func TestAlarmStop(t *testing.T) {
 		t.Fatalf("stop not ringing: %v", err)
 	}
 	*now = now.Add(time.Minute)
-	s.check()
+	s.Check()
 	for _, id := range []uint32{once, daily} {
 		if a := alarmStatus(t, s, id); a.Status != Ringing {
 			t.Fatalf("alarm %d: %+v", id, a)
@@ -201,5 +316,28 @@ func TestAlarmStop(t *testing.T) {
 	}
 	if _, err := s.AddAlarm(7, 0, AllDays+1); err != ErrBadTime {
 		t.Fatalf("bad days: %v", err)
+	}
+}
+
+// Часа, который пропал при переводе часов, нет: звонит позже, а не раньше.
+func TestNextAtMissingHour(t *testing.T) {
+	for _, c := range []struct {
+		zone    string
+		y, d    int
+		mo      time.Month
+		h, m    int
+		wantH   int
+		wantMin int
+	}{
+		{"Europe/Kyiv", 2027, 28, time.March, 3, 30, 4, 30},
+		{"America/New_York", 2027, 14, time.March, 2, 30, 3, 30},
+		{"America/Santiago", 2027, 5, time.September, 0, 30, 1, 30}, // полночь
+	} {
+		loc := zone(t, c.zone)
+		now := time.Date(c.y, c.mo, c.d-1, 12, 0, 0, 0, loc)
+		want := time.Date(c.y, c.mo, c.d, c.wantH, c.wantMin, 0, 0, loc)
+		if got := nextAt(now, c.h, c.m, 0); !got.Equal(want) {
+			t.Errorf("%s: %v, want %v", c.zone, got, want)
+		}
 	}
 }

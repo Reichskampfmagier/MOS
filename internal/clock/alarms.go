@@ -8,17 +8,22 @@ type alarm struct {
 	status       string
 	hour, minute int
 	days         Days      // дни повтора; пусто — одноразовый
-	at           time.Time // только для on: когда сработает
+	at           time.Time // когда сработает; только у того, кто ждёт (waits)
+	rang         time.Time // на какой срок звонил в последний раз
 	name         string
 }
 
+// waits — ждёт своего времени: включён или звонит, но с днями повтора —
+// тогда следующий звонок уже назначен.
+func (a *alarm) waits() bool { return a.status == On || a.status == Ringing && a.days != 0 }
+
 // nextAt — ближайший момент hour:minute после now в один из дней days.
-// Без дней — сегодня, а если это время уже прошло — завтра. Через
-// time.Date, чтобы переход на летнее время не сбивал часы.
+// Без дней — сегодня, а если это время уже прошло — завтра. Через Moment,
+// чтобы переход на летнее время не сбивал часы.
 func nextAt(now time.Time, hour, minute int, days Days) time.Time {
 	y, m, d := now.Date()
 	for i := 0; ; i++ {
-		at := time.Date(y, m, d+i, hour, minute, 0, 0, now.Location())
+		at := Moment(y, m, d+i, hour, minute, now.Location())
 		if at.After(now) && (days == 0 || days.Has(at.Weekday())) {
 			return at
 		}
@@ -46,7 +51,7 @@ func (s *Store) ListAlarms() []Alarm {
 // view — будильник, как его видят окно и служба.
 func (a *alarm) view() Alarm {
 	x := Alarm{ID: a.id, Status: a.status, Hour: int32(a.hour), Minute: int32(a.minute), Days: a.days, Name: a.name}
-	if a.status == On {
+	if a.waits() {
 		x.At = a.at.UnixMilli()
 	}
 	return x

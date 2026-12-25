@@ -105,8 +105,7 @@ const (
 func (m model) weekMarks() [7][24]int {
 	var marks [7][24]int
 	now := m.now
-	y, mo, d := now.Date()
-	start := time.Date(y, mo, d-clock.DayIndex(now.Weekday()), 0, 0, 0, 0, now.Location())
+	monday := dayStart(now).AddDate(0, 0, -clock.DayIndex(now.Weekday()))
 	put := func(day, hour, k int) {
 		if day >= 0 && day < 7 && hour >= 0 && hour < 24 {
 			marks[day][hour] = max(marks[day][hour], k)
@@ -122,7 +121,7 @@ func (m model) weekMarks() [7][24]int {
 				if a.Days&(1<<day) == 0 {
 					continue
 				}
-				at := time.Date(start.Year(), start.Month(), start.Day()+day, h, int(a.Minute), 0, 0, now.Location())
+				at := at(monday.AddDate(0, 0, day), h, int(a.Minute), now.Location())
 				k := weekOn
 				switch {
 				case a.Status == clock.Off:
@@ -134,7 +133,7 @@ func (m model) weekMarks() [7][24]int {
 			}
 		case a.Status == clock.On:
 			at := time.UnixMilli(a.At).In(now.Location())
-			if day := int(at.Sub(start).Hours() / 24); at.After(now) && day < 7 {
+			if at.After(now) && dayStart(at).Before(monday.AddDate(0, 0, 7)) {
 				put(clock.DayIndex(at.Weekday()), at.Hour(), weekOn)
 			}
 		}
@@ -265,13 +264,14 @@ func (m model) alarmTable(st theme.Styles, w, h, sel int) []string {
 	case len(m.alarms) == 0:
 		return place(w, h, center(st.Dim.Render("no alarms")))
 	}
-	nameW := 0
-	for _, a := range m.alarms {
-		nameW = max(nameW, lipgloss.Width(a.Name))
-		if m.name.on && m.name.id == a.ID {
-			nameW = max(nameW, len(m.name.text)+1)
-		}
+	// Ширина колонок: курсор, номер, [имя], состояние, время, дни, когда,
+	// через сколько.
+	const cursorW, numW, stateW, timeW, daysW, nextW, inW = 2, 3, 10, 8, 23, 13, 7
+	names := make([]string, len(m.alarms))
+	for j, a := range m.alarms {
+		names[j] = a.Name
 	}
+	nameW := m.nameWidth(names, w-(cursorW+numW+stateW+timeW+daysW+nextW+inW)-2)
 	items := make([]item, len(m.alarms))
 	lines := make([]string, len(m.alarms))
 	for j, a := range m.alarms {
@@ -294,27 +294,21 @@ func (m model) alarmTable(st theme.Styles, w, h, sel int) []string {
 		if on {
 			cursor = theme.GlyphCursor
 		}
-		b.WriteString(cellW(text, 2, cursor))
-		b.WriteString(cellW(dim, 3, fmt.Sprint(j+1)))
+		b.WriteString(cellW(text, cursorW, cursor))
+		b.WriteString(cellW(dim, numW, fmt.Sprint(j+1)))
+		name := ""
 		if nameW > 0 {
-			nw := max(nameW, 4) + 2
-			if m.name.on && m.name.id == a.ID {
-				caret := text.Foreground(st.Blink(m.now, m.name.picked)).Render(theme.GlyphCaret)
-				b.WriteString(text.Render(string(m.name.text)) + caret + text.Render(strings.Repeat(" ", max(nw-len(m.name.text)-1, 0))))
-			} else {
-				b.WriteString(cellW(text, nw, a.Name))
-			}
+			name = m.nameCell(st, text, nameW, a.ID, a.Name) + text.Render("  ")
 		}
 		if m.asking(a.ID) {
-			chip := m.deleteChip()
-			b.WriteString(chip + text.Render(strings.Repeat(" ", max(10-lipgloss.Width(chip), 0))))
+			b.WriteString(m.askCell(text, stateW) + name) // вопрос первым: в узком окне край строки не виден
 		} else {
-			b.WriteString(glyph.Render(theme.Glyph(state)) + cellW(text, 9, " "+a.Status))
+			b.WriteString(name + glyph.Render(theme.Glyph(state)) + cellW(text, stateW-1, " "+a.Status))
 		}
-		b.WriteString(cellW(val, 8, fmt.Sprintf("%02d:%02d", a.Hour, a.Minute)))
+		b.WriteString(cellW(val, timeW, fmt.Sprintf("%02d:%02d", a.Hour, a.Minute)))
 		// Дни повтора: включённые — ярче, остальные — тёмные; без дней — once.
 		if a.Days == 0 {
-			b.WriteString(cellW(val, 23, "once"))
+			b.WriteString(cellW(val, daysW, "once"))
 		} else {
 			for d, name := range dayNames {
 				s := text.Foreground(st.Shade(st.Gray[1]))
@@ -337,7 +331,7 @@ func (m model) alarmTable(st theme.Styles, w, h, sel int) []string {
 		if next == "—" {
 			nextS, inS = dim, dim
 		}
-		b.WriteString(cellW(nextS, 13, next))
+		b.WriteString(cellW(nextS, nextW, next))
 		b.WriteString(inS.Render(in))
 		row := b.String()
 		if pad := w - lipgloss.Width(row); pad > 0 {
@@ -349,8 +343,8 @@ func (m model) alarmTable(st theme.Styles, w, h, sel int) []string {
 		}
 		lines[j] = lipgloss.NewStyle().MaxWidth(w).Render(row)
 	}
-	if m.actErr != "" {
-		lines = append(lines, center(st.Error.Render(m.actErr)))
+	if s := m.noticeLine(st, w); s != "" {
+		lines = append(lines, s)
 	}
 	out := m.scrolled(st, lines, items, sel, h)
 	for len(out) < h {

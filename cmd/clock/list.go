@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/clock"
 	"magicos/internal/theme"
@@ -88,20 +89,19 @@ func (b bigText) plain() string {
 func (m model) listScreen(st theme.Styles, w, h int, p panel, items []item, sel int, empty string) (string, []bigText) {
 	var rows []string
 	center := func(s string) string { return lipgloss.PlaceHorizontal(w, lipgloss.Center, s) }
-	errLine := func(s string) string { return center(lipgloss.NewStyle().Foreground(st.Color(theme.Error)).Render(s)) }
 	switch {
 	case m.gridShown():
 		rows = strings.Split(center(lipgloss.JoinVertical(lipgloss.Left, st.HintGrid(m.hints(), w)...)), "\n")
 		sel = -1
 	case m.err != "":
-		rows = append(rows, errLine(m.err))
+		rows = append(rows, center(st.Error.Render(m.err)))
 	case len(items) == 0:
 		rows = append(rows, center(st.Dim.Render(empty)))
 	default:
 		rows = m.listRows(st, w, items, sel)
 	}
-	if m.actErr != "" && !m.gridShown() {
-		rows = append(rows, errLine(m.actErr))
+	if s := m.noticeLine(st, w); s != "" && !m.gridShown() {
+		rows = append(rows, s)
 	}
 
 	// Верх: пустая строка, [строка над табло, пустая], табло, пустая,
@@ -135,7 +135,15 @@ func (m model) listScreen(st theme.Styles, w, h int, p panel, items []item, sel 
 		if p.below != "" {
 			plain = append(plain, p.below)
 		}
-		return lipgloss.JoinVertical(lipgloss.Center, append(append(plain, ""), rows...)...), nil
+		// Список — сколько влезет, но выбранная строка видна всегда.
+		plain = append(plain, "")
+		if room := h - len(plain); room >= 3 {
+			rows = m.scrolled(st, rows, items, sel, room)
+		} else {
+			plain = plain[:min(max(h-1, 0), len(plain)-1)]
+			rows = around(rows, sel, h-len(plain))
+		}
+		return lipgloss.JoinVertical(lipgloss.Center, append(plain, rows...)...), nil
 	}
 	rows = m.scrolled(st, rows, items, sel, listH)
 	// Табло всегда на одном месте: блок занимает всю высоту h, а список
@@ -201,16 +209,15 @@ func (m model) scrolled(st theme.Styles, rows []string, items []item, sel, n int
 // listRows — строки списка во всю ширину w, прижаты влево: курсор, имя,
 // глиф, info. У выбранной строки фон идёт до правого края.
 func (m model) listRows(st theme.Styles, w int, items []item, sel int) []string {
-	nameW := 0 // ширина колонки имён
+	var names []string
+	infoW := 0
 	for _, it := range items {
-		if it.header != "" {
-			continue
-		}
-		nameW = max(nameW, lipgloss.Width(it.name))
-		if m.name.on && m.name.id == it.id {
-			nameW = max(nameW, lipgloss.Width(string(m.name.text))+1) // +1 — место ввода
+		if it.header == "" {
+			names = append(names, it.name)
+			infoW = max(infoW, lipgloss.Width(it.info))
 		}
 	}
+	nameW := m.nameWidth(names, w-2-2-2-infoW) // курсор, зазор, глиф с пробелом
 	rows := make([]string, len(items))
 	for i, it := range items {
 		if it.header != "" {
@@ -230,23 +237,16 @@ func (m model) listRows(st theme.Styles, w int, items []item, sel int) []string 
 		} else {
 			b.WriteString("  ")
 		}
+		if on && m.asking(it.id) {
+			b.WriteString(m.deleteChip() + text.Render(" ")) // первым: в узком окне край строки не виден
+		}
 		if nameW > 0 {
-			name := text.Render(it.name)
-			width := lipgloss.Width(it.name)
-			if m.name.on && m.name.id == it.id {
-				typed := string(m.name.text)
-				caret := text.Foreground(st.Blink(m.now, m.name.picked)).Render(theme.GlyphCaret)
-				name, width = text.Render(typed)+caret, lipgloss.Width(typed)+1
-			}
-			b.WriteString(name + text.Render(strings.Repeat(" ", nameW-width+2)))
+			b.WriteString(m.nameCell(st, text, nameW, it.id, it.name) + text.Render("  "))
 		}
 		b.WriteString(glyph.Render(theme.Glyph(it.state)))
 		b.WriteString(text.Render(" " + it.info))
-		if on && m.asking(it.id) {
-			b.WriteString(text.Render(" ") + m.deleteChip())
-		}
 
-		row := b.String()
+		row := ansi.Truncate(b.String(), w, "")
 		if pad := w - lipgloss.Width(row); pad > 0 {
 			if on {
 				row += text.Render(strings.Repeat(" ", pad))
@@ -257,6 +257,15 @@ func (m model) listRows(st theme.Styles, w int, items []item, sel int) []string 
 		rows[i] = row
 	}
 	return rows
+}
+
+// noticeLine — строка notice по центру ширины w; "" — всё в порядке.
+func (m model) noticeLine(st theme.Styles, w int) string {
+	s := m.notice()
+	if s == "" {
+		return ""
+	}
+	return lipgloss.PlaceHorizontal(w, lipgloss.Center, st.Error.Render(ansi.Truncate(s, w, "…")))
 }
 
 // moveSel — выбор на соседнюю строку (↑/↓) в списке ids.

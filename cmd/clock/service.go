@@ -24,18 +24,16 @@ type (
 	// listsMsg — свежие списки. sel — что выбрать после действия на
 	// экране scr (0 — оставить как есть).
 	listsMsg struct {
-		timers   []clock.Timer
-		alarms   []clock.Alarm
-		watches  []clock.Stopwatch
-		events   []clock.Event
-		volume   int         // громкость сигнала, %
-		sleep    clock.Sleep // время сна
-		daylight bool        // показывать ли световой день
-		compact  bool        // открывать ли окно в компактном режиме
-		err      error       // не удалось получить списки
-		actErr   error       // не удалось действие
-		scr      screen
-		sel      uint32
+		timers  []clock.Timer
+		alarms  []clock.Alarm
+		watches []clock.Stopwatch
+		events  []clock.Event
+		set     serviceSettings
+		trouble string // что не так у самой службы
+		err     error  // не удалось получить списки
+		actErr  error  // не удалось действие
+		scr     screen
+		sel     uint32
 	}
 	changedMsg struct{}
 	retryMsg   struct{}
@@ -51,14 +49,18 @@ func connect() tea.Msg {
 		return connMsg{err: err}
 	}
 	ch, err := c.Changes()
-	return connMsg{c: c, ch: ch, err: err}
+	if err != nil {
+		c.Close()
+		return connMsg{err: err}
+	}
+	return connMsg{c: c, ch: ch}
 }
 
 // waitChange ждёт сигнала от службы, что списки изменились.
 func waitChange(ch <-chan struct{}) tea.Cmd {
 	return func() tea.Msg {
 		if _, ok := <-ch; !ok {
-			return nil
+			return connMsg{err: errors.New("no user bus")} // шина пропала — подключаться заново
 		}
 		return changedMsg{}
 	}
@@ -79,8 +81,13 @@ func fetch(c *clock.Client) listsMsg {
 		return listsMsg{err: err}
 	}
 	e, err := c.ListEvents()
-	msg := listsMsg{timers: t, alarms: a, watches: w, events: e, err: err}
-	fetchSettings(c, &msg)
+	if err != nil {
+		return listsMsg{err: err}
+	}
+	msg := listsMsg{timers: t, alarms: a, watches: w, events: e, set: fetchSettings(c)}
+	if msg.trouble, err = c.Trouble(); err != nil {
+		msg.trouble = busError(err)
+	}
 	return msg
 }
 
@@ -126,10 +133,8 @@ func (m *model) setLists(msg listsMsg) {
 	m.watchSel = pickSel(watchIDs(m.watches), m.watchSel, want(scrStopwatch), old)
 
 	m.events = msg.events
-	m.volume = msg.volume
-	m.sleep = msg.sleep
-	m.daylight = msg.daylight
-	m.compactDef = msg.compact
+	m.trouble = msg.trouble
+	msg.set.apply(m)
 	if msg.scr == scrCalendar && msg.sel != 0 {
 		m.eventSel = msg.sel // только что созданное или перенесённое
 	}
@@ -153,11 +158,29 @@ func pickSel(ids []uint32, cur, want uint32, old int) uint32 {
 
 // busError — понятная подпись ошибки службы.
 func busError(err error) string {
-	const unknown = "org.freedesktop.DBus.Error.ServiceUnknown"
+	name := ""
 	var v dbus.Error
 	var p *dbus.Error
-	if (errors.As(err, &v) && v.Name == unknown) || (errors.As(err, &p) && p.Name == unknown) {
+	switch {
+	case errors.As(err, &v):
+		name = v.Name
+	case errors.As(err, &p):
+		name = p.Name
+	}
+	switch name {
+	case "org.freedesktop.DBus.Error.ServiceUnknown":
 		return "clockd not running"
+	case "org.freedesktop.DBus.Error.UnknownMethod":
+		return "clockd is outdated: systemctl --user restart magicos-clockd" // пакет обновили, а служба прежняя
 	}
 	return err.Error()
+}
+
+// notice — строка об ошибке внизу экрана: не удалось действие или беда у
+// самой службы. "" — всё в порядке.
+func (m model) notice() string {
+	if m.actErr != "" {
+		return m.actErr
+	}
+	return m.trouble
 }

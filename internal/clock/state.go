@@ -50,10 +50,12 @@ func (s *Store) State() State {
 }
 
 // Restore заменяет всё состояние сохранённым. Записи, которые не имеют
-// смысла (неизвестный статус, время вне границ), пропускаются. Что
-// просрочено, сработает при ближайшей проверке — сразу же.
-func (s *Store) Restore(st State) {
+// смысла (неизвестный статус, время вне границ), пропускаются; сколько их
+// было — skipped. Что просрочено, сработает при ближайшей проверке — сразу же.
+func (s *Store) Restore(st State) (skipped int) {
 	s.mu.Lock()
+	now := s.wall()
+	ringing := false
 	s.timers, s.alarms, s.watches, s.events = nil, nil, nil, nil
 	s.lastID, s.alarmID, s.watchID, s.eventID = 0, 0, 0, 0
 	s.volume = DefaultVolume
@@ -76,6 +78,7 @@ func (s *Store) Restore(st State) {
 	for _, t := range st.Timers {
 		total := ms(t.Total)
 		if t.ID == 0 || total <= 0 || total > MaxTotal || !slices.Contains([]string{Wait, Run, Pause, Alert}, t.Status) {
+			skipped++
 			continue
 		}
 		e := &entry{id: t.ID, status: t.Status, total: total, left: min(max(ms(t.Left), 0), total), name: cleanName(t.Name)}
@@ -87,7 +90,7 @@ func (s *Store) Restore(st State) {
 		case Wait:
 			e.left = total
 		case Alert:
-			e.left = 0
+			e.left, ringing = 0, true
 		}
 		s.timers = append(s.timers, e)
 		s.lastID = max(s.lastID, t.ID)
@@ -96,18 +99,24 @@ func (s *Store) Restore(st State) {
 	for _, x := range st.Alarms {
 		h, m := int(x.Hour), int(x.Minute)
 		if x.ID == 0 || badTime(h, m, x.Days) || !slices.Contains([]string{On, Off, Ringing}, x.Status) {
+			skipped++
 			continue
 		}
 		a := &alarm{id: x.ID, status: x.Status, hour: h, minute: m, days: x.Days, name: cleanName(x.Name)}
-		if a.status == On {
-			a.at = time.UnixMilli(x.At)
+		if a.waits() {
+			// Прежние версии у звенящего срок не хранили.
+			if a.at = time.UnixMilli(x.At); x.At <= 0 {
+				a.at = s.next(a)
+			}
 		}
+		ringing = ringing || a.status == Ringing
 		s.alarms = append(s.alarms, a)
 		s.alarmID = max(s.alarmID, x.ID)
 	}
 
 	for _, x := range st.Stopwatches {
 		if x.ID == 0 || (x.Status != Run && x.Status != Pause) {
+			skipped++
 			continue
 		}
 		w := &stopwatch{id: x.ID, status: x.Status, acc: max(ms(x.Acc), 0), name: cleanName(x.Name)}
@@ -124,15 +133,22 @@ func (s *Store) Restore(st State) {
 	for _, x := range st.Events {
 		name := cleanName(x.Name)
 		if x.ID == 0 || name == "" || !slices.Contains([]string{On, Ringing, Seen}, x.Status) {
+			skipped++
 			continue
 		}
+		ringing = ringing || x.Status == Ringing
 		s.events = append(s.events, &event{id: x.ID, at: time.UnixMilli(x.At), name: name, status: x.Status})
 		s.eventID = max(s.eventID, x.ID)
 	}
 
+	if ringing {
+		s.fired++ // непогашенное после перезапуска звонит снова
+	}
+	s.settle(now)
 	s.schedule()
 	s.mu.Unlock()
 	s.changed()
+	return skipped
 }
 
 func ms(n int64) time.Duration { return time.Duration(n) * time.Millisecond }

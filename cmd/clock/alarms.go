@@ -104,8 +104,7 @@ func (m model) alarmKey(k string) (tea.Model, tea.Cmd) {
 		if !m.canAdd() {
 			return m, nil
 		}
-		now := time.Now()
-		m.ed = alarmEditor(0, now.Hour(), now.Minute(), 0)
+		m.ed = alarmEditor(0, m.now.Hour(), m.now.Minute(), 0)
 		return m.repaint()
 	}
 	i := m.selectedAlarm()

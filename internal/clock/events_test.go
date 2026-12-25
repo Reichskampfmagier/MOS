@@ -31,7 +31,7 @@ func TestEventLifecycle(t *testing.T) {
 		t.Fatalf("seen before ringing: %v", err)
 	}
 	*now = at
-	s.check()
+	s.Check()
 	if e := eventStatus(t, s, id); e.Status != Ringing {
 		t.Fatalf("should ring: %+v", e)
 	}
@@ -41,7 +41,7 @@ func TestEventLifecycle(t *testing.T) {
 	}
 	// Замеченное остаётся, пока его не удалят.
 	*now = now.Add(48 * time.Hour)
-	s.check()
+	s.Check()
 	if e := eventStatus(t, s, id); e.Status != Seen {
 		t.Fatalf("later: %+v", e)
 	}
@@ -71,7 +71,7 @@ func TestEventRules(t *testing.T) {
 	}
 	// Перенос сработавшего — оно снова ждёт.
 	*now = now.Add(time.Hour)
-	s.check()
+	s.Check()
 	must(t, s.SetEvent(id, now.Add(time.Hour)))
 	if e := eventStatus(t, s, id); e.Status != On {
 		t.Fatalf("after set: %+v", e)
@@ -95,7 +95,7 @@ func TestEventAfterSleep(t *testing.T) {
 	s, now, _ := fakeStore(t)
 	id, _ := s.AddEvent(now.Add(time.Hour), "x")
 	*now = now.Add(10 * time.Hour)
-	s.check()
+	s.Check()
 	if e := eventStatus(t, s, id); e.Status != Ringing {
 		t.Fatalf("after sleep: %+v", e)
 	}

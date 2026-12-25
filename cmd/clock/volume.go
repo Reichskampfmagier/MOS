@@ -26,20 +26,39 @@ func (m model) volumeDone(msg volSetMsg) (model, error) {
 	return m, nil
 }
 
-// fetchSettings — громкость, время сна, световой день и компактный режим
-// к свежим спискам.
-func fetchSettings(c *clock.Client, msg *listsMsg) {
-	if msg.err != nil {
-		return
+// serviceSettings — настройки из службы. nil — служба не ответила (она
+// старше окна и такой ещё не знает): остаётся то, что было.
+type serviceSettings struct {
+	volume   *int         // громкость сигнала, %
+	sleep    *clock.Sleep // время сна
+	daylight *bool        // показывать ли световой день
+	compact  *bool        // открывать ли окно в компактном режиме
+}
+
+// fetchSettings спрашивает настройки. Ошибка одной не мешает ни другим, ни
+// спискам.
+func fetchSettings(c *clock.Client) serviceSettings {
+	return serviceSettings{answer(c.Volume()), answer(c.Sleep()), answer(c.Daylight()), answer(c.Compact())}
+}
+
+func answer[T any](v T, err error) *T {
+	if err != nil {
+		return nil
 	}
-	if msg.volume, msg.err = c.Volume(); msg.err != nil {
-		return
+	return &v
+}
+
+func (s serviceSettings) apply(m *model) {
+	if s.volume != nil {
+		m.volume = *s.volume
 	}
-	if msg.sleep, msg.err = c.Sleep(); msg.err != nil {
-		return
+	if s.sleep != nil {
+		m.sleep = *s.sleep
 	}
-	if msg.daylight, msg.err = c.Daylight(); msg.err != nil {
-		return
+	if s.daylight != nil {
+		m.daylight = *s.daylight
 	}
-	msg.compact, msg.err = c.Compact()
+	if s.compact != nil {
+		m.compactDef = *s.compact
+	}
 }

@@ -22,7 +22,7 @@ import (
 type calendar struct {
 	month   time.Time // первое число показанного месяца; нулевое — текущий
 	picking bool      // идёт выбор дня
-	day     time.Time // выбранный день (полночь)
+	day     time.Time // выбранный день (dayStart)
 	picked  time.Time // когда выбрали день: он коротко гаснет (theme.BlinkOn)
 	menu    bool      // открыто меню выбранного дня
 	list    int       // открыт список событий: listToday (D) или listAll (Shift+D)
@@ -31,16 +31,18 @@ type calendar struct {
 // MonthScale — размер крупной подписи месяца.
 const MonthScale = 2
 
-// dayStart — полночь дня, в котором t.
+// dayStart — день, в котором t: дата как полночь в UTC, а не местная —
+// в день перевода часов местной полуночи может не быть, а в UTC все дни
+// одинаковы, и их можно складывать и сравнивать.
 func dayStart(t time.Time) time.Time {
 	y, mo, d := t.Date()
-	return time.Date(y, mo, d, 0, 0, 0, 0, t.Location())
+	return time.Date(y, mo, d, 0, 0, 0, 0, time.UTC)
 }
 
-// monthStart — первое число месяца, в котором t.
+// monthStart — первое число месяца, в котором t (как dayStart).
 func monthStart(t time.Time) time.Time {
 	y, mo, _ := t.Date()
-	return time.Date(y, mo, 1, 0, 0, 0, 0, t.Location())
+	return time.Date(y, mo, 1, 0, 0, 0, 0, time.UTC)
 }
 
 // shownMonth — первое число показанного месяца.
@@ -119,12 +121,11 @@ func (m model) calendarView(st theme.Styles, w, h int) (string, []bigText) {
 	if s >= 2 {
 		grid, days = m.bigMonthGrid(st, month, s, rowGap)
 	} else {
-		grid = m.monthGrid(st, month)
+		grid = m.monthGrid(st, month, true)
 	}
 	if headW+2 > w || headH+lipgloss.Height(grid) > h {
 		// Тесно для крупного — обычным шрифтом.
-		return lipgloss.JoinVertical(lipgloss.Center,
-			st.Selected.Render(title), st.Dim.Render(today), "", m.monthGrid(st, month)), nil
+		return m.smallMonth(st, month, title, today, h), nil
 	}
 	// Месяц — слева, текущая дата — справа, в верхней строке месяца.
 	gap := w - 2 - theme.SizedWidth(title, MonthScale) - lipgloss.Width(today) - 2
@@ -139,6 +140,42 @@ func (m model) calendarView(st theme.Styles, w, h int) (string, []bigText) {
 		lipgloss.PlaceHorizontal(w, lipgloss.Center, grid),
 	)
 	return lipgloss.PlaceVertical(h, lipgloss.Top, body), append([]bigText{big}, days...)
+}
+
+// smallMonth — месяц обычным шрифтом высотой h. Чем теснее, тем меньше
+// вокруг чисел: сначала точки встают рядом с числом, потом уходит
+// сегодняшняя дата, потом остаются недели вокруг выбранной.
+func (m model) smallMonth(st theme.Styles, month time.Time, title, today string, h int) string {
+	head := []string{st.Selected.Render(title), st.Dim.Render(today), ""}
+	rows := strings.Split(m.monthGrid(st, month, true), "\n")
+	if len(head)+len(rows) > h {
+		rows = strings.Split(m.monthGrid(st, month, false), "\n")
+	}
+	if len(head)+len(rows) > h {
+		head = head[:1]
+	}
+	if len(head)+len(rows) > h {
+		focus := dayStart(m.now)
+		if m.cal.picking {
+			focus = m.cal.day
+		}
+		week := 0 // строка недели, где focus
+		if monthStart(focus).Equal(month) {
+			week = (focus.Day() - 1 + clock.DayIndex(month.Weekday())) / 7
+		}
+		rows = append(rows[:1:1], around(rows[1:], week, h-len(head)-1)...)
+	}
+	return lipgloss.JoinVertical(lipgloss.Center, append(head, lipgloss.JoinVertical(lipgloss.Left, rows...))...)
+}
+
+// around — не больше n строк из rows, так чтобы строка sel была видна.
+func around(rows []string, sel, n int) []string {
+	n = max(n, 1)
+	if len(rows) <= n {
+		return rows
+	}
+	from := min(max(sel-n/2, 0), len(rows)-n)
+	return rows[from : from+n]
 }
 
 // MaxWeeks — сколько недель бывает в сетке месяца самое большее. Масштаб
@@ -168,7 +205,7 @@ func gridLayout(w, h int) (s, rowGap int) {
 	return s, min((h-1-MaxWeeks*(s+1))/MaxWeeks, 1)
 }
 
-// dayCounts — сколько событий в каждом дне (ключ — полночь дня) и в какие
+// dayCounts — сколько событий в каждом дне (ключ — dayStart) и в какие
 // дни что-то сработало.
 func (m model) dayCounts() (counts map[time.Time]int, ringing map[time.Time]bool) {
 	counts, ringing = map[time.Time]int{}, map[time.Time]bool{}
@@ -280,8 +317,9 @@ func (m model) bigMonthGrid(st theme.Styles, month time.Time, s, rowGap int) (st
 	return lipgloss.JoinVertical(lipgloss.Left, rows...), big
 }
 
-// monthGrid — сетка месяца обычным шрифтом: то же, что bigMonthGrid.
-func (m model) monthGrid(st theme.Styles, month time.Time) string {
+// monthGrid — сетка месяца обычным шрифтом: то же, что bigMonthGrid. Без
+// dotRows события — одной точкой рядом с числом, а не строкой под ним.
+func (m model) monthGrid(st theme.Styles, month time.Time, dotRows bool) string {
 	names := []string{st.Dim.Width(WeekColW).Render("wk")}
 	for i, n := range dayNames {
 		name := lipgloss.NewStyle().Foreground(st.DayNameColor(i))
@@ -304,10 +342,21 @@ func (m model) monthGrid(st theme.Styles, month time.Time) string {
 				bg, fg := m.pickedColors(st)
 				num, d = num.Background(bg).Foreground(fg), d.Background(bg)
 			}
-			cells = append(cells, num.Render(fmt.Sprintf(" %2d ", day.Day())))
+			if dotRows {
+				cells = append(cells, num.Render(fmt.Sprintf(" %2d ", day.Day())))
+			} else {
+				mark := d.Render(" ")
+				if counts[day] > 0 {
+					mark = d.Render("•")
+				}
+				cells = append(cells, num.Render(fmt.Sprintf(" %2d", day.Day()))+mark)
+			}
 			dotRow = append(dotRow, d.Width(4).Align(lipgloss.Center).Render(dots(counts[day])))
 		}
-		rows = append(rows, strings.Join(cells, " "), strings.Join(dotRow, " "))
+		rows = append(rows, strings.Join(cells, " "))
+		if dotRows {
+			rows = append(rows, strings.Join(dotRow, " "))
+		}
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }

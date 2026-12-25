@@ -3,12 +3,10 @@ package main
 import (
 	"fmt"
 	"image/color"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/clock"
 	"magicos/internal/theme"
@@ -80,7 +78,7 @@ func (m model) panelView(st theme.Styles) (string, []bigText) {
 	var rows []string
 	var big []bigText
 	switch {
-	case m.scr == scrTime && m.gridShown():
+	case m.gridFull(st, iw, h):
 		rows = place(iw, h, lipgloss.JoinVertical(lipgloss.Left, st.HintGrid(m.hints(), iw)...))
 	case m.scr == scrTime && !m.set.on:
 		rows, big = m.timePanel(st, iw, h)
@@ -94,7 +92,7 @@ func (m model) panelView(st theme.Styles) (string, []bigText) {
 		body, b := m.body(st, iw, h-2)
 		rows, big = place(iw, h, body), b
 	}
-	return st.Panel(m.width, top, rows, bottom), big
+	return st.Panel(m.width, top, clip(rows, h), bottom), big
 }
 
 // listPanel — новый вид экрана таймеров (timerpanel.go) или будильников
@@ -407,7 +405,7 @@ func (m model) timeInfo(st theme.Styles, w, id int) ([]string, []bigText) {
 	_, off := m.now.Zone()
 	vol, big := m.volumeRow(st, id)
 	rows := []string{
-		infoLabel(st, "zone:") + val.Render(zoneName()+", "+utcOffset(off)),
+		infoLabel(st, "zone:") + val.Render(strings.ToLower(m.now.Location().String())+", "+utcOffset(off)),
 		m.serviceRow(st),
 		vol,
 	}
@@ -423,19 +421,22 @@ func infoLabel(st theme.Styles, s string) string { return st.Header.Width(labelW
 // fitRows обрезает строки по ширине w.
 func fitRows(rows []string, w int) []string {
 	for i, r := range rows {
-		rows[i] = lipgloss.NewStyle().MaxWidth(w).Render(r)
+		rows[i] = ansi.Truncate(r, w, "…")
 	}
 	return rows
 }
 
-// serviceRow — строка «clockd service»: работает — зелёным, недоступна —
-// коралловым (ошибка).
+// serviceRow — строка «clockd service»: работает — зелёным, недоступна или
+// с ней что-то не так — коралловым (ошибка).
 func (m model) serviceRow(st theme.Styles) string {
 	srv := theme.Active
 	if m.client == nil || m.err != "" {
 		srv = theme.Error
 	}
 	text := map[theme.State]string{theme.Active: " active", theme.Error: " inactive"}[srv]
+	if srv == theme.Active && m.trouble != "" {
+		srv, text = theme.Error, " "+m.trouble
+	}
 	return infoLabel(st, "clockd service:") + st.Glyph(srv) + lipgloss.NewStyle().Foreground(st.Color(srv)).Render(text)
 }
 
@@ -446,26 +447,6 @@ func (m model) volumeRow(st theme.Styles, id int) (string, []bigText) {
 	val := lipgloss.NewStyle().Foreground(st.Gray[3])
 	return infoLabel(st, "alert volume:") + meter + val.Render(fmt.Sprintf("%d%%", m.volume)), big
 }
-
-// zoneName — имя часового пояса системы строчными («europe/kyiv»).
-func zoneName() string { return strings.ToLower(tzName()) }
-
-// tzName — имя часового пояса системы («Europe/Kyiv»): из TZ или из ссылки
-// /etc/localtime. Не узналось — «local».
-var tzName = sync.OnceValue(func() string {
-	name := strings.TrimPrefix(os.Getenv("TZ"), ":")
-	if name == "" {
-		if p, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
-			if _, after, ok := strings.Cut(p, "zoneinfo/"); ok {
-				name = after
-			}
-		}
-	}
-	if name == "" {
-		name = "local"
-	}
-	return name
-})
 
 // utcOffset — сдвиг от UTC: «UTC+2», «UTC-3», «UTC+5:30».
 func utcOffset(sec int) string {

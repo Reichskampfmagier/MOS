@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/clock"
 	"magicos/internal/theme"
@@ -228,7 +229,7 @@ func (m model) watchCell(st theme.Styles, w, h, i, id int) ([]string, []bigText)
 	board := m.board(st, v[:], col)
 	board.parts = append(board.parts, bigPart{fmt.Sprintf(".%d", tenth), col})
 	scale := min(TimeScale, h-3, (w-2)/len(board.text())) // подпись, кнопки, круг
-	parts := []string{st.Header.Render(caption)}
+	parts := []string{st.Header.Render(ansi.Truncate(caption, w, "…"))}
 	var big []bigText
 	if scale >= 2 {
 		board.scale = scale
@@ -294,16 +295,12 @@ func (m model) watchList(st theme.Styles, w, h, sel int) []string {
 		if x.Name != "" {
 			id = x.Name
 		}
-		if m.name.on && m.name.id == x.ID {
-			id = string(m.name.text) + theme.GlyphCaret
-		}
 		var b strings.Builder
 		b.WriteString(text.Width(2).Render(cursor))
 		idW := max(w-1-2-8-11, 3) // поле справа, курсор, состояние, время
-		b.WriteString(dim.Width(idW).Render(truncate(id, idW-1)))
+		b.WriteString(m.nameCell(st, dim, idW-1, x.ID, id) + dim.Render(" "))
 		if m.asking(x.ID) {
-			chip := m.deleteChip()
-			b.WriteString(chip + text.Render(strings.Repeat(" ", max(8-lipgloss.Width(chip), 0))))
+			b.WriteString(m.askCell(text, 8))
 		} else {
 			b.WriteString(glyph.Render(theme.Glyph(state)) + text.Width(7).Render(" "+label))
 		}
@@ -322,8 +319,8 @@ func (m model) watchList(st theme.Styles, w, h, sel int) []string {
 		}
 		lines[j] = row
 	}
-	if m.actErr != "" {
-		lines = append(lines, center(st.Error.Render(m.actErr)))
+	if s := m.noticeLine(st, w); s != "" {
+		lines = append(lines, s)
 	}
 	out := m.scrolled(st, lines, items, sel, h)
 	for len(out) < h {
@@ -333,15 +330,6 @@ func (m model) watchList(st theme.Styles, w, h, sel int) []string {
 		out[j] += strings.Repeat(" ", max(w-lipgloss.Width(out[j]), 0))
 	}
 	return out[:h]
-}
-
-// truncate обрезает строку до n знаков с «…».
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:max(n-1, 0)]) + "…"
 }
 
 // lapTable — круги выбранного секундомера (i) шириной w и высотой h:

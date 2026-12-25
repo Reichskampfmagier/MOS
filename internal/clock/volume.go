@@ -30,6 +30,14 @@ func (s *Store) SetVolume(p int) error {
 // Ringing — сколько сработало и ещё не замечено: таймеров, будильников
 // и событий вместе. Пока больше нуля, звучит сигнал.
 func (s *Store) Ringing() int {
+	n, _ := s.Signal()
+	return n
+}
+
+// Signal — сколько не замечено (Ringing) и сколько раз что-нибудь
+// срабатывало: выросло fired — сработало новое, даже если старое в тот же
+// миг погасили и число незамеченных прежнее.
+func (s *Store) Signal() (ringing int, fired uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -48,5 +56,5 @@ func (s *Store) Ringing() int {
 			n++
 		}
 	}
-	return n
+	return n, s.fired
 }

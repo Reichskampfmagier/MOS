@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Ошибки действий с таймером или будильником.
@@ -17,12 +18,6 @@ var (
 	ErrPast      = errors.New("time passed")
 	ErrBadVolume = errors.New("bad volume")
 )
-
-// CheckEvery — как часто, самое редкое, служба сверяет идущие таймеры
-// и включённые будильники с часами. Всё считается по настенным часам,
-// поэтому после сна компьютера то, что должно было сработать за это
-// время, сработает не позже чем через CheckEvery.
-const CheckEvery = time.Second
 
 // entry — таймер внутри службы.
 type entry struct {
@@ -45,32 +40,43 @@ type Store struct {
 	watches  []*stopwatch
 	watchID  uint32 // и у секундомеров
 	events   []*event
-	eventID  uint32      // и у событий
-	volume   int         // громкость сигнала, %
-	sleep    Sleep       // время сна
-	daylight bool        // показывать ли световой день
-	compact  bool        // открывать ли окно в компактном режиме
-	stop     func() bool // отменить запланированную проверку
-	changed  func()      // вызывается после любого изменения
+	eventID  uint32 // и у событий
+	volume   int    // громкость сигнала, %
+	sleep    Sleep  // время сна
+	daylight bool   // показывать ли световой день
+	compact  bool   // открывать ли окно в компактном режиме
+	fired    uint64 // сколько раз что-нибудь срабатывало
+	changed  func() // вызывается после любого изменения
 
-	// Подставляются в тестах.
-	now   func() time.Time
-	after func(time.Duration, func()) func() bool
+	now  func() time.Time // подставляется в тестах
+	plan func(time.Time)  // назначить следующую проверку (Run); нулевое время — не надо
 }
 
 // NewStore — пустой список таймеров. changed вызывается после каждого
-// изменения (служба шлёт по нему сигнал Changed).
+// изменения (служба шлёт по нему сигнал Changed). Само в нём ничего не
+// срабатывает, пока не вызван Run.
 func NewStore(changed func()) *Store {
 	return &Store{
 		changed:  changed,
 		volume:   DefaultVolume,
 		sleep:    DefaultSleep,
 		daylight: DefaultDaylight,
-		now:      time.Now,
-		after: func(d time.Duration, f func()) func() bool {
-			return time.AfterFunc(d, f).Stop
-		},
+		now:      Now,
+		plan:     func(time.Time) {},
 	}
+}
+
+// Run — начать следить за сроками: дальше всё срабатывает само.
+func (s *Store) Run() error {
+	w, err := newWaker(s.Check)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.plan = w.set
+	s.schedule()
+	return nil
 }
 
 // wall — текущее время по настенным часам (без монотонной части, чтобы
@@ -136,8 +142,18 @@ func (s *Store) Rename(id uint32, name string) error {
 }
 
 // cleanName — имя без пробелов по краям и не длиннее MaxName знаков.
+// Переводы строк — пробелы, а управляющие знаки и знаки направления письма
+// пропадают: имя идёт прямо на экран, и терминал принял бы их за команду.
 func cleanName(name string) string {
-	name = strings.TrimSpace(name)
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.IsControl(r), r >= 0x2028 && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, name))
 	if r := []rune(name); len(r) > MaxName {
 		name = strings.TrimSpace(string(r[:MaxName]))
 	}
@@ -216,46 +232,56 @@ func (s *Store) find(id uint32) int {
 	return -1
 }
 
-// schedule планирует следующую проверку: к ближайшему сроку, но не позже
-// чем через CheckEvery. Вызывается под s.mu.
+// schedule назначает следующую проверку — на ближайший срок. Вызывается
+// под s.mu.
 func (s *Store) schedule() {
-	if s.stop != nil {
-		s.stop()
-		s.stop = nil
-	}
-	next := time.Duration(-1)
-	now := s.wall()
-	soon := func(at time.Time) {
-		if d := max(at.Sub(now), 0); next < 0 || d < next {
-			next = d
+	next := s.nextWake()
+	for _, e := range s.events {
+		if e.status == On {
+			next = sooner(next, e.at)
 		}
 	}
+	s.plan(next)
+}
+
+// NextWake — ради какого момента будить спящий компьютер: ближайший
+// будильник или конец таймера. События календаря его не будят. Нулевое
+// время — будить незачем.
+func (s *Store) NextWake() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextWake()
+}
+
+func (s *Store) nextWake() (next time.Time) {
 	for _, e := range s.timers {
 		if e.status == Run {
-			soon(e.deadline)
+			next = sooner(next, e.deadline)
 		}
 	}
 	for _, a := range s.alarms {
-		if a.status == On {
-			soon(a.at)
+		if a.waits() {
+			next = sooner(next, a.at)
 		}
 	}
-	for _, e := range s.events {
-		if e.status == On {
-			soon(e.at)
-		}
-	}
-	if next < 0 {
-		return // ничего не ждёт срока — и проверять нечего
-	}
-	s.stop = s.after(min(next, CheckEvery), s.check)
+	return next
 }
 
-// check переводит в alert все таймеры, чей срок прошёл, и в ringing —
-// все будильники и события, чьё время пришло.
-func (s *Store) check() {
+// sooner — что раньше; нулевое время — «никогда».
+func sooner(a, b time.Time) time.Time {
+	if a.IsZero() || b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// Check переводит в alert все таймеры, чей срок прошёл, и в ringing — все
+// будильники и события, чьё время пришло. Зовётся сам в ближайший срок,
+// после сна и перевода часов; снаружи — когда сменился часовой пояс.
+func (s *Store) Check() {
 	s.mu.Lock()
 	now := s.wall()
+	changed := s.settle(now)
 	fired := false
 	for _, e := range s.timers {
 		if e.status == Run && !now.Before(e.deadline) {
@@ -264,8 +290,11 @@ func (s *Store) check() {
 		}
 	}
 	for _, a := range s.alarms {
-		if a.status == On && !now.Before(a.at) {
-			a.status = Ringing
+		if a.waits() && !now.Before(a.at) {
+			a.status, a.rang = Ringing, a.at
+			if a.days != 0 {
+				a.at = s.next(a) // не погасят — зазвонит и в следующий свой день
+			}
 			fired = true
 		}
 	}
@@ -275,9 +304,36 @@ func (s *Store) check() {
 			fired = true
 		}
 	}
+	if fired {
+		s.fired++
+	}
 	s.schedule()
 	s.mu.Unlock()
-	if fired {
+	if fired || changed {
 		s.changed()
 	}
+}
+
+// settle пересчитывает сроки, которые ещё впереди, по нынешним часам и
+// поясу: будильник на 7:00 звонит в 7:00 там, где человек сейчас, а срок,
+// назначенный по убежавшим вперёд часам, не остаётся в далёком будущем.
+// Вызывается под s.mu; true — что-то сдвинулось.
+func (s *Store) settle(now time.Time) bool {
+	moved := false
+	for _, e := range s.timers {
+		if e.status == Run && e.deadline.Sub(now) > e.total {
+			e.deadline, moved = now.Add(e.total), true
+		}
+	}
+	for _, a := range s.alarms {
+		if !a.waits() || !a.at.After(now) {
+			continue
+		}
+		// Часы подвели на пару секунд назад сразу после звонка — это тот
+		// же звонок, второй раз не надо.
+		if at := s.next(a); !at.Equal(a.at) && !at.Equal(a.rang) {
+			a.at, moved = at, true
+		}
+	}
+	return moved
 }

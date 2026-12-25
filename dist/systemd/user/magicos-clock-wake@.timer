@@ -1,0 +1,11 @@
+# Разбудить спящий компьютер ради будильника или таймера часов. Имя после «@» — момент, секунды Unix; какой нужен,
+# решает служба clockd: сама запускает и сама отменяет. Права root не нужны: будить systemd пользователя разрешает
+# pam_systemd (CAP_WAKE_ALARM). Если служба почему-то не работает, таймер её и запустит — будильник прозвонит.
+[Unit]
+Description=MagicOS clock: wake the computer for an alarm or a timer
+
+[Timer]
+OnCalendar=@%i
+AccuracySec=1us
+WakeSystem=yes
+Unit=magicos-clockd.service

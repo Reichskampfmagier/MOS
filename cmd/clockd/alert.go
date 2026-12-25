@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sync/atomic"
+	"sync"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -19,20 +19,31 @@ import (
 // WindowUnit — единица systemd с окном часов.
 const WindowUnit = "magicos-clock.service"
 
-// alerter следит, сколько сработало, и зовёт человека, когда стало больше.
+// systemd — имя systemd пользователя на шине.
+const systemd = "org.freedesktop.systemd1"
+
+// alerter зовёт человека, когда сработало новое.
 type alerter struct {
-	conn *dbus.Conn
-	snd  *player
-	last atomic.Int64 // сколько сработавшего было в прошлый раз
+	signal func() (ringing int, fired uint64) // clock.Store.Signal
+	snd    *player
+	show   func() // показать окно часов
+
+	mu   sync.Mutex
+	seen uint64 // про какое срабатывание уже позвали
 }
 
-// Update — сейчас сработало n. Стало больше — сигнал и окно (даже если
-// окно закрыли, новое сработавшее откроет его снова). Гасить нечего —
-// сигнал смолкает.
-func (a *alerter) Update(n int) {
-	if int64(n) > a.last.Swap(int64(n)) {
-		a.snd.Alarm()
-		go a.show()
+// Update — что-то изменилось. Сработало новое — сигнал и окно (даже если
+// окно закрыли, оно откроется снова). Гасить нечего — сигнал смолкает.
+func (a *alerter) Update() {
+	a.mu.Lock() // состояние и ответ на него — вместе: старое «тихо» не должно заглушить новое
+	defer a.mu.Unlock()
+	n, fired := a.signal()
+	if fired > a.seen {
+		a.seen = fired
+		if n > 0 {
+			a.snd.Alarm()
+			go a.show()
+		}
 	}
 	if n == 0 {
 		a.snd.Silence()
@@ -42,15 +53,16 @@ func (a *alerter) Update(n int) {
 // ShowCmd — команда, которая зовёт окно часов.
 var ShowCmd = []string{"magicos-clock", "--show"}
 
-func (a *alerter) show() {
+// showWindow — позвать окно часов.
+func showWindow(conn *dbus.Conn) {
 	if exec.Command(ShowCmd[0], ShowCmd[1:]...).Run() == nil {
 		return
 	}
-	sd := a.conn.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+	sd := conn.Object(systemd, "/org/freedesktop/systemd1")
 	// Если прошлые попытки исчерпали перезапуски (графическая сессия долго
 	// не поднималась), systemd больше не запустит единицу, пока не сбросить.
-	sd.Call("org.freedesktop.systemd1.Manager.ResetFailedUnit", 0, WindowUnit)
-	if err := sd.Call("org.freedesktop.systemd1.Manager.StartUnit", 0, WindowUnit, "replace").Err; err != nil {
+	sd.Call(systemd+".Manager.ResetFailedUnit", 0, WindowUnit)
+	if err := sd.Call(systemd+".Manager.StartUnit", 0, WindowUnit, "replace").Err; err != nil {
 		fmt.Fprintln(os.Stderr, "clockd: clock window:", err)
 	}
 }

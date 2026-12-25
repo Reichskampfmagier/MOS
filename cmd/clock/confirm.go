@@ -1,14 +1,17 @@
 package main
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"magicos/internal/clock"
 	"magicos/internal/theme"
 )
 
 // Подтверждение — общее правило: X ставит у строки вопрос «delete?», а
-// подтверждает его Enter. Повторный X ничего не меняет. Esc снимает
+// подтверждает его Enter. Повторный X ничего не меняет. Esc (и Backspace) снимает
 // вопрос и больше ничего не делает; любая другая клавиша тоже снимает
 // вопрос и работает как обычно.
 
@@ -52,7 +55,7 @@ func (m model) confirmKey(k string) (mm model, cmd tea.Cmd, done bool) {
 			return m, nil, true
 		}
 		return m, m.act(func(c *clock.Client) (uint32, error) { return 0, del(c) }), true
-	case "esc":
+	case "esc", "backspace":
 		return m, nil, true
 	}
 	return m, nil, false
@@ -66,3 +69,9 @@ func confirmHints() []theme.KeyHint {
 // deleteChip — вопрос у строки («delete?», «reset?»): красный, ровный
 // (из немигающих стилей).
 func (m model) deleteChip() string { return m.st.Chip(theme.Alert, m.confirmAsk) }
+
+// askCell — вопрос на месте состояния, в колонке шириной w.
+func (m model) askCell(text lipgloss.Style, w int) string {
+	chip := m.deleteChip()
+	return chip + text.Render(strings.Repeat(" ", max(w-lipgloss.Width(chip), 0)))
+}
