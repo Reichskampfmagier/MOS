@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -16,18 +17,34 @@ import (
 
 const (
 	udisksDest    = "org.freedesktop.UDisks2"
-	udisksManager = "/org/freedesktop/UDisks2/Manager"
-	udisksErr     = "org.freedesktop.UDisks2.Error."
+	udisksRoot    = "/org/freedesktop/UDisks2"
+	udisksManager = udisksRoot + "/Manager"
+	udisksErr     = udisksDest + ".Error."
+
+	ifBlock     = udisksDest + ".Block"
+	ifFS        = udisksDest + ".Filesystem"
+	ifEncrypted = udisksDest + ".Encrypted"
+	ifDrive     = udisksDest + ".Drive"
+)
+
+// BusyWait — сколько ждать, пока udev отпустит только что запертый диск.
+// Переменная — для тестов.
+var BusyWait = 3 * time.Second
+
+var (
+	errChanged = errors.New("device changed")
+	errMounted = errors.New("still mounted")
 )
 
 type noOpts = map[string]dbus.Variant
 
-// resolve находит объект udisks2 для устройства (/dev/...).
-func resolve(conn *dbus.Conn, devPath string) (dbus.BusObject, error) {
+// resolve находит объект udisks2 для устройства d и проверяет, что это всё
+// ещё оно: путь /dev/… мог достаться другой флешке.
+func resolve(conn *dbus.Conn, d device) (dbus.BusObject, error) {
 	var paths []dbus.ObjectPath
 	err := conn.Object(udisksDest, udisksManager).Call(
-		"org.freedesktop.UDisks2.Manager.ResolveDevice", 0,
-		map[string]dbus.Variant{"path": dbus.MakeVariant(devPath)}, noOpts{},
+		udisksDest+".Manager.ResolveDevice", 0,
+		map[string]dbus.Variant{"path": dbus.MakeVariant(d.Path)}, noOpts{},
 	).Store(&paths)
 	if err != nil {
 		return nil, err
@@ -35,17 +52,31 @@ func resolve(conn *dbus.Conn, devPath string) (dbus.BusObject, error) {
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("device not found")
 	}
-	return conn.Object(udisksDest, paths[0]), nil
+	o := conn.Object(udisksDest, paths[0])
+	size, err := o.GetProperty(ifBlock + ".Size")
+	if err != nil {
+		return nil, err
+	}
+	uuid, err := o.GetProperty(ifBlock + ".IdUUID")
+	if err != nil {
+		return nil, err
+	}
+	n, _ := size.Value().(uint64)
+	id, _ := uuid.Value().(string)
+	if n != d.Size || (id != "" && str(d.UUID) != "" && id != str(d.UUID)) {
+		return nil, errChanged
+	}
+	return o, nil
 }
 
 // withFilesystem находит объект udisks2 для устройства и вызывает на нём fn.
-func withFilesystem(devPath string, fn func(dbus.BusObject) error) error {
+func withFilesystem(d device, fn func(dbus.BusObject) error) error {
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	o, err := resolve(conn, devPath)
+	o, err := resolve(conn, d)
 	if err != nil {
 		return err
 	}
@@ -53,26 +84,34 @@ func withFilesystem(devPath string, fn func(dbus.BusObject) error) error {
 }
 
 // mount монтирует устройство и возвращает, куда.
-func mount(devPath string) (string, error) {
+func mount(d device) (string, error) {
 	var where string
-	err := withFilesystem(devPath, func(o dbus.BusObject) error {
-		return o.Call("org.freedesktop.UDisks2.Filesystem.Mount", 0, noOpts{}).Store(&where)
+	err := withFilesystem(d, func(o dbus.BusObject) error {
+		return o.Call(ifFS+".Mount", 0, noOpts{}).Store(&where)
 	})
 	return where, err
 }
 
-// unmount отмонтирует устройство.
-func unmount(devPath string) error {
-	return withFilesystem(devPath, func(o dbus.BusObject) error {
-		return o.Call("org.freedesktop.UDisks2.Filesystem.Unmount", 0, noOpts{}).Err
+// unmount отмонтирует устройство отовсюду: одно отмонтирование — одна точка.
+func unmount(d device) error {
+	return withFilesystem(d, func(o dbus.BusObject) error {
+		for i := range d.mounts() {
+			err := o.Call(ifFS+".Unmount", 0, noOpts{}).Err
+			if i > 0 && isDBus(err, udisksErr+"NotMounted") {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
-// eject безопасно извлекает диск целиком и отключает питание. Интерфейс
-// предлагает это только для несмонтированной флешки; отмонтирование здесь —
-// страховка, если что-то успели смонтировать в обход mnt. После этого флешку
-// можно вынуть. Если отключить питание нельзя — просит диск извлечь
-// носитель (так бывает у кардридеров).
+// eject безопасно извлекает несмонтированный диск целиком: запирает открытое
+// зашифрованное и отключает питание. После этого флешку можно вынуть. Если
+// отключить питание нельзя — просит диск извлечь носитель (так бывает у
+// кардридеров). От извлечения занятого диска защищает сам udisks2.
 func eject(disk device) error {
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
@@ -80,31 +119,13 @@ func eject(disk device) error {
 	}
 	defer conn.Close()
 
-	var unmountAll func(d device) error
-	unmountAll = func(d device) error {
-		for _, c := range d.Children {
-			if err := unmountAll(c); err != nil {
-				return err
-			}
-		}
-		if !d.mounted() {
-			return nil
-		}
-		o, err := resolve(conn, d.Path)
-		if err != nil {
-			return err
-		}
-		return o.Call("org.freedesktop.UDisks2.Filesystem.Unmount", 0, noOpts{}).Err
-	}
-	if err := unmountAll(disk); err != nil {
-		return err
-	}
-
-	block, err := resolve(conn, disk.Path)
+	// Сам накопитель находим до того, как что-то менять: его объект — по
+	// модели и серийному номеру, другой флешке он не достанется.
+	block, err := resolve(conn, disk)
 	if err != nil {
 		return err
 	}
-	v, err := block.GetProperty("org.freedesktop.UDisks2.Block.Drive")
+	v, err := block.GetProperty(ifBlock + ".Drive")
 	if err != nil {
 		return err
 	}
@@ -114,21 +135,78 @@ func eject(disk device) error {
 	}
 	drive := conn.Object(udisksDest, drivePath)
 
-	if v, err := drive.GetProperty("org.freedesktop.UDisks2.Drive.CanPowerOff"); err == nil {
-		if can, _ := v.Value().(bool); can {
-			return drive.Call("org.freedesktop.UDisks2.Drive.PowerOff", 0, noOpts{}).Err
+	opened := opened(disk)
+	for _, d := range opened {
+		o, err := resolve(conn, d)
+		if err != nil {
+			return err
+		}
+		if err := patient(func() error { return o.Call(ifEncrypted+".Lock", 0, noOpts{}).Err }); err != nil {
+			return err
 		}
 	}
-	return drive.Call("org.freedesktop.UDisks2.Drive.Eject", 0, noOpts{}).Err
+
+	method := ".Eject"
+	if v, err := drive.GetProperty(ifDrive + ".CanPowerOff"); err == nil {
+		if can, _ := v.Value().(bool); can {
+			method = ".PowerOff"
+		}
+	}
+	off := func() error { return drive.Call(ifDrive+method, 0, noOpts{}).Err }
+	if len(opened) > 0 {
+		return patient(off)
+	}
+	return off()
+}
+
+// opened — открытые зашифрованные устройства на диске, вложенные — первыми.
+func opened(d device) []device {
+	var res []device
+	open := false
+	for _, c := range d.Children {
+		res = append(res, opened(c)...)
+		open = open || c.Type == "crypt"
+	}
+	if open {
+		res = append(res, d)
+	}
+	return res
+}
+
+// patient — действие над устройством, которое ещё мгновение может быть занято.
+func patient(do func() error) error {
+	for deadline := time.Now().Add(BusyWait); ; time.Sleep(100 * time.Millisecond) {
+		if err := do(); !isBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
+func isDBus(err error, name string) bool {
+	var de dbus.Error
+	return errors.As(err, &de) && de.Name == name
+}
+
+// isBusy — устройство кто-то держит. udisks2 говорит это и именем ошибки, и
+// только текстом внутри Failed.
+func isBusy(err error) bool {
+	return isDBus(err, udisksErr+"DeviceBusy") ||
+		(isDBus(err, udisksErr+"Failed") && strings.Contains(err.Error(), "busy"))
 }
 
 // describe переводит ошибку в состояние строки и короткую подпись.
 func describe(err error) (theme.State, string) {
+	switch {
+	case isBusy(err):
+		return theme.Busy, "busy · in use"
+	case errors.Is(err, errChanged):
+		return theme.Error, "device changed · nothing done"
+	case errors.Is(err, errMounted):
+		return theme.Error, "still mounted"
+	}
 	var de dbus.Error
 	if errors.As(err, &de) {
 		switch strings.TrimPrefix(de.Name, udisksErr) {
-		case "DeviceBusy":
-			return theme.Busy, "busy · in use"
 		case "NotAuthorized", "NotAuthorizedCanObtain", "NotAuthorizedDismissed":
 			return theme.Error, "not allowed"
 		case "AlreadyMounted":
@@ -137,9 +215,10 @@ func describe(err error) (theme.State, string) {
 			return theme.Error, "not mounted"
 		}
 	}
-	msg := err.Error()
-	if i := strings.IndexByte(msg, '\n'); i >= 0 {
-		msg = msg[:i]
-	}
-	return theme.Error, "failed · " + msg
+	return theme.Error, "failed · " + firstLine(err.Error())
+}
+
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(s, "\n")
+	return s
 }

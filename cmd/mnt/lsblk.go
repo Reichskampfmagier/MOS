@@ -2,32 +2,50 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
 // device — устройство из lsblk: диск, раздел, LUKS-контейнер и т. п.
 type device struct {
-	Name        string    `json:"name"`
-	Path        string    `json:"path"`
-	Size        uint64    `json:"size"`
-	FSType      *string   `json:"fstype"`
-	Label       *string   `json:"label"`
-	MountPoints []*string `json:"mountpoints"`
-	Type        string    `json:"type"`
-	Removable   bool      `json:"rm"`
-	Hotplug     bool      `json:"hotplug"`
-	Tran        *string   `json:"tran"`
-	Children    []device  `json:"children"`
+	Name        string      `json:"name"`
+	Path        string      `json:"path"`
+	Size        uint64      `json:"size"`
+	FSType      *string     `json:"fstype"`
+	Label       *string     `json:"label"`
+	UUID        *string     `json:"uuid"`     // файловой системы или LUKS
+	PartUUID    *string     `json:"partuuid"` // раздела
+	TableUUID   *string     `json:"ptuuid"`   // таблицы разделов
+	Serial      *string     `json:"serial"`
+	Seq         json.Number `json:"disk-seq"` // ядро даёт новый номер каждому вставленному носителю
+	MountPoints []*string   `json:"mountpoints"`
+	Type        string      `json:"type"`
+	Removable   bool        `json:"rm"`
+	ReadOnly    bool        `json:"ro"`
+	Hotplug     bool        `json:"hotplug"`
+	Tran        *string     `json:"tran"`
+	Children    []device    `json:"children"`
+}
+
+// lsblk — вывод самой программы. Переменная — чтобы тесты не смотрели на
+// настоящие диски.
+// -b — размеры в байтах: так вывод не зависит от локали (1,8T против 1.8T).
+var lsblk = func() ([]byte, error) {
+	return exec.Command("lsblk", "-J", "-b", "-o",
+		"NAME,PATH,SIZE,FSTYPE,LABEL,UUID,PARTUUID,PTUUID,SERIAL,DISK-SEQ,MOUNTPOINTS,TYPE,RM,RO,HOTPLUG,TRAN").Output()
 }
 
 // loadDevices спрашивает у системы список блочных устройств.
-// -b — размеры в байтах: так вывод не зависит от локали (1,8T против 1.8T).
 func loadDevices() ([]device, error) {
-	out, err := exec.Command("lsblk", "-J", "-b",
-		"-o", "NAME,PATH,SIZE,FSTYPE,LABEL,MOUNTPOINTS,TYPE,RM,HOTPLUG,TRAN").Output()
+	out, err := lsblk()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return nil, errors.New(firstLine(string(exit.Stderr))) // «lsblk: …» там уже есть
+		}
 		return nil, fmt.Errorf("lsblk: %w", err)
 	}
 	var data struct {
@@ -60,24 +78,22 @@ func (d device) mounts() []string {
 
 func (d device) mounted() bool { return len(d.mounts()) > 0 }
 
-// system — раздел нужен самой системе: корень, загрузка или swap.
-// Если системное что-то внутри (например, корень в LUKS-контейнере),
-// системным считается и сам контейнер.
+// userPlaces — куда монтируют съёмное: сюда — udisks2 и руками. Всё
+// остальное (/, /boot, /efi, /home, /var…) — части системы.
+var userPlaces = []string{"/run/media", "/media", "/mnt"}
+
+// system — устройство нужно самой системе: смонтировано не там, куда
+// монтируют съёмное, или это включённый swap. Если системное что-то внутри
+// (например, корень в LUKS-контейнере), системным считается и всё снаружи.
 func (d device) system() bool {
-	if str(d.FSType) == "swap" {
-		return true
-	}
 	for _, m := range d.mounts() {
-		if m == "/" || m == "/boot" || strings.HasPrefix(m, "/boot/") || m == "[SWAP]" {
+		if !slices.ContainsFunc(userPlaces, func(p string) bool {
+			return m == p || strings.HasPrefix(m, p+"/")
+		}) {
 			return true
 		}
 	}
-	for _, c := range d.Children {
-		if c.system() {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(d.Children, device.system)
 }
 
 // external — съёмный диск: флешка, карта памяти, внешний USB-диск.
@@ -88,21 +104,56 @@ func (d device) external() bool {
 	return d.Removable || d.Hotplug || t == "usb" || t == "mmc"
 }
 
-// Служебные типы: на них нет файловой системы, которую можно смонтировать
-// напрямую. Их содержимое (открытый LUKS, том LVM) — отдельные устройства.
+// encrypted — типы, которые udisks2 умеет открывать и запирать.
+var encrypted = map[string]bool{
+	"crypto_LUKS": true,
+	"BitLocker":   true,
+}
+
+// notMountable — служебные типы: на них нет файловой системы, которую можно
+// смонтировать напрямую. Их содержимое (открытый LUKS, том LVM) — отдельные
+// устройства.
 var notMountable = map[string]bool{
 	"swap":              true,
-	"crypto_LUKS":       true,
 	"LVM2_member":       true,
 	"linux_raid_member": true,
 	"zfs_member":        true,
 }
 
 // mountable — устройство можно смонтировать (или отмонтировать):
-// на нём есть обычная файловая система и оно не нужно самой системе.
+// на нём есть обычная файловая система.
 func (d device) mountable() bool {
 	fs := str(d.FSType)
-	return fs != "" && !notMountable[fs] && !d.system()
+	return fs != "" && !notMountable[fs] && !encrypted[fs]
+}
+
+// locked — зашифровано и не открыто.
+func (d device) locked() bool { return encrypted[str(d.FSType)] && len(d.Children) == 0 }
+
+// MinBlank — диск меньше этого без файловой системы не показываем: у дисковода
+// без дискеты ядро называет размер в 4 КБ.
+const MinBlank = 1 << 20
+
+// blank — на диске нечего смонтировать, но вынуть его безопасно всё равно
+// надо. Привод без диска — не носитель, а пустые области «только чтение» —
+// загрузочные области встроенной памяти.
+func (d device) blank() bool { return d.Type != "rom" && !d.ReadOnly && d.Size >= MinBlank }
+
+// ident — приметы устройства: по ним видно, что на том же пути (/dev/…) уже
+// другая флешка или на ней другая файловая система. disk — диск целиком.
+type ident struct {
+	seq, serial, table, diskUUID string
+	diskSize                     uint64
+	uuid, part, fs               string
+	size                         uint64
+}
+
+func identOf(disk, d device) ident {
+	return ident{
+		seq: disk.Seq.String(), serial: str(disk.Serial), table: str(disk.TableUUID),
+		diskUUID: str(disk.UUID), diskSize: disk.Size,
+		uuid: str(d.UUID), part: str(d.PartUUID), fs: str(d.FSType), size: d.Size,
+	}
 }
 
 // humanSize — размер в коротком виде: 732M, 1.8T.

@@ -1,13 +1,13 @@
 package main
 
 import (
-	"strconv"
+	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 )
@@ -17,31 +17,66 @@ type row struct {
 	depth int
 	dev   device
 	disk  device // диск целиком, на котором лежит раздел (для извлечения)
+	note  string // почему нельзя смонтировать: «locked», «no filesystem»
 }
 
+// Подписи строк, которые можно только извлечь.
+const (
+	noteLocked = "locked"
+	noteBlank  = "no filesystem"
+)
+
 // buildRows раскладывает дерево устройств в плоский список строк.
-// В список попадают только съёмные диски и на них — только то, что можно
-// смонтировать. Заголовков дисков нет: строка — это сама флешка.
+// В список попадают только съёмные диски без системных разделов и на них —
+// то, что можно смонтировать, и запертое шифрованием. Нет ни того, ни
+// другого — строкой становится сам диск: его тоже надо извлекать. Заголовков
+// дисков нет: строка — это сама флешка.
 func buildRows(devs []device) []row {
 	var rows []row
 	var disk device
 	var walk func(d device, depth int)
 	walk = func(d device, depth int) {
-		if d.mountable() {
+		switch {
+		case d.mountable():
 			rows = append(rows, row{depth: depth, dev: d, disk: disk})
+		case d.locked():
+			rows = append(rows, row{depth: depth, dev: d, disk: disk, note: noteLocked})
 		}
 		for _, c := range d.Children {
 			walk(c, depth+1)
 		}
 	}
 	for _, d := range devs {
-		disk = d
-		if !d.external() {
-			continue // встроенные диски — не задача mnt
+		if !d.external() || d.system() {
+			continue // встроенные и системные диски — не задача mnt
 		}
+		disk = d
+		before := len(rows)
 		walk(d, 0)
+		if len(rows) == before && d.blank() {
+			rows = append(rows, row{dev: d, disk: d, note: noteBlank})
+		}
 	}
 	return rows
+}
+
+func find(rows []row, path string) (row, bool) {
+	i := slices.IndexFunc(rows, func(r row) bool { return r.dev.Path == path })
+	if i < 0 {
+		return row{}, false
+	}
+	return rows[i], true
+}
+
+// mark — каким устройство было: по отличию видно, что старый вопрос, ошибка
+// или итог к нему больше не относятся.
+type mark struct {
+	id     ident
+	mounts string
+}
+
+func markOf(r row) mark {
+	return mark{identOf(r.disk, r.dev), strings.Join(r.dev.mounts(), "\n")}
 }
 
 // action — что делаем с устройством.
@@ -53,19 +88,45 @@ const (
 	actEject         // X: безопасно извлечь диск целиком
 )
 
-// question — вопрос, ждущий подтверждения у строки.
+// question — вопрос, ждущий подтверждения у строки: о каком устройстве
+// спросили и каким оно было. Изменилось — это уже другой вопрос.
 type question struct {
 	path string
 	act  action
+	was  mark
+}
+
+func ask(r row, act action) question { return question{r.dev.Path, act, markOf(r)} }
+
+func (q question) mounted() bool { return q.was.mounts != "" }
+
+// job — действие, которое идёт в фоне.
+type job struct {
+	question
+	name string           // имя устройства
+	disk string           // путь диска целиком
+	do   func() opDoneMsg // само действие: выполняется один раз, кто бы ни позвал
+}
+
+func newJob(q question, r row) *job {
+	return &job{q, r.dev.Name, r.disk.Path, sync.OnceValue(func() opDoneMsg { return run(q) })}
+}
+
+// verb — что идёт.
+func (j *job) verb() string {
+	switch {
+	case j.act == actEject:
+		return "ejecting…"
+	case j.mounted():
+		return "unmounting…"
+	}
+	return "mounting…"
 }
 
 // Сообщения от фоновых действий.
 type (
 	opDoneMsg struct {
-		target  string   // строка, на которой нажали
-		paths   []string // строки, к которым относилось действие
-		act     action
-		mounted bool   // для actToggle: true — монтировали
+		question
 		where   string // куда смонтировано
 		err     error
 		devs    []device // свежий список устройств после действия
@@ -75,49 +136,79 @@ type (
 	usageMsg map[string][]string // точка монтирования → процессы
 	scanMsg  struct{}
 	listMsg  struct{}
+	watchMsg <-chan struct{} // сигналы udisks2; nil — их нет
 	devsMsg  struct {
 		devs []device
 		err  error
 	}
 )
 
+// result — итог удавшегося действия.
+func (msg opDoneMsg) result() (theme.State, string) {
+	switch {
+	case msg.act == actEject:
+		return theme.Inactive, "ejected · safe to remove"
+	case msg.mounted():
+		return theme.Inactive, "unmounted"
+	}
+	return theme.Active, "mounted · " + msg.where
+}
+
 const (
 	// UsageEvery — как часто проверять, не занята ли флешка процессами.
 	UsageEvery = time.Second
-	// ListEvery — как часто перечитывать список устройств, чтобы
-	// вставленная флешка появилась, а вынутая исчезла.
+	// ListEvery — как часто перечитывать список устройств, если сигналов от
+	// udisks2 нет.
 	ListEvery = 2 * time.Second
 )
 
-// refresh перечитывает список устройств в фоне.
-func refresh() tea.Cmd {
-	return tea.Tick(ListEvery, func(time.Time) tea.Msg { return listMsg{} })
+// failure — действие с устройством не удалось.
+type failure struct {
+	state theme.State
+	was   mark
+	held  bool // видели процессы, которые его держат
+}
+
+// status — итог действия строкой под списком.
+type status struct {
+	text  string
+	state theme.State
+	path  string // о каком устройстве
+	was   mark
 }
 
 type model struct {
 	rows   []row
 	cursor int // индекс в rows; -1 — выбрать нечего
+	top    int // первая видимая строка списка
 	width  int
+	height int
 	st     theme.Styles
 	quit   bool
 
-	running map[string]bool        // устройства, с которыми идёт действие
-	failed  map[string]theme.State // устройства, где действие не удалось
-	status  string                 // строка под списком
-	statusS theme.State            // её состояние (цвет)
-	confirm question               // вопрос «mount?» / «eject?» у строки
-	users   map[string][]string    // устройство → процессы, которые его держат
-	ticking bool                   // идёт ли таймер мигания
+	jobs    map[string]*job     // устройство → действие, которое с ним идёт
+	failed  map[string]failure  // устройства, где действие не удалось
+	status  status              // строка под списком
+	listErr string              // список не обновился: показанный — старый
+	confirm question            // вопрос «mount?» / «eject?» у строки
+	leaving bool                // закрыться, когда действия кончатся
+	users   map[string][]string // устройство → процессы, которые его держат
+	changes <-chan struct{}     // сигналы udisks2; nil — список по таймеру
+
+	help     bool // h зажата: подсказки сеткой
+	releases bool // терминал сообщает об отпускании клавиш
+
+	ticking bool // идёт ли таймер мигания
 	now     time.Time
 }
 
 func newModel(devs []device) model {
 	m := model{
-		rows:    buildRows(devs),
-		cursor:  -1,
-		st:      theme.New(),
-		running: map[string]bool{},
-		failed:  map[string]theme.State{},
+		rows:   buildRows(devs),
+		cursor: -1,
+		st:     theme.New(),
+		jobs:   map[string]*job{},
+		failed: map[string]failure{},
 	}
 	m.cursor = m.next(-1, +1)
 	return m
@@ -132,57 +223,60 @@ func (m model) next(from, dir int) int {
 	return min(max(from+dir, 0), len(m.rows)-1)
 }
 
-// diskRows — пути всех строк-разделов на том же диске, что и строка r.
-func (m model) diskRows(r row) []string {
-	var res []string
-	for _, x := range m.rows {
-		if x.disk.Path == r.disk.Path {
-			res = append(res, x.dev.Path)
-		}
+func (m model) selected() (row, bool) {
+	if m.cursor < 0 {
+		return row{}, false
 	}
-	return res
+	return m.rows[m.cursor], true
 }
 
-// diskMounted — смонтирован ли хоть один раздел на диске строки r.
+// diskMounted — смонтирован ли хоть один раздел на диске d.
 func diskMounted(d device) bool {
-	if d.mounted() {
-		return true
-	}
-	for _, c := range d.Children {
-		if diskMounted(c) {
-			return true
-		}
-	}
-	return false
+	return d.mounted() || slices.ContainsFunc(d.Children, diskMounted)
 }
 
-// canEject — извлечь можно только флешку, на которой ничего не смонтировано
-// и с которой сейчас ничего не происходит.
-func (m model) canEject(r row) bool {
-	return !diskMounted(r.disk) && !m.blocked(m.diskRows(r))
-}
-
-// blocked — с устройством нельзя ничего делать: действие уже идёт
-// или его держат процессы.
-func (m model) blocked(paths []string) bool {
-	for _, p := range paths {
-		if m.running[p] || len(m.users[p]) > 0 {
-			return true
+// job — действие, которое касается строки r: с ней самой или со всем её
+// диском. nil — ничего не идёт.
+func (m model) job(r row) *job {
+	for _, j := range m.jobs {
+		if j.path == r.dev.Path || (j.act == actEject && j.disk == r.disk.Path) {
+			return j
 		}
 	}
-	return false
+	return nil
 }
+
+// can — действие act над строкой r сейчас возможно. Извлечь можно только
+// флешку, на которой ничего не смонтировано.
+func (m model) can(r row, act action) bool {
+	if act == actToggle {
+		return r.note == "" && m.free(r)
+	}
+	if diskMounted(r.disk) {
+		return false
+	}
+	for _, x := range m.rows {
+		if x.disk.Path == r.disk.Path && !m.free(x) {
+			return false
+		}
+	}
+	return true
+}
+
+// free — действие со строкой не идёт, и её не держат процессы.
+func (m model) free(r row) bool { return m.job(r) == nil && len(m.users[r.dev.Path]) == 0 }
 
 // state — состояние строки: идёт действие, ошибка или смонтировано/нет.
-func (m model) state(d device) theme.State {
+func (m model) state(r row) theme.State {
+	f, failed := m.failed[r.dev.Path]
 	switch {
-	case m.running[d.Path]:
+	case m.job(r) != nil:
 		return theme.Progress
-	case m.failed[d.Path] != theme.Inactive:
-		return m.failed[d.Path]
-	case len(m.users[d.Path]) > 0:
+	case failed:
+		return f.state
+	case len(m.users[r.dev.Path]) > 0:
 		return theme.Busy
-	case d.mounted():
+	case r.dev.mounted():
 		return theme.Active
 	default:
 		return theme.Inactive
@@ -190,7 +284,7 @@ func (m model) state(d device) theme.State {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.scan(), refresh())
+	return tea.Batch(tea.RequestBackgroundColor, m.scan(), func() tea.Msg { return watchMsg(watchDisks()) })
 }
 
 // scan проверяет в фоне, какие процессы держат смонтированные флешки.
@@ -202,144 +296,258 @@ func (m model) scan() tea.Cmd {
 	return func() tea.Msg { return usageMsg(usage(mounts)) }
 }
 
+// refresh ждёт повода перечитать список: сигнала udisks2, а без них — времени.
+func (m model) refresh() tea.Cmd {
+	changes := m.changes
+	if changes == nil {
+		return tea.Tick(ListEvery, func(time.Time) tea.Msg { return listMsg{} })
+	}
+	return func() tea.Msg {
+		if _, ok := <-changes; !ok {
+			return watchMsg(nil) // шина пропала — дальше по таймеру
+		}
+		return listMsg{}
+	}
+}
+
+func load() tea.Msg {
+	devs, err := loadDevices()
+	return devsMsg{devs, err}
+}
+
 func pulse() tea.Cmd {
 	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) }) // по часам: переключения мигания — ровно в кадр
 }
 
-// run выполняет действие в фоне.
-func run(act action, r row, paths []string) tea.Cmd {
-	return func() tea.Msg {
-		msg := opDoneMsg{target: r.dev.Path, paths: paths, act: act}
-		switch act {
-		case actToggle:
-			msg.mounted = !r.dev.mounted()
-			if msg.mounted {
-				msg.where, msg.err = mount(r.dev.Path)
-			} else {
-				msg.err = unmount(r.dev.Path)
-			}
-		case actEject:
-			msg.err = eject(r.disk)
-		}
-		msg.devs, msg.loadErr = loadDevices()
-		return msg
+// run выполняет действие, на которое ответили Enter. Сначала — свежий список:
+// если на этом месте уже не то, о чём спросили, не делается ничего.
+func run(q question) opDoneMsg {
+	msg := opDoneMsg{question: q}
+	msg.where, msg.err = act(q)
+	msg.devs, msg.loadErr = loadDevices()
+	return msg
+}
+
+func act(q question) (where string, err error) {
+	devs, err := loadDevices()
+	if err != nil {
+		return "", err
 	}
+	r, ok := find(buildRows(devs), q.path)
+	switch {
+	case !ok || ask(r, q.act) != q:
+		return "", errChanged
+	case q.act == actEject && diskMounted(r.disk):
+		return "", errMounted
+	case q.act == actEject:
+		return "", eject(r.disk)
+	case q.mounted():
+		return "", unmount(r.dev)
+	}
+	return mount(r.dev)
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	next.scroll()
+	return next, cmd
+}
+
+func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
 
+	case tea.KeyboardEnhancementsMsg:
+		m.releases = msg.SupportsEventTypes()
+
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 
 	case pulseMsg:
 		m.now = time.Time(msg)
-		if len(m.running) == 0 {
+		if len(m.jobs) == 0 {
 			m.ticking = false
 			return m, nil
 		}
 		return m, pulse()
 
 	case usageMsg:
-		m.users = map[string][]string{}
-		for _, r := range m.rows {
-			for _, mp := range r.dev.mounts() {
-				m.users[r.dev.Path] = append(m.users[r.dev.Path], msg[mp]...)
-			}
-		}
-		if m.confirm.act != actNone && m.cursor >= 0 && m.blocked(m.confirmPaths()) {
-			m.confirm = question{} // пока спрашивали, флешку заняли
-		}
+		m.usage(msg)
 		return m, tea.Tick(UsageEvery, func(time.Time) tea.Msg { return scanMsg{} })
 
 	case scanMsg:
 		return m, m.scan()
 
+	case watchMsg:
+		m.changes = msg
+		return m, m.refresh()
+
 	case listMsg:
-		return m, func() tea.Msg {
-			devs, err := loadDevices()
-			return devsMsg{devs, err}
-		}
+		return m, load
 
 	case devsMsg:
-		if msg.err == nil {
-			m.reload(msg.devs)
-		}
-		return m, refresh()
+		m.loaded(msg.devs, msg.err)
+		return m, m.refresh()
 
 	case opDoneMsg:
-		for _, p := range msg.paths {
-			delete(m.running, p)
-			delete(m.failed, p)
-		}
-		switch {
-		case msg.err != nil:
-			m.statusS, m.status = describe(msg.err)
-			for _, p := range msg.paths {
-				m.failed[p] = m.statusS
-			}
-		case msg.act == actEject:
-			m.statusS, m.status = theme.Inactive, "ejected · safe to remove"
-		case msg.mounted:
-			m.statusS, m.status = theme.Active, "mounted · "+msg.where
-		default:
-			m.statusS, m.status = theme.Inactive, "unmounted"
-		}
-		if msg.loadErr == nil {
-			m.reload(msg.devs)
-		}
-		// Итог показываем, только если курсор всё ещё на этой флешке
-		// или её уже нет (извлечена). Ушли на другую — итог не нужен.
-		if m.cursor >= 0 && m.rows[m.cursor].dev.Path != msg.target && m.has(msg.target) {
-			m.status = ""
+		return m.done(msg)
+
+	case tea.KeyReleaseMsg:
+		// Отпустили h — сетка подсказок уходит.
+		if m.releases && theme.Key(tea.KeyPressMsg(msg)) == "h" {
+			m.help = false
 		}
 
 	case tea.KeyPressMsg:
-		k := theme.Key(msg)
-		if k == "backspace" {
-			k = "esc" // Backspace — то же, что Esc
-		}
-		switch k {
-		case "esc":
-			if m.confirm.act != actNone {
-				m.confirm = question{} // Esc сначала отменяет вопрос
-				break
-			}
-			m.quit = true
-			return m, tea.Quit
-		case "q", "ctrl+c":
-			m.quit = true
-			return m, tea.Quit
-		case "up", "k":
-			m.move(-1)
-		case "down", "j":
-			m.move(+1)
-		case "enter":
-			if m.confirm.act != actNone {
-				return m.ask(m.confirm.act) // Enter только подтверждает вопрос
-			}
-		case "f":
-			if m.confirm.act == actToggle {
-				return m, nil // вопрос уже стоит: подтверждает Enter
-			}
-			return m.ask(actToggle)
-		case "x":
-			if m.confirm.act == actEject {
-				return m, nil // вопрос уже стоит: подтверждает Enter
-			}
-			return m.ask(actEject)
-		}
+		return m.key(msg)
 	}
 	return m, nil
 }
 
-// move двигает курсор. Любая стрелка снимает вопрос и убирает итог
-// прошлого действия (ejected, mounted · … и т. д.).
+// usage — свежие сведения о том, кто держит флешки.
+func (m *model) usage(byMount usageMsg) {
+	m.users = map[string][]string{}
+	for _, r := range m.rows {
+		p := r.dev.Path
+		for _, mp := range r.dev.mounts() {
+			m.users[p] = append(m.users[p], byMount[mp]...)
+		}
+		f, ok := m.failed[p]
+		switch {
+		case !ok || f.state != theme.Busy:
+		case len(m.users[p]) > 0:
+			f.held = true
+			m.failed[p] = f
+		case f.held:
+			m.forgive(p) // держали — и отпустили
+		}
+	}
+	m.recheck()
+}
+
+// forgive снимает с устройства отметку об ошибке вместе с её подписью.
+func (m *model) forgive(path string) {
+	delete(m.failed, path)
+	if m.status.path == path {
+		m.status = status{}
+	}
+}
+
+// recheck снимает вопрос, если он уже не о том: флешку подменили, вынули,
+// смонтировали или заняли, пока спрашивали.
+func (m *model) recheck() {
+	if m.confirm.act == actNone {
+		return
+	}
+	r, ok := find(m.rows, m.confirm.path)
+	if !ok || ask(r, m.confirm.act) != m.confirm || !m.can(r, m.confirm.act) {
+		m.confirm = question{}
+	}
+}
+
+// done — действие кончилось.
+func (m model) done(msg opDoneMsg) (model, tea.Cmd) {
+	j := m.jobs[msg.path]
+	delete(m.jobs, msg.path)
+	delete(m.failed, msg.path)
+	m.loaded(msg.devs, msg.loadErr)
+
+	s := status{path: msg.path, was: msg.was}
+	if msg.err != nil {
+		s.state, s.text = describe(msg.err)
+	} else {
+		s.state, s.text = msg.result()
+	}
+	for i, r := range m.rows {
+		p := r.dev.Path
+		if p == msg.path {
+			s.was = markOf(r)
+			if m.leaving && msg.err != nil {
+				m.cursor = i // окно остаётся ради этой ошибки
+			}
+		}
+		// Не сделано ничего (не та флешка, снова смонтирована) — отмечать нечего.
+		if msg.err != nil && !errors.Is(msg.err, errChanged) && !errors.Is(msg.err, errMounted) &&
+			(p == msg.path || (msg.act == actEject && j != nil && r.disk.Path == j.disk)) {
+			m.failed[p] = failure{state: s.state, was: markOf(r)}
+		}
+	}
+	// Итог показываем, только если курсор всё ещё на этой флешке
+	// или её уже нет (извлечена). Ушли на другую — итог не нужен.
+	if r, ok := m.selected(); !ok || r.dev.Path == msg.path || !m.has(msg.path) {
+		m.status = s
+	}
+
+	switch {
+	case !m.leaving:
+	case msg.err != nil:
+		m.leaving = false // остаёмся: иначе ошибку никто не увидит
+	case len(m.jobs) == 0:
+		m.quit = true
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+// key — нажатая клавиша. Вопрос подтверждает Enter; повторное нажатие
+// клавиши действия его не меняет; Esc только снимает его, любая другая
+// клавиша — тоже снимает и делает своё.
+func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
+	k := theme.Key(msg)
+	if k == "backspace" {
+		k = "esc" // Backspace — то же, что Esc
+	}
+	if m.leaving {
+		switch k {
+		case "esc":
+			m.leaving = false // остаёмся
+		case "ctrl+c":
+			m.quit = true // дальше ждёт уже finish, без окна
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+	if q := m.confirm; q.act != actNone {
+		switch {
+		case k == "enter":
+			return m.start()
+		case k == "f" && q.act == actToggle, k == "x" && q.act == actEject:
+			return m, nil // двойное нажатие не выполняет действие
+		}
+		m.confirm = question{}
+		if k == "esc" {
+			return m, nil
+		}
+	}
+	switch k {
+	case "esc", "q", "ctrl+c":
+		// Действие ещё идёт — сначала дождаться конца: на флешку
+		// дописываются данные, и вынуть её рано.
+		if len(m.jobs) > 0 {
+			m.leaving, m.help = true, false
+			return m, nil
+		}
+		m.quit = true
+		return m, tea.Quit
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(+1)
+	case "f":
+		m.ask(actToggle)
+	case "x":
+		m.ask(actEject)
+	case "h":
+		m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
+	}
+	return m, nil
+}
+
+// move двигает курсор и убирает итог прошлого действия
+// (ejected, mounted · … и т. д.).
 func (m *model) move(dir int) {
-	m.confirm = question{}
-	m.status = ""
+	m.status = status{}
 	if m.cursor >= 0 {
 		m.cursor = m.next(m.cursor, dir)
 	}
@@ -347,65 +555,44 @@ func (m *model) move(dir int) {
 
 // has — есть ли устройство в списке.
 func (m model) has(path string) bool {
-	for _, r := range m.rows {
-		if r.dev.Path == path {
-			return true
-		}
-	}
-	return false
+	_, ok := find(m.rows, path)
+	return ok
 }
 
-// confirmPaths — строки, которых касается текущий вопрос.
-func (m model) confirmPaths() []string {
-	for _, r := range m.rows {
-		if r.dev.Path != m.confirm.path {
-			continue
-		}
-		if m.confirm.act == actEject {
-			return m.diskRows(r)
-		}
-		return []string{r.dev.Path}
+// ask — клавиша действия (F — смонтировать или отмонтировать, X — извлечь)
+// задаёт вопрос у строки. Выполняет его только Enter (start).
+func (m *model) ask(act action) {
+	r, ok := m.selected()
+	if !ok {
+		return
 	}
-	return nil
+	if act == actToggle && r.note != "" {
+		m.status = status{text: "can't mount · " + r.note, path: r.dev.Path, was: markOf(r)}
+		return
+	}
+	if !m.can(r, act) {
+		return // действие уже идёт, флешка занята или смонтирована
+	}
+	m.confirm = ask(r, act)
+	m.status = status{}
 }
 
-// ask — клавиша действия (F — смонтировать или отмонтировать, X —
-// извлечь) задаёт вопрос у строки, Enter (ask с тем же действием)
-// выполняет его. Действие — не Enter: двойное нажатие ничего не делает
-// без подтверждения.
-func (m model) ask(act action) (tea.Model, tea.Cmd) {
-	if m.cursor < 0 {
-		return m, nil
-	}
-	r := m.rows[m.cursor]
-	paths := []string{r.dev.Path}
-	if act == actEject {
-		paths = m.diskRows(r)
-	}
-	if m.blocked(paths) || (act == actEject && !m.canEject(r)) {
-		return m, nil // действие уже идёт, флешка занята или смонтирована
-	}
-	if m.confirm != (question{r.dev.Path, act}) {
-		m.confirm = question{r.dev.Path, act}
-		m.status = ""
-		return m, nil
-	}
-
+// start выполняет то, о чём спросили.
+func (m model) start() (model, tea.Cmd) {
+	q := m.confirm
 	m.confirm = question{}
-	for _, p := range paths {
-		m.running[p] = true
-		delete(m.failed, p)
+	r, ok := find(m.rows, q.path)
+	if !ok {
+		return m, nil
 	}
-	m.statusS = theme.Progress
-	switch {
-	case act == actEject:
-		m.status = "ejecting…"
-	case r.dev.mounted():
-		m.status = "unmounting…"
-	default:
-		m.status = "mounting…"
+	j := newJob(q, r)
+	m.jobs[q.path] = j
+	for _, x := range m.rows {
+		if m.job(x) == j {
+			delete(m.failed, x.dev.Path)
+		}
 	}
-	cmds := []tea.Cmd{run(act, r, paths)}
+	cmds := []tea.Cmd{func() tea.Msg { return j.do() }}
 	if !m.ticking {
 		m.ticking = true
 		m.now = time.Now()
@@ -414,153 +601,39 @@ func (m model) ask(act action) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// reload подставляет свежий список устройств, оставляя курсор на том же
-// устройстве, если оно ещё есть.
-func (m *model) reload(devs []device) {
-	path := ""
-	if m.cursor >= 0 {
-		path = m.rows[m.cursor].dev.Path
+// loaded подставляет свежий список устройств, оставляя курсор на том же
+// устройстве, а если его больше нет — на том же диске. Не прочитался —
+// остаётся старый, и об этом сказано.
+func (m *model) loaded(devs []device, err error) {
+	if err != nil {
+		m.listErr = "list is old · " + firstLine(err.Error())
+		return
 	}
+	m.listErr = ""
+	cur, _ := m.selected()
 	m.rows = buildRows(devs)
-	m.cursor = m.next(-1, +1)
-	present := map[string]bool{}
-	for i, r := range m.rows {
-		present[r.dev.Path] = true
-		if r.dev.Path == path {
-			m.cursor = i
-		}
-	}
-	// Флешку вынули — забываем вопрос и ошибку, относившиеся к ней.
-	if !present[m.confirm.path] {
-		m.confirm = question{}
-	}
-	for p := range m.failed {
-		if !present[p] {
-			delete(m.failed, p)
-		}
-	}
-}
-
-// Колонки раздела: имя, размер, ФС, метка, точка монтирования.
-func cells(r row) [5]string {
-	d := r.dev
-	mp := ""
-	if ms := d.mounts(); len(ms) > 0 {
-		mp = ms[0]
-		if len(ms) > 1 {
-			mp += " +" + strconv.Itoa(len(ms)-1)
-		}
-	}
-	name := strings.Repeat("  ", max(r.depth-1, 0)) + d.Name // разделы — без отступа, вложенные (LUKS) — с отступом
-	return [5]string{name, humanSize(d.Size), str(d.FSType), str(d.Label), mp}
-}
-
-func (m model) View() tea.View {
-	if m.quit {
-		v := tea.NewView("") // пустой кадр — меню стирается
-		v.KeyboardEnhancements = theme.Keyboard
-		return v
-	}
-	st := m.st.Pulse(m.now)
-
-	// Ширина колонок — по самой широкой ячейке.
-	var w [5]int
-	for _, r := range m.rows {
-		for i, c := range cells(r) {
-			w[i] = max(w[i], lipgloss.Width(c))
-		}
-	}
-	// Общая ширина колонок — чтобы фон под курсором был одной длины
-	// у всех строк.
-	full := 2 * (len(w) - 1)
-	for _, x := range w {
-		full += x
-	}
-
-	var b strings.Builder
-	line := func(s string) {
-		if m.width > 0 {
-			s = ansi.Truncate(s, m.width, "…")
-		}
-		b.WriteString(s + "\n")
-	}
-
-	for i, r := range m.rows {
-		state := m.state(r.dev)
-
-		c := cells(r)
-		cols := make([]string, len(c))
-		for j := range c {
-			pad := w[j] - lipgloss.Width(c[j])
-			if j == 1 { // размер — по правому краю
-				cols[j] = strings.Repeat(" ", pad) + c[j]
-			} else {
-				cols[j] = c[j] + strings.Repeat(" ", pad)
-			}
-		}
-		text := strings.Join(cols, "  ")
-
-		if i == m.cursor {
-			// Фон — от курсора до конца самой длинной строки, с полем справа.
-			hl := st.Highlight(state)
-			l := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" ") +
-				st.GlyphOn(state) + hl.Render(" "+text+strings.Repeat(" ", full-lipgloss.Width(text))+" ")
-			if m.confirm.path == r.dev.Path {
-				// mount? — зелёный (станет активным), unmount? и eject? —
-				// оранжевые (запустят процесс). Берём m.st: вопрос не мигает.
-				q, c := "mount?", theme.Active
-				switch {
-				case m.confirm.act == actEject:
-					q, c = "eject?", theme.Progress
-				case r.dev.mounted():
-					q, c = "unmount?", theme.Progress
-				}
-				l += " " + m.st.Chip(c, q)
-			} else if users := m.users[r.dev.Path]; len(users) > 0 && state == theme.Busy {
-				l += " " + m.st.Chip(theme.Busy, "busy · "+strings.Join(users, ", "))
-			}
-			line(l)
-		} else {
-			line("  " + st.Glyph(state) + " " + st.Row.Render(strings.TrimRight(text, " ")))
-		}
-	}
-
+	m.cursor = slices.IndexFunc(m.rows, func(r row) bool { return r.dev.Path == cur.dev.Path })
 	if m.cursor < 0 {
-		line("  " + st.Dim.Render("nothing to mount"))
+		m.cursor = slices.IndexFunc(m.rows, func(r row) bool { return r.disk.Path == cur.disk.Path })
 	}
-	if m.status != "" {
-		s := st.Dim
-		switch m.statusS {
-		case theme.Busy, theme.Error, theme.Progress:
-			s = lipgloss.NewStyle().Foreground(st.Color(m.statusS))
-		}
-		line("  " + s.Render(m.status))
+	if m.cursor < 0 {
+		m.cursor = m.next(-1, +1)
 	}
 
-	hint := "↑↓ move · q quit"
-	switch {
-	case m.confirm.act == actToggle:
-		hint = "enter confirm · esc cancel"
-	case m.confirm.act == actEject:
-		hint = "enter confirm · esc cancel"
-	case m.cursor >= 0:
-		r := m.rows[m.cursor]
-		var acts []string
-		if !m.blocked([]string{r.dev.Path}) {
-			if r.dev.mounted() {
-				acts = append(acts, "f unmount")
-			} else {
-				acts = append(acts, "f mount")
-			}
+	// Устройство стало другим (вынули, подменили, смонтировали без нас) —
+	// забываем вопрос, ошибку и итог, которые относились к прежнему.
+	for p, f := range m.failed {
+		if r, ok := find(m.rows, p); !ok || markOf(r) != f.was {
+			m.forgive(p)
 		}
-		if m.canEject(r) {
-			acts = append(acts, "x eject")
-		}
-		hint = strings.Join(append(append([]string{"↑↓ move"}, acts...), "q quit"), " · ")
 	}
-	b.WriteString("  " + st.Hint.Render(hint))
-	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
-	v := tea.NewView(b.String())
-	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
-	return v
+	for p := range m.users {
+		if r, ok := find(m.rows, p); !ok || !r.dev.mounted() {
+			delete(m.users, p)
+		}
+	}
+	if r, ok := find(m.rows, m.status.path); ok && markOf(r) != m.status.was || !ok && m.status.state == theme.Active {
+		m.status = status{}
+	}
+	m.recheck()
 }
