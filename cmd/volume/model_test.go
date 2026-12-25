@@ -112,7 +112,7 @@ func TestStep(t *testing.T) {
 }
 
 func TestBalance(t *testing.T) {
-	v := withBalance(stereo(80), lr, -0.3) // левее: правый тише
+	v := withBalance(stereo(80), nil, lr, -0.3) // левее: правый тише
 	if percent(v) != 80 {
 		t.Errorf("volume changed: %d", percent(v))
 	}

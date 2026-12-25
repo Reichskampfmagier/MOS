@@ -113,22 +113,40 @@ func balance(vol []uint32, chans []string) float64 {
 	}
 }
 
-// withBalance — та же громкость с балансом b: громкая сторона — как
-// громче всего сейчас, тихая — тише на долю |b|.
-func withBalance(vol []uint32, chans []string, b float64) []uint32 {
+// withBalance — та же громкость с балансом b: громкая сторона остаётся,
+// тихая — тише её на долю |b|. Каналы одной стороны (передний и тыловой
+// левый) меняются в одной пропорции, центр и сабвуфер — никак. Совсем
+// выключенная сторона возвращается с соотношением из ref — громкости до
+// начала правки (nil — поровну).
+func withBalance(vol, ref []uint32, chans []string, b float64) []uint32 {
 	b = min(max(b, -1), 1)
-	m := float64(peakVol(vol))
-	out := make([]uint32, len(vol))
-	for i, c := range chans {
-		v := m
-		switch {
-		case isLeft(c) && b > 0:
-			v = m * (1 - b)
-		case isRight(c) && b < 0:
-			v = m * (1 + b)
+	loudest := func(v []uint32, side func(string) bool) (m float64) {
+		for i, c := range chans {
+			if side(c) && i < len(v) {
+				m = max(m, float64(v[i]))
+			}
 		}
-		out[i] = uint32(math.Round(v))
+		return m
 	}
+	out := append([]uint32(nil), vol...)
+	top := max(loudest(vol, isLeft), loudest(vol, isRight))
+	set := func(side func(string) bool, target float64) {
+		from, m := vol, loudest(vol, side)
+		if m == 0 {
+			from, m = ref, loudest(ref, side)
+		}
+		for i, c := range chans {
+			switch {
+			case !side(c):
+			case m == 0:
+				out[i] = uint32(math.Round(target))
+			default:
+				out[i] = uint32(math.Round(float64(from[i]) * target / m))
+			}
+		}
+	}
+	set(isLeft, top*(1-max(b, 0)))
+	set(isRight, top*(1+min(b, 0)))
 	return out
 }
 
@@ -162,7 +180,7 @@ func devName(d device) string {
 	if d.desc != "" {
 		return d.desc
 	}
-	return d.name
+	return theme.Safe(d.name)
 }
 
 // devKind — что это за выход на карте и как подключена: «analog stereo · usb».
@@ -329,11 +347,15 @@ func activityWord(a activity, out bool) string {
 	return "suspended"
 }
 
-// stateWord — подпись в колонке state: «default», «idle», «default · muted».
+// stateWord — подпись в колонке state: «default», «idle», «default · muted»,
+// «default · unplugged».
 func (s snapshot) stateWord(d device) string {
 	w := activityWord(s.activity(d), d.out)
 	if s.isDefault(d) {
 		w = "default"
+		if d.unplugged() {
+			w += " · unplugged"
+		}
 	}
 	if d.mute {
 		w += " · muted"
@@ -367,12 +389,27 @@ func (s snapshot) deviceAt(out bool, index int) (device, bool) {
 	return device{}, false
 }
 
-// defaultDevice — выход или вход по умолчанию.
+// defaultDevice — выход или вход по умолчанию. Монитор выхода в роли входа
+// — не микрофон: его громкость и звук — это звук записи экрана.
 func (s snapshot) defaultDevice(out bool) (device, bool) {
 	if out {
 		return s.device(true, s.defSink)
 	}
-	return s.device(false, s.defSrc)
+	d, ok := s.device(false, s.defSrc)
+	if d.isMonitor() {
+		return device{}, false
+	}
+	return d, ok
+}
+
+// micBusy — кто-то сейчас пишет с настоящего входа, а не с монитора.
+func (s snapshot) micBusy() bool {
+	for _, d := range s.inputs(false) {
+		if len(s.streamsOn(d)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // inputs — входы без мониторов выходов (их показывают по V).
@@ -411,7 +448,7 @@ func (c card) activeProfile() profile {
 			return p
 		}
 	}
-	return profile{name: c.active, desc: c.active}
+	return profile{name: c.active, desc: theme.Safe(c.active)}
 }
 
 // ── приложения ────────────────────────────────────────────────────────
@@ -440,6 +477,25 @@ func media(st stream) string {
 }
 
 func (s snapshot) pinnedStream(st stream) bool { return s.pinned[st.node()] }
+
+// setByApp — программа сама просила это устройство (выбор в её
+// настройках), и в метаданных это не отменено.
+func (s snapshot) setByApp(st stream) bool {
+	_, known := s.pinned[st.node()]
+	t := st.props["target.object"]
+	return !known && t != "" && t != "-1"
+}
+
+// routeWord — почему поток на этом устройстве.
+func (s snapshot) routeWord(st stream) string {
+	switch {
+	case s.pinnedStream(st):
+		return "pinned"
+	case s.setByApp(st):
+		return "set by app"
+	}
+	return "follows default"
+}
 
 // streamState — поток: выключен (×), на паузе (○), идёт (◉).
 func streamState(st stream) theme.State {
@@ -542,6 +598,12 @@ func moveStream(st stream, d device) action {
 // unpin — снять привязку потока: снова за устройством по умолчанию.
 func unpin(st stream, key string) action {
 	return action{"pw-metadata", []string{"-n", "default", "-d", strconv.Itoa(st.node()), key}}
+}
+
+// followDefault — поток снова за устройством по умолчанию. «-1» сильнее и
+// привязки, и того, что просила сама программа. «--» — иначе «-1» — ключ.
+func followDefault(st stream) action {
+	return action{"pw-metadata", []string{"-n", "default", "--", strconv.Itoa(st.node()), "target.object", "-1", "Spa:Id"}}
 }
 
 // setRestore — помнить ли громкость (props) или выход (target) приложений.

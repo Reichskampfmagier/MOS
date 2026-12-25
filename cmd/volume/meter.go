@@ -2,10 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"io"
 	"math"
-	"os/exec"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 
 const (
 	MeterRate  = 12000 // кадров в секунду: для пиков хватает
-	MeterBlock = 480   // кадров на одно показание: 40 мс, 25 раз в секунду
+	MeterBlock = 800   // кадров на одно показание: 15 раз в секунду
 
 	// MeterFloor — низ шкалы, dBFS: тише — пусто.
 	MeterFloor = -60.0
@@ -29,6 +30,10 @@ const (
 	MeterFall = 24.0
 	// PeakHold — сколько держится отметка пика.
 	PeakHold = 1500 * time.Millisecond
+
+	// MeterRetry — через сколько снова пробовать источник, на котором
+	// индикатор оборвался (PipeWire перезапустили).
+	MeterRetry = 2 * time.Second
 )
 
 // peaks — пики каналов за одно показание, доли полной амплитуды (L, R).
@@ -42,37 +47,53 @@ type (
 	}
 	// meterDoneMsg — индикатор номер gen остановлен (или не запустился).
 	meterDoneMsg struct{ gen int }
+	// meterRetryMsg — источник src можно попробовать снова.
+	meterRetryMsg struct{ src string }
 )
 
 // meter — запущенный parec. Общий для копий модели — указатель.
 type meter struct {
-	src string
-	gen int
-	cmd *exec.Cmd
-	ch  chan peaks
+	src    string
+	gen    int
+	cancel context.CancelFunc
+	ch     chan peaks
 }
 
-// startMeter — parec с источника src. Ошибка запуска — нет индикатора,
+// meterArgs — parec с источника src. stream.monitor — «это индикатор, а не
+// запись»: без него WirePlumber переключил бы Bluetooth-наушники, с чьего
+// микрофона читают, в режим гарнитуры, и музыка зазвучала бы как в телефоне.
+func meterArgs(src string) []string {
+	return []string{"-d", src, "--raw", "--format=float32le", "--channels=2",
+		"--rate=" + strconv.Itoa(MeterRate), "--latency-msec=20",
+		"--client-name=volume", "--stream-name=meter",
+		"--property=application.id=" + MeterApp, "--property=stream.monitor=true"}
+}
+
+// startMeter — индикатор источника src. Ошибка запуска — нет индикатора,
 // только и всего.
-func startMeter(src string, gen int) *meter {
-	m := &meter{src: src, gen: gen, ch: make(chan peaks, 1)}
-	cmd := exec.Command("parec", "-d", src, "--raw", "--format=float32le", "--channels=2",
-		"--rate="+strconv.Itoa(MeterRate), "--latency-msec=20",
-		"--client-name=volume", "--stream-name=meter", "--property=application.id="+MeterApp)
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		close(m.ch)
-		return m
-	}
-	m.cmd = cmd
-	go m.read(out)
+func (p *pulse) startMeter(src string, gen int) *meter {
+	ctx, cancel := context.WithCancel(p.ctx)
+	m := &meter{src: src, gen: gen, cancel: cancel, ch: make(chan peaks, 1)}
+	p.wg.Go(func() {
+		runtime.LockOSThread() // за этим потоком следит Pdeathsig, см. child
+		defer runtime.UnlockOSThread()
+		defer close(m.ch)
+		defer cancel()
+		cmd := child(ctx, "parec", meterArgs(src)...)
+		out, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			return
+		}
+		m.read(out)
+		cancel()
+		cmd.Wait()
+	})
 	return m
 }
 
 // read — пики блоками по MeterBlock кадров. Окно не успевает — старое
 // показание заменяется новым.
 func (m *meter) read(r io.Reader) {
-	defer close(m.ch)
 	br := bufio.NewReaderSize(r, MeterBlock*8)
 	buf := make([]byte, MeterBlock*8)
 	for {
@@ -111,10 +132,8 @@ func (m *meter) wait() tea.Cmd {
 }
 
 func (m *meter) stop() {
-	if m != nil && m.cmd != nil {
-		m.cmd.Process.Kill()
-		go m.cmd.Wait()
-		m.cmd = nil
+	if m != nil {
+		m.cancel()
 	}
 }
 

@@ -15,7 +15,9 @@ func TestPreview(t *testing.T) {
 	if os.Getenv("PREVIEW") == "" {
 		t.Skip()
 	}
-	s, err := (&pulse{}).load()
+	p := newPulse()
+	defer p.close()
+	s, err := p.load()
 	if err != nil {
 		t.Fatal(err)
 	}

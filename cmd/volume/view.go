@@ -3,6 +3,7 @@ package main
 import (
 	"image/color"
 	"math"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -153,9 +154,10 @@ func bottomHints(st theme.Styles, hints []theme.KeyHint, w int) (string, bool) {
 
 // menuBox — меню в рамке шириной w и высотой не больше maxRows с
 // заголовком title: пункты с клавишей, глифом, подписью и пояснением;
-// выбранный — тёмным по светлому. Не влезают все — видны те, что вокруг
+// выбранный (id chosen) — тёмным по светлому. Не влезают все — видны те, что вокруг
 // выбранного.
-func menuBox(st theme.Styles, title string, items []menuItem, sel, w, maxRows int) []string {
+func menuBox(st theme.Styles, title string, items []menuItem, chosen string, w, maxRows int) []string {
+	sel := menuIndex(items, chosen)
 	w = max(w, 12)
 	iw := w - 2
 	labelW := 0
@@ -197,7 +199,7 @@ func menuBox(st theme.Styles, title string, items []menuItem, sel, w, maxRows in
 func (m model) menuTitle() string {
 	switch m.menu.kind {
 	case menuDevice:
-		if m.menu.stream >= 0 {
+		if m.menu.stream != "" {
 			if m.menu.out {
 				return "move to output"
 			}
@@ -283,12 +285,16 @@ func (m model) menuHints() []theme.KeyHint {
 		return []theme.KeyHint{{Key: "v", Do: "volume"}, {Key: "o", Do: "output"}, {Key: "esc", Do: "close"}}
 	}
 	h := []theme.KeyHint{{Key: "↑↓", Do: "select"}}
-	if n := min(len(items), 9); n > 1 {
-		h = append(h, theme.KeyHint{Key: "1–" + string(rune('0'+n)), Do: "pick"})
+	first, n := "1–", min(len(m.menu.nums), 9)
+	if m.menu.stream != "" {
+		first = "0–" // 0 — follow default
+	}
+	if len(items) > 1 && n > 0 {
+		h = append(h, theme.KeyHint{Key: first + strconv.Itoa(n), Do: "pick"})
 	}
 	verb := "set default"
 	switch {
-	case m.menu.kind == menuDevice && m.menu.stream >= 0:
+	case m.menu.kind == menuDevice && m.menu.stream != "":
 		verb = "move"
 	case m.menu.kind == menuPort:
 		verb = "set port"

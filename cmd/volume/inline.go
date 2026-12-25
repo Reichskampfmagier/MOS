@@ -38,38 +38,52 @@ func (m model) inlineWidth() int {
 	return InlineW
 }
 
-// inlineRows — строки внутри рамки (без неё).
+// inlineRows — строки внутри рамки (без неё). В низком терминале — без
+// пустых строк по краям, и меню короче.
 func (m model) inlineRows(iw int) []string {
 	st := m.st
-	if m.loadErr != "" && !m.loaded {
-		return []string{"", line(st, []seg{{t: " " + theme.GlyphError + " " + m.loadErr, c: st.Color(theme.Error)}}, iw, false, nil), ""}
+	var errs []string
+	for _, e := range []string{m.loadErr, m.actErr} {
+		if e != "" {
+			errs = append(errs, line(st, []seg{{t: " " + theme.GlyphError + " " + e, c: st.Color(theme.Error)}}, iw, false, nil))
+		}
 	}
-	rows := []string{""}
+	room := func(n int) int { // сколько строк остаётся, если занято n и рамка
+		if m.height <= 0 {
+			return 100
+		}
+		return m.height - 2 - n
+	}
+	if !m.loaded {
+		return errs[:min(len(errs), 1)]
+	}
+	var rows []string
 	for i, out := range []bool{true, false} {
 		rows = append(rows, m.deviceRow(out, iw, m.row == i && m.menu == nil))
 		if m.menu != nil && m.menu.kind == menuDevice && m.menu.out == out {
-			for _, r := range menuBox(st, m.menuTitle(), m.menuItems(), m.menu.sel, min(iw-labelW-2, 72), 12) {
+			for _, r := range menuBox(st, m.menuTitle(), m.menuItems(), m.menu.sel, min(iw-labelW-2, 72), min(12, room(3+len(errs)))) {
 				rows = append(rows, strings.Repeat(" ", labelW+1)+r)
 			}
 		}
 	}
 	rows = append(rows, m.appsRow(iw))
-	if m.actErr != "" {
-		rows = append(rows, line(st, []seg{{t: " " + theme.GlyphError + " " + m.actErr, c: st.Color(theme.Error)}}, iw, false, nil))
+	rows = append(rows, errs...)
+	if room(len(rows)) >= 2 {
+		rows = append(append([]string{""}, rows...), "")
 	}
-	return append(rows, "")
+	return rows
 }
 
 // deviceRow — строка out или in: устройство по умолчанию, его громкость.
 func (m model) deviceRow(out bool, iw int, sel bool) string {
 	st := m.st
-	label := "out"
+	label, none := "out", "no device"
 	if !out {
-		label = "in"
+		label, none = "in", "no microphone"
 	}
 	d, ok := m.snap.defaultDevice(out)
 	if !ok {
-		return line(st, []seg{{t: " " + padTo(label, labelW), c: st.Gray[1]}, {t: "  —  no device", c: st.Gray[1]}}, iw, sel, nil)
+		return line(st, []seg{{t: " " + padTo(label, labelW), c: st.Gray[1]}, {t: "  —  " + none, c: st.Gray[1]}}, iw, sel, nil)
 	}
 	state := m.snap.devState(d)
 	rest := iw - 1 - labelW - 2 - 2 - pctW - dbW - 1
@@ -121,7 +135,7 @@ func (m model) appsRow(iw int) string {
 func (m model) inlineView() string {
 	st := m.st
 	w := m.inlineWidth()
-	iw := w - 2
+	iw := max(w-2, 0)
 	rows := m.inlineRows(iw)
 	bottom, fits := bottomHints(st, m.hints(), iw)
 	if m.help && !fits {
@@ -134,5 +148,6 @@ func (m model) inlineView() string {
 	}
 	top := st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: "volume"}}, 0)
 	top += st.FrameLine(iw - lipgloss.Width(top))
-	return st.Panel(w, top, rows, st.FrameLabel(iw, bottom)) + theme.Gap()
+	frame := st.Panel(w, top, rows, st.FrameLabel(iw, bottom))
+	return frame + theme.GapIn(m.height, theme.FrameLines(frame)) // окно чуть выше низа терминала
 }

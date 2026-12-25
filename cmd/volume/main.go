@@ -4,7 +4,9 @@
 //	volume           — строчная: блок прямо под командой в терминале;
 //	volume --window  — окно с вкладками output, input и apps (его запускает
 //	                   служба magicos-volume, sway ставит его в центр);
-//	volume --toggle  — win+shift+v: окна нет — открыть, есть — закрыть.
+//	volume --toggle  — win+shift+v: окна нет — открыть, есть — закрыть;
+//	volume --up      — клавиши громкости: выход по умолчанию на шаг громче
+//	volume --down      (не выше 100 %) или тише, баланс — тот же.
 package main
 
 import (
@@ -14,6 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/notify"
 	"magicos/internal/theme"
 )
 
@@ -25,17 +28,30 @@ func main() {
 		window = true
 	case len(os.Args) == 2 && os.Args[1] == "--toggle":
 		if err := toggle(); err != nil {
+			notify.Error("volume", "window did not open: "+err.Error()) // это клавиша: терминала нет
+			fail(err)
+		}
+		return
+	case len(os.Args) == 2 && (os.Args[1] == "--up" || os.Args[1] == "--down"):
+		d := VolumeStep
+		if os.Args[1] == "--down" {
+			d = -VolumeStep
+		}
+		if err := nudge(d); err != nil {
 			fail(err)
 		}
 		return
 	default:
-		fmt.Fprintln(os.Stderr, "usage: volume [--window | --toggle]")
+		fmt.Fprintln(os.Stderr, "usage: volume [--window | --toggle | --up | --down]")
 		os.Exit(2)
 	}
-	m := newModel(newPulse())
-	m.window, m.meters = window, true
+	p := newPulse()
+	m := newModel(p)
+	m.window, m.startMeter = window, p.startMeter
 	// Строчная — без alt-screen: блок рисуется прямо под командой.
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	_, err := tea.NewProgram(m).Run()
+	p.close() // и после ошибки: pactl и parec не должны нас пережить
+	if err != nil {
 		fail(err)
 	}
 }

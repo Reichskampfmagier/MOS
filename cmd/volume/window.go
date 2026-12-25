@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,9 +45,21 @@ const AppID = "magicos-volume"
 const (
 	rightW  = 24 // правая колонка: шкала и индикатор
 	keyW    = 16 // колонка подписей сверху («state:»)
-	topRows = 7  // строк сверху
 	listTop = 9  // строка с линией вкладок списка
+	listMin = 8  // столько строк списку с меню (вместе с линией вкладок и подвалом) — раньше, чем подробностям сверху
+	leftMin = 40 // уже левая часть не становится: правой колонки тогда нет
 )
+
+// frameCache — кадр окна, пока меняется только индикатор уровня: он идёт
+// 15 раз в секунду, а всё остальное стоит. Новое сообщение — новый кадр (Update).
+type frameCache struct {
+	ready    bool
+	top, bot string
+	left     []string // строки до правой колонки, с рамкой
+	right    cells    // правая колонка без показаний индикатора
+	key      meterKey
+	frame    string
+}
 
 // windowView — окно целиком.
 func (m model) windowView() string {
@@ -55,61 +68,101 @@ func (m model) windowView() string {
 	if w <= 0 || h <= 0 {
 		w, h = WindowCols, WindowRows
 	}
-	iw, ih := w-2, max(h-2, 0)
-	right := m.deviceTab()
-	lw := iw
-	if right {
-		lw = iw - 1 - rightW
+	if w < 4 || h < 3 {
+		return "" // рамке негде встать
 	}
+	iw, ih := w-2, h-2
+	lw := iw - 1 - rightW
+	right := m.deviceTab() && lw >= leftMin
+	if !right {
+		lw = iw
+	}
+	at := m.listAt(ih)
+	d, ok := m.shownDevice()
 
+	c := m.cache
+	key := m.meterKey(ih)
+	if c.ready && c.key == key {
+		return c.frame
+	}
+	border := fg(st.Line).Render("│")
 	hints := m.hints()
 	bottom, fits := bottomHints(st, hints, iw) // по всей нижней линии, как в макете
-	var left []string
-	if m.help && !fits {
-		left = []string{""}
-		for _, g := range st.HintGrid(hints, lw-4) {
-			left = append(left, "  "+g)
-		}
-	} else {
-		left = m.leftColumn(lw, ih)
-	}
-	var rc []string
-	if right {
-		d, _ := m.shownDevice()
-		rc = m.rightColumn(d, ih)
-	}
-	rows := make([]string, ih)
-	for i := range rows {
-		l := ""
-		if i < len(left) {
-			l = left[i]
-		}
-		r := padTo(l, lw)
-		if right {
-			sep := "│"
-			if i == listTop && !(m.help && !fits) {
-				sep = "┤"
+	grid := m.help && !fits
+	if !c.ready {
+		var left []string
+		if grid {
+			left = []string{""}
+			for _, g := range st.HintGrid(hints, lw-4) {
+				left = append(left, "  "+g)
 			}
-			r += fg(st.Line).Render(sep) + rc[i]
+		} else {
+			left = m.leftColumn(lw, ih)
 		}
-		rows[i] = r
+		mic := theme.Tab{Key: theme.Superscript(2), Name: "input"}
+		if m.snap.micBusy() {
+			mic.Name, mic.State = "input "+theme.GlyphBusy, theme.Busy // кто-то пишет с микрофона
+		}
+		tabs := []theme.Tab{
+			{Key: theme.Superscript(1), Name: "output"},
+			mic,
+			{Key: theme.Superscript(3), Name: "apps"},
+			{Key: theme.Superscript(4), Name: "card"},
+		}
+		c.top, c.bot = st.Tabs(tabs, int(m.tab), lw), st.FrameLabel(iw, bottom)
+		if right {
+			c.top += fg(st.Line).Render("┬") + st.FrameLine(rightW)
+			c.bot = st.FrameLabelJoint(iw, bottom, lw) // стык с колонкой, если подсказки его не закрывают
+			c.right = m.rightColumn(d, ih)
+		}
+		c.left = make([]string, ih)
+		copy(c.left, left)
+		if !right {
+			c.frame = st.Panel(w, c.top, c.left, c.bot)
+		}
+		for i := range c.left {
+			l, sep := border, border
+			if i == at && !grid {
+				l, sep = fg(st.Line).Render("├"), fg(st.Line).Render("┤")
+			}
+			c.left[i] = l + padTo(c.left[i], lw) + sep
+		}
+		c.ready = true
 	}
+	c.key = key
+	// Строка level (вкладка input) — тоже индикатор.
+	if ok && m.tab == tabIn && !grid && levelRow < at {
+		c.left[levelRow] = border + padTo(kv(st, "level:", m.levelText(d), lw), lw) + border
+		if !right {
+			lines := strings.Split(c.frame, "\n")
+			lines[levelRow+1] = c.left[levelRow]
+			c.frame = strings.Join(lines, "\n")
+		}
+	}
+	if !right {
+		return c.frame
+	}
+	rc := m.meterOver(c.right).lines()
+	lines := make([]string, 0, h)
+	lines = append(lines, fg(st.Line).Render("┌")+c.top+fg(st.Line).Render("┐"))
+	for i, l := range c.left {
+		lines = append(lines, l+rc[i]+border)
+	}
+	c.frame = strings.Join(append(lines, fg(st.Line).Render("└")+c.bot+fg(st.Line).Render("┘")), "\n")
+	return c.frame
+}
 
-	tabs := []theme.Tab{
-		{Key: theme.Superscript(1), Name: "output"},
-		{Key: theme.Superscript(2), Name: "input"},
-		{Key: theme.Superscript(3), Name: "apps"},
-		{Key: theme.Superscript(4), Name: "card"},
+// levelRow — строка level вкладки input: последняя из строк deviceTop.
+const levelRow = 7
+
+// listAt — строка с линией вкладок списка в окне из ih строк. В низком окне
+// список важнее подробностей: верх укорачивается. Но пока правят баланс,
+// его строка видна.
+func (m model) listAt(ih int) int {
+	if m.balance {
+		return min(listTop, ih)
 	}
-	top := st.Tabs(tabs, int(m.tab), lw)
-	if right {
-		top += fg(st.Line).Render("┬") + st.FrameLine(rightW)
-	}
-	bot := st.FrameLabel(iw, bottom)
-	if right {
-		bot = st.FrameLabelJoint(iw, bottom, lw) // стык с колонкой, если подсказки его не закрывают
-	}
-	return st.Panel(w, top, rows, bot)
+	return min(listTop, max(ih-listMin, 0))
 }
 
 // leftColumn — левая часть окна: сверху — о выбранном, ниже — список.
@@ -127,6 +180,7 @@ func (m model) leftColumn(lw, ih int) []string {
 	for len(out) < listTop {
 		out = append(out, "")
 	}
+	out = out[:m.listAt(ih)]
 
 	// Линия вкладок списка: стыкуется с рамкой слева (и с колонкой справа).
 	var subs []theme.Tab
@@ -146,7 +200,7 @@ func (m model) leftColumn(lw, ih int) []string {
 	}
 	out = append(out, st.Tabs(subs, m.sub[m.tab], lw))
 
-	avail := ih - len(out) - 1 // последняя строка — подвал
+	avail := max(ih-len(out)-1, 0) // последняя строка — подвал
 	var list []string
 	switch {
 	case m.tab == tabApps:
@@ -162,7 +216,7 @@ func (m model) leftColumn(lw, ih int) []string {
 	for len(out) < ih-1 {
 		out = append(out, "")
 	}
-	return append(out[:ih-1], m.footer(lw))
+	return append(out[:max(ih-1, 0)], m.footer(lw))
 }
 
 // footer — подвал: ошибка или сколько мониторов скрыто.
@@ -253,13 +307,13 @@ func (m model) balanceText(vol []uint32, chans []string) string {
 func (m model) deviceTop(lw int) []string {
 	st := m.st
 	out := m.tab == tabOut
-	name := "sound"
+	name, none := "sound", "no device"
 	if !out {
-		name = "mic"
+		name, none = "mic", "no microphone"
 	}
 	d, ok := m.shownDevice()
 	if !ok {
-		return []string{band(st, name, false, false, lw), kv(st, "state:", fg(st.Gray[1]).Render("— no device"), lw)}
+		return []string{band(st, name, false, false, lw), kv(st, "state:", fg(st.Gray[1]).Render("— "+none), lw)}
 	}
 	a := m.snap.activity(d)
 	var state string
@@ -318,7 +372,7 @@ func (m model) deviceTop(lw int) []string {
 	}
 	switch {
 	case out && hasBalance(d.channels):
-		rows = append(rows, kv(st, "balance:", m.balanceText(d.vol, d.channels), lw))
+		rows = append(rows, kv(st, "balance:", m.balanceText(m.shaped(d.shapeKey(), d.vol), d.channels), lw))
 	case out:
 		rows = append(rows, kv(st, "balance:", fg(st.Gray[1]).Render("— mono"), lw))
 	default:
@@ -345,6 +399,9 @@ func (m model) formatText(spec string, latency float64) string {
 	return s
 }
 
+// levelW — ширина полоски в строке level.
+const levelW = 36
+
 // levelText — уровень входа строкой: полоска по dBFS, выключенный — «—».
 func (m model) levelText(d device) string {
 	st := m.st
@@ -355,7 +412,7 @@ func (m model) levelText(d device) string {
 	case m.mtr == nil:
 		return fg(st.Gray[1]).Render("—")
 	}
-	const w = 36
+	const w = levelW
 	db := max(m.lvl.db[0], m.lvl.db[1])
 	lit := int(math.Round(deflection(db) * w))
 	var b strings.Builder
@@ -396,19 +453,16 @@ func (m model) streamTop(lw int) []string {
 	dev := fg(st.Gray[1]).Render("—")
 	if d, ok := m.snap.deviceAt(s.out, s.dev); ok {
 		dev = fg(st.Gray[3]).Render(fullName(d))
-		if m.snap.pinnedStream(s) {
-			dev += fg(st.Gray[1]).Render("  pinned")
-		} else {
-			dev += fg(st.Gray[1]).Render("  follows default")
-		}
+		dev += fg(st.Gray[1]).Render("  " + m.snap.routeWord(s))
 	}
 	vol := volumeText(st, s.vol, s.mute, 36)
-	if b := balance(s.vol, s.channels); b != 0 && hasBalance(s.channels) {
+	shape := m.shaped(s.shapeKey(), s.vol)
+	if b := balance(shape, s.channels); b != 0 && hasBalance(s.channels) {
 		vol += fg(st.Gray[1]).Render("  · " + balanceWord(b))
 	}
 	volKey := "volume:"
 	if m.balance {
-		volKey, vol = "balance:", m.balanceText(s.vol, s.channels)
+		volKey, vol = "balance:", m.balanceText(shape, s.channels)
 	}
 	return []string{
 		band(st, appName(s), s.mute, true, lw),
@@ -530,12 +584,17 @@ func scroll(n, cur, avail, extra int) int {
 }
 
 // withMenu — строки списка с меню под строкой курсора; видно avail строк.
+// Меню целиком и своя строка не влезают — видно только меню.
 func (m model) withMenu(rows []string, cur, avail, lw int) []string {
+	avail = max(avail, 0)
 	var box []string
 	if m.menu != nil {
-		box = menuBox(m.st, m.menuTitle(), m.menuItems(), m.menu.sel, min(lw-6, 72), avail-1)
+		box = menuBox(m.st, m.menuTitle(), m.menuItems(), m.menu.sel, min(lw-6, 72), max(avail-1, 3))
 		for i := range box {
 			box[i] = "    " + box[i]
+		}
+		if len(box) >= avail {
+			return box[:avail]
 		}
 	}
 	off := scroll(len(rows), cur, avail, len(box))
@@ -549,6 +608,15 @@ func (m model) withMenu(rows []string, cur, avail, lw int) []string {
 	return out[:min(len(out), avail)]
 }
 
+// table — заголовок и строки списка с меню. Строк совсем мало — без
+// заголовка.
+func (m model) table(head string, rows []string, cur, avail, lw int) []string {
+	if avail < 4 {
+		return m.withMenu(rows, cur, avail, lw)
+	}
+	return append([]string{head}, m.withMenu(rows, cur, avail-1, lw)...)
+}
+
 func dimRow(st theme.Styles, t string, lw int) []string {
 	return []string{line(st, []seg{{t: "  " + t, c: st.Gray[1]}}, lw, false, nil)}
 }
@@ -559,7 +627,7 @@ func (m model) deviceList(lw, avail int) []string {
 	out := m.tab == tabOut
 	devs := m.devices(out)
 	portW, fmtW, volW := 16, 16, 7
-	nameW := min(max(lw-4-portW-fmtW-volW-3-18, 12), 34)
+	nameW := min(max(lw-4-portW-fmtW-volW-3-19, 12), 34) // 19 — «default · unplugged»
 	volName := "volume"
 	if !out {
 		volName = "gain"
@@ -590,7 +658,7 @@ func (m model) deviceList(lw, avail int) []string {
 		}
 		rows = append(rows, line(st, segs, lw, i == cur, nil))
 	}
-	return append([]string{head}, m.withMenu(rows, cur, avail-1, lw)...)
+	return m.table(head, rows, cur, avail, lw)
 }
 
 // cardList — карты и их профили.
@@ -617,7 +685,7 @@ func (m model) cardList(lw, avail int) []string {
 		}
 		rows = append(rows, line(st, segs, lw, i == cur, nil))
 	}
-	return append([]string{head}, m.withMenu(rows, cur, avail-1, lw)...)
+	return m.table(head, rows, cur, avail, lw)
 }
 
 // profileList — профили карты, выбранной в cards: что включён — зелёный,
@@ -653,7 +721,7 @@ func (m model) profileList(lw, avail int) []string {
 		}
 		rows = append(rows, line(st, segs, lw, i == cur, nil))
 	}
-	return append([]string{head}, m.withMenu(rows, cur, avail-1, lw)...)
+	return m.table(head, rows, cur, avail, lw)
 }
 
 // streamList — потоки приложений: app, media, output, volume, state.
@@ -703,10 +771,10 @@ func (m model) streamList(lw, avail int) []string {
 			segs = append(segs, seg{t: col(dev, devW), c: st.Gray[2]})
 		}
 		segs = append(segs, bar(st, percent(s.vol), barW, s.mute, sel)...)
-		segs = append(segs, seg{t: padLeft(pct(percent(s.vol)), pctW) + "  ", c: st.Gray[3]})
-		if m.ask != "" && m.ask == strconv.Itoa(s.index) {
-			segs = append(segs, seg{t: " reset? ", c: st.Gray[3], bg: st.Tint[theme.Inactive], glyph: true})
+		if m.ask != "" && m.ask == s.key() {
+			segs = append(segs, seg{t: "  "}, seg{t: " reset to 100 %? ", c: st.Gray[3], bg: st.Tint[theme.Inactive], glyph: true})
 		} else {
+			segs = append(segs, seg{t: padLeft(pct(percent(s.vol)), pctW) + "  ", c: st.Gray[3]})
 			wc := st.Gray[2]
 			if s.mute {
 				wc = st.Color(theme.Off)
@@ -715,7 +783,7 @@ func (m model) streamList(lw, avail int) []string {
 		}
 		rows = append(rows, line(st, segs, lw, sel, nil))
 	}
-	return append([]string{head}, m.withMenu(rows, cur, avail-1, lw)...)
+	return m.table(head, rows, cur, avail, lw)
 }
 
 // ── правая колонка ────────────────────────────────────────────────────
@@ -769,13 +837,14 @@ const (
 var eighths = []string{" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"}
 
 // rightColumn — шкала громкости 0…150 % слева, крупно проценты и
-// децибелы, под ними индикатор уровня L и R с отметками пиков.
-func (m model) rightColumn(d device, ih int) []string {
+// децибелы, под ними индикатор уровня L и R — погашенный: горящее поверх
+// рисует meterOver.
+func (m model) rightColumn(d device, ih int) cells {
 	st := m.st
 	c := newCells(ih, rightW)
 	bottom := ih - 3 // последняя строка шкал
 	if bottom < meterTop+2 {
-		return c.lines()
+		return c
 	}
 	n := bottom // строки шкалы громкости: 1…bottom
 
@@ -821,21 +890,10 @@ func (m model) rightColumn(d device, ih int) []string {
 
 	// Индикатор уровня: сегмент на строку, цвет — по уровню сегмента.
 	k := bottom - meterTop + 1
-	running := m.mtr != nil
 	for j := range k {
-		r := bottom - j
-		lo := float64(j) / float64(k)
-		center := segDB(float64(j)+0.5, k)
-		col := meterColor(st, center)
-		for ch, x := range []int{meterL, meterR} {
-			lit := running && deflection(m.lvl.db[ch]) > lo
-			pk := running && m.lvl.peak[ch] > MeterFloor+1 && int(deflection(m.lvl.peak[ch])*float64(k)-1e-9) == j
-			cc := st.Faint(col)
-			if lit || pk {
-				cc = col
-			}
-			c.put(r, x, "▆▆", fg(cc))
-		}
+		dim := fg(st.Faint(meterColor(st, segDB(float64(j)+0.5, k))))
+		c.put(bottom-j, meterL, "▆▆", dim)
+		c.put(bottom-j, meterR, "▆▆", dim)
 	}
 	marks := map[int]bool{}
 	for _, v := range []int{0, -6, -12, -18, -24, -36, -48, -60} {
@@ -850,13 +908,72 @@ func (m model) rightColumn(d device, ih int) []string {
 	c.put(meterTop-1, meterLabel, "dBFS", fg(st.Gray[0]))
 	c.put(bottom+1, meterL+1, "L", fg(st.Gray[1]))
 	c.put(bottom+1, meterR+1, "R", fg(st.Gray[1]))
-	pk := "—"
-	if running {
-		pk = fmt.Sprintf("%d %d", int(math.Round(m.lvl.peak[0])), int(math.Round(m.lvl.peak[1])))
-	}
 	c.put(bottom+2, meterL, "peak ", fg(st.Gray[0]))
-	c.put(bottom+2, meterL+5, pk, fg(st.Gray[3]))
-	return c.lines()
+	c.put(bottom+2, meterL+5, "—", fg(st.Gray[3]))
+	return c
+}
+
+// meterKey — всё, что видно от показаний индикатора: пока оно то же,
+// кадр прежний.
+type meterKey struct {
+	on   bool
+	lit  [2]int // сколько сегментов горит
+	mark [2]int // сегмент с отметкой пика; -1 — её нет
+	peak [2]int // пики цифрами
+	line [2]int // строка level: сколько горит и уровень цифрой
+}
+
+// meterRows — сколько сегментов в столбике окна из ih строк; 0 — столбиков нет.
+func meterRows(ih int) int {
+	if bottom := ih - 3; bottom >= meterTop+2 {
+		return bottom - meterTop + 1
+	}
+	return 0
+}
+
+func (m model) meterKey(ih int) meterKey {
+	if m.mtr == nil {
+		return meterKey{}
+	}
+	key := meterKey{on: true}
+	k := float64(meterRows(ih))
+	for ch := range 2 {
+		key.lit[ch] = int(math.Ceil(deflection(m.lvl.db[ch]) * k))
+		key.mark[ch] = -1
+		if m.lvl.peak[ch] > MeterFloor+1 {
+			key.mark[ch] = int(deflection(m.lvl.peak[ch])*k - 1e-9)
+		}
+		key.peak[ch] = int(math.Round(m.lvl.peak[ch]))
+	}
+	if m.tab == tabIn {
+		db := max(m.lvl.db[0], m.lvl.db[1])
+		key.line = [2]int{int(math.Round(deflection(db) * levelW)), int(math.Round(db))}
+	}
+	return key
+}
+
+// meterOver — правая колонка base с показаниями индикатора.
+func (m model) meterOver(base cells) cells {
+	st := m.st
+	k := meterRows(len(base))
+	if m.mtr == nil || k == 0 {
+		return base
+	}
+	c := make(cells, len(base))
+	for i := range base {
+		c[i] = slices.Clone(base[i])
+	}
+	bottom := len(base) - 3
+	key := m.meterKey(len(base))
+	for ch, x := range []int{meterL, meterR} {
+		for j := range k {
+			if j < key.lit[ch] || j == key.mark[ch] {
+				c.put(bottom-j, x, "▆▆", fg(meterColor(st, segDB(float64(j)+0.5, k))))
+			}
+		}
+	}
+	c.put(bottom+2, meterL+5, fmt.Sprintf("%d %d", key.peak[0], key.peak[1]), fg(st.Gray[3]))
+	return c
 }
 
 // centered — t посередине ширины w.

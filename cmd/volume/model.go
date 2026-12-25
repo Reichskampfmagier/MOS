@@ -1,7 +1,9 @@
 package main
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,13 +46,16 @@ const (
 )
 
 // menu — открытое меню. Буква или цифра пункта срабатывает сразу.
+// Меню помнит сам пункт, а не номер строки: пока оно открыто, список может
+// измениться.
 type menu struct {
 	kind   menuKind
-	sel    int
-	out    bool   // menuDevice: выходы или входы
-	stream int    // menuDevice из apps: номер потока; -1 — выбрать устройство по умолчанию
-	dev    string // menuPort: имя устройства
-	card   string // menuProfile: имя карты
+	sel    string   // выбранный пункт (menuItem.id)
+	nums   []string // какой пункт под какой цифрой: при открытом меню цифры не меняются
+	out    bool     // menuDevice: выходы или входы
+	stream string   // menuDevice из apps: ключ потока; «» — выбрать устройство по умолчанию
+	dev    string   // menuPort: имя устройства
+	card   string   // menuProfile: имя карты
 }
 
 type (
@@ -66,6 +71,17 @@ type (
 		err error
 	}
 	pulseMsg time.Time
+	retryMsg struct{} // звук не прочитался — попробовать снова
+)
+
+const (
+	// LoadRetry — через сколько снова читать звук, если не вышло.
+	LoadRetry = 2 * time.Second
+	// LostGuard — сколько не слушать клавиши, когда вещь под курсором
+	// пропала: они предназначались ей, а не соседней.
+	LostGuard = 500 * time.Millisecond
+	// HeldGuard — и ещё столько после каждой пропущенной: клавишу держат.
+	HeldGuard = 150 * time.Millisecond
 )
 
 type model struct {
@@ -76,6 +92,7 @@ type model struct {
 	loadErr string // не читается звук вообще
 	actErr  string // последняя команда не прошла
 	loading bool   // снимок в пути
+	retry   bool   // ждём LoadRetry
 	dirty   bool   // пока он шёл, что-то ещё поменялось
 	actGen  int    // сколько действий сделано: снимок, запрошенный раньше последнего, устарел
 
@@ -91,10 +108,19 @@ type model struct {
 	row int // строчный вид: 0 — out, 1 — in
 
 	menu     *menu
-	ask      string    // ключ потока с вопросом «reset?»
+	ask      string    // ключ потока с вопросом «reset to 100 %?»
 	balance  bool      // правим баланс (B)
+	balRef   []uint32  // громкость до правки баланса
 	balAt    time.Time // когда начали: от этого — мигание отметки
 	monitors bool      // показывать мониторы выходов среди входов (V)
+
+	// shape — последняя ненулевая громкость каналов: из нуля возвращаемся с
+	// тем же балансом.
+	shape map[string][]uint32
+
+	lostAt     time.Time // когда вещь под курсором пропала
+	guardUntil time.Time // до этого клавиши не слушаем (LostGuard)
+	pressAt    time.Time // последнее принятое нажатие, не повтор
 
 	restore    restoreSetting
 	restoreOK  bool
@@ -109,19 +135,26 @@ type model struct {
 	ticking       bool
 	quit          bool
 
-	meters  bool // индикатор уровня можно запускать (настоящая программа, не тесты)
+	startMeter func(src string, gen int) *meter // запустить индикатор уровня; nil — без него (тесты)
+
 	mtr     *meter
 	mgen    int
 	mfailed string // источник, на котором индикатор не запустился
 	lvl     level
+
+	cache *frameCache // последний кадр (View)
 }
 
 func newModel(b backend) model {
-	return model{b: b, st: theme.New(), lvl: silent()}
+	return model{b: b, st: theme.New(), lvl: silent(), cache: &frameCache{}, loading: true} // первый снимок просит Init
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.load(), m.waitChange(), m.waitFail())
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, m.load(), m.waitChange(), m.waitFail()}
+	if m.window {
+		cmds = append(cmds, m.loadRestore()) // строка restore на вкладке apps
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m model) load() tea.Cmd {
@@ -200,7 +233,7 @@ func (m model) keysOf(t tab, sub int) []string {
 			list = m.snap.record
 		}
 		for _, s := range list {
-			keys = append(keys, strconv.Itoa(s.index))
+			keys = append(keys, s.key())
 		}
 	case t == tabCard && sub == subCards:
 		for _, c := range m.snap.cards {
@@ -220,25 +253,75 @@ func (m model) keysOf(t tab, sub int) []string {
 	return keys
 }
 
-// follow — курсор каждого списка — на свою вещь (порядок мог смениться);
-// если её нет — на ту же позицию.
+// follow — курсор каждого списка — на свою вещь (порядок мог смениться).
+// Её нет: у устройств — на то, что по умолчанию, в остальных списках — на ту
+// же позицию.
 func (m *model) follow() {
 	for t := range nTabs {
 		for sub := range 2 {
 			keys := m.keysOf(t, sub)
-			c := min(m.cur[t][sub], len(keys)-1)
-			for i, k := range keys {
-				if k == m.sel[t][sub] {
-					c = i
-				}
+			c := slices.Index(keys, m.sel[t][sub])
+			if c < 0 && (t == tabOut || t == tabIn) && sub == subDevices {
+				c = m.defaultRow(t == tabOut, keys)
+			} else if c < 0 {
+				c = max(min(m.cur[t][sub], len(keys)-1), 0)
 			}
-			m.cur[t][sub] = max(c, 0)
-			m.sel[t][sub] = ""
+			m.cur[t][sub], m.sel[t][sub] = c, ""
 			if c >= 0 && c < len(keys) {
 				m.sel[t][sub] = keys[c]
 			}
 		}
 	}
+}
+
+// defaultRow — строка устройства по умолчанию среди keys. Его в списке нет
+// (вход по умолчанию — монитор) — первая. -1 — никакая: по умолчанию ещё
+// записано то, что пропало, новое WirePlumber назовёт через миг.
+func (m model) defaultRow(out bool, keys []string) int {
+	name := m.snap.defSrc
+	if out {
+		name = m.snap.defSink
+	}
+	if i := slices.Index(keys, name); i >= 0 {
+		return i
+	}
+	if _, ok := m.snap.device(out, name); !ok && name != "" && m.loaded {
+		return -1
+	}
+	return 0
+}
+
+// target — к чему относятся клавиши: имя устройства или ключ строки.
+func (m model) target() string {
+	if m.window && !m.deviceTab() {
+		return m.sel[m.tab][m.sub[m.tab]]
+	}
+	d, _ := m.shownDevice()
+	return d.name
+}
+
+// lost — вещь, которую правили, пропала: вопрос, меню и правка баланса
+// закрываются, а клавиши, нажатые для неё, соседней не достаются.
+func (m *model) lost() {
+	m.ask, m.balance = "", false
+	m.lostAt = time.Now()
+	m.guardUntil = m.lostAt.Add(LostGuard)
+}
+
+// blocked — нажатие предназначалось пропавшей вещи (lost): оно пришло сразу
+// после или это повтор клавиши, которую нажали ещё до того.
+func (m *model) blocked(msg tea.KeyPressMsg) bool {
+	now := time.Now()
+	if now.Before(m.guardUntil) || (msg.IsRepeat && m.pressAt.Before(m.lostAt)) {
+		if g := now.Add(HeldGuard); g.After(m.guardUntil) {
+			m.guardUntil = g
+		}
+		return true
+	}
+	if !msg.IsRepeat {
+		m.pressAt = now
+	}
+	return false
 }
 
 func (m *model) moveCursor(d int) {
@@ -291,7 +374,7 @@ func (m model) shownStream() (stream, bool) {
 		return stream{}, false
 	}
 	for _, s := range m.streams() {
-		if strconv.Itoa(s.index) == m.sel[tabApps][m.sub[tabApps]] {
+		if s.key() == m.sel[tabApps][m.sub[tabApps]] {
 			return s, true
 		}
 	}
@@ -322,6 +405,41 @@ func (m model) shownProfile() (card, profile, bool) {
 
 // ── правка снимка после команды ───────────────────────────────────────
 
+// shapeKey — ключ громкости в model.shape.
+func (d device) shapeKey() string { return devKindWord(d.out) + " " + d.name }
+func (s stream) shapeKey() string { return streamKindWord(s.out) + " " + s.key() }
+
+// remember — запомнить соотношение каналов, пока оно есть: у нулевой
+// громкости его нет.
+func (m *model) remember() {
+	shape := map[string][]uint32{}
+	add := func(key string, vol []uint32) {
+		if vol = m.shaped(key, vol); peakVol(vol) > 0 {
+			shape[key] = vol
+		}
+	}
+	for _, list := range [][]device{m.snap.sinks, m.snap.sources} {
+		for _, d := range list {
+			add(d.shapeKey(), d.vol)
+		}
+	}
+	for _, list := range [][]stream{m.snap.playback, m.snap.record} {
+		for _, s := range list {
+			add(s.shapeKey(), s.vol)
+		}
+	}
+	m.shape = shape
+}
+
+// shaped — громкость, у которой видно соотношение каналов: сама vol, а у
+// нулевой — последняя ненулевая.
+func (m model) shaped(key string, vol []uint32) []uint32 {
+	if old := m.shape[key]; peakVol(vol) == 0 && len(old) == len(vol) {
+		return old
+	}
+	return vol
+}
+
 func (m *model) patchDevice(d device) {
 	list := &m.snap.sources
 	if d.out {
@@ -332,6 +450,7 @@ func (m *model) patchDevice(d device) {
 			(*list)[i] = d
 		}
 	}
+	m.remember()
 }
 
 func (m *model) patchStream(s stream) {
@@ -344,11 +463,15 @@ func (m *model) patchStream(s stream) {
 			(*list)[i] = s
 		}
 	}
+	m.remember()
 }
 
 // ── Update ────────────────────────────────────────────────────────────
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(meterMsg); !ok {
+		m.cache = &frameCache{} // показание индикатора меняет в кадре только его самого
+	}
 	mm, cmd := m.update(msg)
 	m = mm.(model)
 	if m.quit {
@@ -377,20 +500,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case msg.err != nil:
 			m.loadErr = msg.err.Error()
+			if m.menu != nil || m.ask != "" || m.balance {
+				m.menu = nil
+				m.lost()
+			}
+			if !m.retry {
+				m.retry = true
+				cmds = append(cmds, tea.Tick(LoadRetry, func(time.Time) tea.Msg { return retryMsg{} }))
+			}
 		case msg.gen < m.actGen:
 			m.dirty = true // запрошен до последней команды — в нём старое
 		default:
-			first := !m.loaded
-			m.snap, m.loaded, m.loadErr = msg.s, true, ""
-			if first {
-				m.sel[tabOut][subDevices] = m.snap.defSink
-				m.sel[tabIn][subDevices] = m.snap.defSrc
-			}
-			m.follow()
-			if first {
-				m.profileToActive()
-			}
-			m.dropStale()
+			m.apply(msg.s)
 		}
 		if m.dirty {
 			m.dirty = false
@@ -401,11 +522,22 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case changedMsg:
 		return m, tea.Batch(m.reload(), m.waitChange())
 
-	case failMsg:
-		if msg.err != nil {
-			m.actErr = msg.err.Error()
+	case retryMsg:
+		m.retry = false
+		if m.loadErr != "" {
+			return m, m.reload()
 		}
-		return m, tea.Batch(m.reload(), m.waitFail())
+
+	case failMsg:
+		if msg.err == nil {
+			return m, nil // связь закрыта
+		}
+		m.actErr = msg.err.Error()
+		cmds := []tea.Cmd{m.reload(), m.waitFail()}
+		if m.window {
+			cmds = append(cmds, m.loadRestore()) // могла не пройти и эта настройка
+		}
+		return m, tea.Batch(cmds...)
 
 	case restoreMsg:
 		m.restore, m.restoreOK = msg.r, msg.err == nil
@@ -422,7 +554,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case meterDoneMsg:
 		if m.mtr != nil && msg.gen == m.mgen {
-			m.mfailed, m.mtr, m.lvl = m.mtr.src, nil, silent()
+			src := m.mtr.src
+			m.mfailed, m.mtr, m.lvl = src, nil, silent()
+			return m, tea.Tick(MeterRetry, func(time.Time) tea.Msg { return meterRetryMsg{src} })
+		}
+
+	case meterRetryMsg:
+		if m.mfailed == msg.src {
+			m.mfailed = "" // syncMeter запустит его снова
 		}
 
 	case pulseMsg:
@@ -444,19 +583,47 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// dropStale — меню и вопрос, чья вещь пропала, закрываются.
-func (m *model) dropStale() {
-	if m.menu != nil && len(m.menuItems()) == 0 {
-		m.menu = nil
+// apply — новый снимок s.
+func (m *model) apply(s snapshot) {
+	first, before := !m.loaded, m.target()
+	m.snap, m.loadErr = s, ""
+	if first {
+		m.sel[tabOut][subDevices] = s.defSink
+		m.sel[tabIn][subDevices] = s.defSrc
 	}
+	m.follow()
+	m.loaded = true
+	if first {
+		m.profileToActive()
+	}
+	m.remember()
+	m.syncMenu()
 	if m.ask != "" && m.ask != m.sel[tabApps][m.sub[tabApps]] {
 		m.ask = ""
+	}
+	if !first && before != "" && m.target() != before {
+		m.lost()
 	}
 	if m.balance {
 		if _, ok := m.balanceTarget(); !ok {
 			m.balance = false
 		}
 	}
+}
+
+// syncMenu — меню после нового снимка: новые пункты получают следующие
+// цифры; пропал выбранный пункт или сама вещь — меню закрывается.
+func (m *model) syncMenu() {
+	if m.menu == nil {
+		return
+	}
+	items := m.menuItems()
+	if menuIndex(items, m.menu.sel) < 0 {
+		m.menu = nil
+		m.lost()
+		return
+	}
+	m.menu.number(items)
 }
 
 func blinkTick() tea.Cmd {
@@ -479,7 +646,7 @@ func (m *model) tick() tea.Cmd {
 
 // meterSource — откуда сейчас нужен индикатор уровня; «» — ниоткуда.
 func (m model) meterSource() string {
-	if !m.meters || !m.window || !m.loaded || !m.deviceTab() {
+	if m.startMeter == nil || !m.window || !m.loaded || !m.deviceTab() {
 		return ""
 	}
 	d, ok := m.shownDevice()
@@ -512,7 +679,7 @@ func (m *model) syncMeter() tea.Cmd {
 		return nil
 	}
 	m.mgen++
-	m.mtr = startMeter(want, m.mgen)
+	m.mtr = m.startMeter(want, m.mgen)
 	return m.mtr.wait()
 }
 
@@ -522,6 +689,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := theme.Key(msg)
 	if k == "ctrl+c" {
 		return m.exit()
+	}
+	if m.blocked(msg) {
+		return m, nil
 	}
 	if k == "backspace" {
 		k = "esc" // полей ввода нет: Backspace — то же, что Esc
@@ -542,15 +712,15 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
 		return m, nil
 	}
-	if !m.loaded {
-		return m, nil
+	if !m.loaded || m.loadErr != "" {
+		return m, nil // сервер молчит: на экране старое, менять нечего
 	}
 	m.actErr = ""
 	switch {
 	case isUp(k):
-		return m.volumeKey(+VolumeStep)
+		return m.volumeKey(+VolumeStep, msg.IsRepeat)
 	case isDown(k):
-		return m.volumeKey(-VolumeStep)
+		return m.volumeKey(-VolumeStep, msg.IsRepeat)
 	case k == "m":
 		return m.muteKey()
 	}
@@ -577,8 +747,7 @@ func (m model) inlineKey(k string) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.row = 1
 	case "enter":
-		m.menu = &menu{kind: menuDevice, out: m.row == 0, stream: -1}
-		m.menu.sel = m.menuCurrent()
+		m.openMenu(menu{kind: menuDevice, out: m.row == 0})
 	}
 	return m, nil
 }
@@ -609,8 +778,8 @@ func (m model) windowKey(k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.enterKey()
 	case "b":
-		if _, ok := m.balanceTarget(); ok {
-			m.balance, m.balAt = true, time.Now()
+		if t, ok := m.balanceTarget(); ok {
+			m.balance, m.balAt, m.balRef = true, time.Now(), t.vol
 		}
 	case "f":
 		return m.settingsKey()
@@ -621,7 +790,7 @@ func (m model) windowKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "r":
 		if s, ok := m.shownStream(); ok {
-			m.ask = strconv.Itoa(s.index)
+			m.ask = s.key()
 		}
 	}
 	return m, nil
@@ -633,13 +802,11 @@ func (m model) enterKey() (tea.Model, tea.Cmd) {
 	switch {
 	case m.tab == tabApps:
 		if s, ok := m.shownStream(); ok {
-			m.menu = &menu{kind: menuDevice, out: s.out, stream: s.index}
-			m.menu.sel = m.menuCurrent()
+			m.openMenu(menu{kind: menuDevice, out: s.out, stream: s.key()})
 		}
 	case m.tab == tabCard && m.sub[tabCard] == subCards:
 		if c, ok := m.shownCard(); ok {
-			m.menu = &menu{kind: menuProfile, card: c.name}
-			m.menu.sel = m.menuCurrent()
+			m.openMenu(menu{kind: menuProfile, card: c.name})
 		}
 	case m.tab == tabCard:
 		if c, p, ok := m.shownProfile(); ok {
@@ -662,34 +829,44 @@ func (m model) enterKey() (tea.Model, tea.Cmd) {
 // приложений — что WirePlumber помнит о них.
 func (m model) settingsKey() (tea.Model, tea.Cmd) {
 	if m.tab == tabApps {
-		m.menu = &menu{kind: menuRestore}
+		m.openMenu(menu{kind: menuRestore})
 		return m, m.loadRestore()
 	}
 	if !m.deviceTab() {
 		return m, nil
 	}
 	if d, ok := m.shownDevice(); ok && len(d.ports) > 1 {
-		m.menu = &menu{kind: menuPort, dev: d.name}
-		m.menu.sel = m.menuCurrent()
+		m.openMenu(menu{kind: menuPort, dev: d.name})
 	}
 	return m, nil
 }
 
-// volumeKey — громкость того, что показано, на шаг вверх или вниз.
-func (m model) volumeKey(d int) (tea.Model, tea.Cmd) {
+// volumeKey — громкость того, что показано, на шаг вверх или вниз. held —
+// клавишу держат: тогда громкость растёт только до 100 %, выше — отдельным
+// нажатием на каждый шаг.
+func (m model) volumeKey(d int, held bool) (tea.Model, tea.Cmd) {
+	next := func(key string, vol []uint32) ([]uint32, bool) {
+		p := percent(vol)
+		if held && d > 0 && p >= 100 {
+			return vol, false
+		}
+		return withPercent(m.shaped(key, vol), step(p, d)), true
+	}
 	if s, ok := m.shownStream(); ok {
-		s.vol = withPercent(s.vol, step(percent(s.vol), d))
-		m.do(setStreamVolume(s, s.vol))
-		m.patchStream(s)
+		if s.vol, ok = next(s.shapeKey(), s.vol); ok {
+			m.do(setStreamVolume(s, s.vol))
+			m.patchStream(s)
+		}
 		return m, nil
 	}
 	if m.window && !m.deviceTab() {
 		return m, nil
 	}
 	if dev, ok := m.shownDevice(); ok {
-		dev.vol = withPercent(dev.vol, step(percent(dev.vol), d))
-		m.do(setDevVolume(dev, dev.vol))
-		m.patchDevice(dev)
+		if dev.vol, ok = next(dev.shapeKey(), dev.vol); ok {
+			m.do(setDevVolume(dev, dev.vol))
+			m.patchDevice(dev)
+		}
 	}
 	return m, nil
 }
@@ -712,17 +889,24 @@ func (m model) muteKey() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// balanceTarget — громкость и каналы того, чей баланс правят.
-func (m model) balanceTarget() ([]uint32, bool) {
+// balanced — то, чей баланс правят: ключ в shape, громкость (у нулевой —
+// прежняя, см. shaped) и каналы.
+type balanced struct {
+	key   string
+	vol   []uint32
+	chans []string
+}
+
+func (m model) balanceTarget() (balanced, bool) {
 	if s, ok := m.shownStream(); ok {
-		return s.vol, hasBalance(s.channels)
+		return balanced{s.shapeKey(), m.shaped(s.shapeKey(), s.vol), s.channels}, hasBalance(s.channels)
 	}
 	if !m.window || !m.deviceTab() {
-		return nil, false
+		return balanced{}, false
 	}
 	d, ok := m.shownDevice()
-	return d.vol, ok && d.out && hasBalance(d.channels) // у входов баланса не показываем
-
+	return balanced{d.shapeKey(), m.shaped(d.shapeKey(), d.vol), d.channels},
+		ok && d.out && hasBalance(d.channels) // у входов баланса не показываем
 }
 
 // balanceKey — правка баланса: ←→ (и +−) двигают, C — в центр, Enter,
@@ -745,22 +929,35 @@ func (m model) balanceKey(k string) (tea.Model, tea.Cmd) {
 	default:
 		return m, nil
 	}
-	round := func(b float64) float64 { return math.Round(b/BalanceStep) * BalanceStep }
+	t, ok := m.balanceTarget()
+	if !ok {
+		return m, nil
+	}
+	b := math.Round(to(balance(t.vol, t.chans))/BalanceStep) * BalanceStep
+	vol := withBalance(t.vol, m.balRef, t.chans, b)
 	if s, ok := m.shownStream(); ok {
-		s.vol = withBalance(s.vol, s.channels, round(to(balance(s.vol, s.channels))))
+		if peakVol(s.vol) == 0 {
+			m.shape[t.key] = vol // звука нет и не будет: баланс — на потом
+			return m, nil
+		}
+		s.vol = vol
 		m.do(setStreamVolume(s, s.vol))
 		m.patchStream(s)
 		return m, nil
 	}
 	if d, ok := m.shownDevice(); ok {
-		d.vol = withBalance(d.vol, d.channels, round(to(balance(d.vol, d.channels))))
+		if peakVol(d.vol) == 0 {
+			m.shape[t.key] = vol
+			return m, nil
+		}
+		d.vol = vol
 		m.do(setDevVolume(d, d.vol))
 		m.patchDevice(d)
 	}
 	return m, nil
 }
 
-// askKey — вопрос «reset?» у потока: Enter — сбросить громкость, звук и
+// askKey — вопрос «reset to 100 %?» у потока: Enter — сбросить громкость, звук и
 // привязку к устройству, любая другая клавиша — только снять вопрос.
 func (m model) askKey(k string) (tea.Model, tea.Cmd) {
 	key := m.ask
@@ -769,7 +966,7 @@ func (m model) askKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	s, ok := m.shownStream()
-	if !ok || strconv.Itoa(s.index) != key {
+	if !ok || s.key() != key {
 		return m, nil
 	}
 	s.vol, s.mute = withPercent(make([]uint32, len(s.vol)), 100), false
@@ -792,8 +989,13 @@ func (m model) exit() (tea.Model, tea.Cmd) {
 
 // ── меню ──────────────────────────────────────────────────────────────
 
-// menuItem — пункт меню: клавиша, глиф, подпись, пояснение справа.
+// followItem — пункт «follow default» в меню «move to».
+const followItem = "@default"
+
+// menuItem — пункт меню: что это (имя устройства, порта, профиля), клавиша,
+// глиф, подпись, пояснение справа.
 type menuItem struct {
+	id    string
 	key   string // «1»…«9» или буква; «» — только стрелками
 	state theme.State
 	dim   bool
@@ -808,8 +1010,8 @@ func (m model) menuItems() []menuItem {
 		return nil
 	}
 	var items []menuItem
-	num := func(i int) string {
-		if i < 9 {
+	num := func(id string) string {
+		if i := slices.Index(m.menu.nums, id); i >= 0 && i < 9 {
 			return strconv.Itoa(i + 1)
 		}
 		return ""
@@ -817,27 +1019,35 @@ func (m model) menuItems() []menuItem {
 	switch m.menu.kind {
 	case menuDevice:
 		cur := ""
-		if m.menu.stream >= 0 {
-			if s, ok := m.findStream(m.menu.stream); ok {
-				if d, ok := m.snap.deviceAt(s.out, s.dev); ok {
-					cur = d.name
-				}
-			} else {
+		if m.menu.stream != "" {
+			s, ok := m.findStream(m.menu.stream)
+			if !ok {
 				return nil
 			}
+			if d, ok := m.snap.deviceAt(s.out, s.dev); ok {
+				cur = d.name
+			}
+			it := menuItem{id: followItem, key: "0", label: "follow default", state: theme.Inactive}
+			if m.snap.routeWord(s) == "follows default" {
+				it.state, it.cur = theme.Active, true
+			}
+			if d, ok := m.snap.defaultDevice(s.out); ok {
+				it.note = devName(d)
+			}
+			items = append(items, it)
 		} else if d, ok := m.snap.defaultDevice(m.menu.out); ok {
 			cur = d.name
 		}
-		for i, d := range m.menuDevices(m.menu.out) {
-			items = append(items, m.deviceItem(num(i), d, cur))
+		for _, d := range m.menuDevices(m.menu.out) {
+			items = append(items, m.deviceItem(num(d.name), d, cur))
 		}
 	case menuPort:
 		d, ok := m.snap.device(m.tab == tabOut, m.menu.dev)
 		if !ok {
 			return nil
 		}
-		for i, p := range d.ports {
-			it := menuItem{key: num(i), label: strings.ToLower(p.desc), state: theme.Inactive, cur: p.name == d.port}
+		for _, p := range d.ports {
+			it := menuItem{id: p.name, key: num(p.name), label: strings.ToLower(p.desc), state: theme.Inactive, cur: p.name == d.port}
 			if it.cur {
 				it.state = theme.Active
 			}
@@ -851,8 +1061,8 @@ func (m model) menuItems() []menuItem {
 		if !ok {
 			return nil
 		}
-		for i, p := range c.profiles {
-			it := menuItem{key: num(i), label: p.desc, state: theme.Inactive, cur: p.name == c.active}
+		for _, p := range c.profiles {
+			it := menuItem{id: p.name, key: num(p.name), label: p.desc, state: theme.Inactive, cur: p.name == c.active}
 			if it.cur {
 				it.state = theme.Active
 			}
@@ -863,7 +1073,7 @@ func (m model) menuItems() []menuItem {
 		}
 	case menuRestore:
 		item := func(key, label string, on bool, note string) menuItem {
-			it := menuItem{key: key, label: label, note: "off", state: theme.Inactive}
+			it := menuItem{id: key, key: key, label: label, note: "off", state: theme.Inactive}
 			if on {
 				it.note, it.state = "on", theme.Active
 			}
@@ -889,14 +1099,14 @@ func (m model) menuDevices(out bool) []device {
 }
 
 func (m model) deviceItem(key string, d device, cur string) menuItem {
-	return menuItem{key: key, state: m.snap.devState(d), dim: d.unplugged(), label: fullName(d),
+	return menuItem{id: d.name, key: key, state: m.snap.devState(d), dim: d.unplugged(), label: fullName(d),
 		note: m.snap.stateWord(d), cur: d.name == cur}
 }
 
-func (m model) findStream(index int) (stream, bool) {
+func (m model) findStream(key string) (stream, bool) {
 	for _, list := range [][]stream{m.snap.playback, m.snap.record} {
 		for _, s := range list {
-			if s.index == index {
+			if s.key() == key {
 				return s, true
 			}
 		}
@@ -904,20 +1114,44 @@ func (m model) findStream(index int) (stream, bool) {
 	return stream{}, false
 }
 
-// menuCurrent — пункт, на котором открыть меню: текущее значение.
-func (m model) menuCurrent() int {
-	for i, it := range m.menuItems() {
+// openMenu — открыть меню mn на текущем значении. Выбирать не из чего — не
+// открывать.
+func (m *model) openMenu(mn menu) {
+	m.menu = &mn
+	items := m.menuItems()
+	if len(items) == 0 {
+		m.menu = nil
+		return
+	}
+	mn.sel = items[0].id
+	for _, it := range items {
 		if it.cur {
-			return i
+			mn.sel = it.id
+			break
 		}
 	}
-	return 0
+	mn.number(items)
+}
+
+// number — раздать цифры пунктам, у которых их ещё нет.
+func (mn *menu) number(items []menuItem) {
+	for _, it := range items {
+		if it.id != followItem && !slices.Contains(mn.nums, it.id) {
+			mn.nums = append(mn.nums, it.id)
+		}
+	}
+}
+
+// menuIndex — на какой строке пункт id; -1 — его нет.
+func menuIndex(items []menuItem, id string) int {
+	return slices.IndexFunc(items, func(it menuItem) bool { return it.id == id })
 }
 
 // menuKey — ↑↓ — выбрать, Enter — выполнить выбранный, клавиша пункта —
 // выполнить сразу, Esc — закрыть.
 func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 	items := m.menuItems()
+	at := menuIndex(items, m.menu.sel)
 	switch k {
 	case "esc", "q":
 		m.menu = nil
@@ -926,78 +1160,65 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 		m.help = !m.help || m.releases
 		return m, nil
 	case "up", "k":
-		if len(items) > 0 {
-			m.menu.sel = (m.menu.sel + len(items) - 1) % len(items)
+		if at >= 0 {
+			m.menu.sel = items[(at+len(items)-1)%len(items)].id
 		}
 		return m, nil
 	case "down", "j":
-		if len(items) > 0 {
-			m.menu.sel = (m.menu.sel + 1) % len(items)
+		if at >= 0 {
+			m.menu.sel = items[(at+1)%len(items)].id
 		}
 		return m, nil
 	case "enter":
-		if m.menu.sel < len(items) {
+		if at >= 0 {
 			return m.pick(m.menu.sel)
 		}
 		return m, nil
 	}
-	for i, it := range items {
+	for _, it := range items {
 		if it.key != "" && it.key == k {
-			return m.pick(i)
+			return m.pick(it.id)
 		}
 	}
 	return m, nil
 }
 
-// pick — выполнить пункт i открытого меню.
-func (m model) pick(i int) (tea.Model, tea.Cmd) {
+// pick — выполнить пункт id открытого меню.
+func (m model) pick(id string) (tea.Model, tea.Cmd) {
 	mn := *m.menu
 	if mn.kind != menuRestore {
 		m.menu = nil // меню действий закрывается, настроек — нет
 	}
 	switch mn.kind {
 	case menuDevice:
-		list := m.menuDevices(mn.out)
-		if i >= len(list) {
+		if mn.stream != "" {
+			m.route(mn.stream, id)
 			return m, nil
 		}
-		d := list[i]
-		if mn.stream < 0 {
-			if !m.snap.isDefault(d) {
-				m.do(setDefault(d))
-				if d.out {
-					m.snap.defSink = d.name
-				} else {
-					m.snap.defSrc = d.name
-				}
+		if d, ok := m.snap.device(mn.out, id); ok && !m.snap.isDefault(d) {
+			m.do(setDefault(d))
+			if d.out {
+				m.snap.defSink = d.name
+			} else {
+				m.snap.defSrc = d.name
 			}
-			return m, nil
-		}
-		if s, ok := m.findStream(mn.stream); ok && s.dev != d.index {
-			m.do(moveStream(s, d))
-			s.dev = d.index
-			if m.snap.pinned == nil {
-				m.snap.pinned = map[int]bool{}
-			}
-			m.snap.pinned[s.node()] = true
-			m.patchStream(s)
 		}
 	case menuPort:
-		if d, ok := m.snap.device(m.tab == tabOut, mn.dev); ok && i < len(d.ports) && d.ports[i].name != d.port {
-			m.do(setPort(d, d.ports[i].name))
-			d.port = d.ports[i].name
+		if d, ok := m.snap.device(m.tab == tabOut, mn.dev); ok && id != d.port {
+			m.do(setPort(d, id))
+			d.port = id
 			m.patchDevice(d)
 		}
 	case menuProfile:
-		if c, ok := m.snap.card(mn.card); ok && i < len(c.profiles) {
-			m.switchProfile(c, c.profiles[i].name)
+		if c, ok := m.snap.card(mn.card); ok {
+			m.switchProfile(c, id)
 		}
 	case menuRestore:
-		m.menu.sel = i
+		m.menu.sel = id
 		if !m.restoreOK {
 			return m, nil
 		}
-		if i == 0 {
+		if id == "v" {
 			m.restore.props = !m.restore.props
 			m.do(setRestore("props", m.restore.props))
 		} else {
@@ -1006,6 +1227,39 @@ func (m model) pick(i int) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// route — перевести поток key на устройство name (followItem — пусть снова
+// идёт за устройством по умолчанию; громкость при этом та же).
+func (m *model) route(key, name string) {
+	s, ok := m.findStream(key)
+	if !ok {
+		return
+	}
+	pinned := maps.Clone(m.snap.pinned)
+	if pinned == nil {
+		pinned = map[int]bool{}
+	}
+	if name == followItem {
+		if m.snap.routeWord(s) == "follows default" {
+			return
+		}
+		m.do(followDefault(s))
+		pinned[s.node()] = false
+		if d, ok := m.snap.defaultDevice(s.out); ok {
+			s.dev = d.index
+		}
+	} else {
+		d, ok := m.snap.device(s.out, name)
+		if !ok || s.dev == d.index {
+			return
+		}
+		m.do(moveStream(s, d))
+		pinned[s.node()] = true
+		s.dev = d.index
+	}
+	m.snap.pinned = pinned
+	m.patchStream(s)
 }
 
 // switchProfile — включить профиль p карты c (если он не включён), курсор
