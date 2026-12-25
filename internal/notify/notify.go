@@ -1,0 +1,62 @@
+// Package notify — уведомления рабочего стола, одни на все утилиты. Нужны
+// там, где окна утилиты может не быть: действие с клавиши sway, служба,
+// закрытое меню. Ошибку пропустить нельзя, поэтому если уведомления в
+// системе никто не показывает, её показывает полоса sway вверху экрана.
+package notify
+
+import (
+	"context"
+	"fmt"
+	"image/color"
+	"os/exec"
+	"strings"
+	"time"
+
+	"magicos/internal/theme"
+)
+
+// wait — сколько ждать чужую программу.
+const wait = 5 * time.Second
+
+// Run запускает чужую программу. Переменная — чтобы тесты не показывали
+// настоящих уведомлений.
+var Run = func(name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	return cmd.Run()
+}
+
+// Info — обычное уведомление от утилиты app; показать некому — не страшно.
+func Info(app, title, text string) {
+	args := []string{"-a", app, "--", theme.Safe(title)}
+	if text != "" {
+		args = append(args, theme.Safe(text))
+	}
+	_ = Run("notify-send", args...)
+}
+
+// Error — ошибка утилиты app: уведомлением, а если его никто не показал —
+// полосой sway. Ждёт чужие программы до нескольких секунд: в окне звать из
+// tea.Cmd, а не из Update.
+func Error(app, text string) {
+	text = theme.Safe(strings.TrimSpace(text))
+	if Run("notify-send", "-a", app, "-u", "critical", "--", app, text) == nil {
+		return
+	}
+	unit := "magicos-" + app + "-note.service"
+	_ = Run("systemctl", "--user", "stop", unit) // полоса одна: новая вместо прошлой
+	st := theme.New()
+	// Отдельной службой: полоса переживает процесс, который её показал.
+	_ = Run("systemd-run", "--user", "--collect", "--quiet", "--unit="+unit, "--",
+		"swaynag", "--layer", "overlay", "--message", app+" · "+text, "--dismiss-button", "ok",
+		"--background", hex(st.Bg), "--text", hex(st.Gray[3]), "--border-bottom", hex(st.Color(theme.Error)),
+		"--button-background", hex(st.Bg), "--button-text", hex(st.Gray[2]), "--border", hex(st.Gray[0]))
+}
+
+// hex — цвет, как его понимает swaynag: RRGGBB.
+func hex(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("%02x%02x%02x", r>>8, g>>8, b>>8)
+}

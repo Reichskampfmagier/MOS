@@ -71,3 +71,39 @@ func TestEditCaret(t *testing.T) {
 		t.Fatal("enter is not for the field")
 	}
 }
+
+// Текст длиннее предела (из файла) от нажатия не режется: лишнее просто не
+// принимается, а стирать можно.
+func TestLimitKeepsText(t *testing.T) {
+	press := func(k tea.Key) tea.KeyPressMsg { return tea.KeyPressMsg(k) }
+	x := press(tea.Key{Code: 'x', Text: "x"})
+	if got, ok := EditText(x, []rune("длинный"), 4); !ok || string(got) != "длинный" {
+		t.Fatalf("EditText: %q %v", string(got), ok)
+	}
+	if got, pos, ok := EditCaret(x, []rune("длинный"), 2, 4); !ok || string(got) != "длинный" || pos != 2 {
+		t.Fatalf("EditCaret: %q pos %d %v", string(got), pos, ok)
+	}
+	if got, _ := EditText(press(tea.Key{Code: tea.KeyBackspace}), []rune("длинный"), 4); string(got) != "длинны" {
+		t.Fatalf("backspace: %q", string(got))
+	}
+}
+
+func TestPasteText(t *testing.T) {
+	for _, c := range []struct {
+		paste, text string
+		pos, limit  int
+		want        string
+		wantPos     int
+		ok          bool
+	}{
+		{"b", "ac", 1, 8, "abc", 2, true},
+		{"ls\r\n-l\t-a\n", "", 0, 32, "ls -l -a", 8, true},
+		{"a\x1b[31mb", "", 0, 32, "a[31mb", 6, true},
+		{"слишком", "да", 2, 4, "да", 2, false},
+	} {
+		got, pos, ok := PasteText(c.paste, []rune(c.text), c.pos, c.limit)
+		if string(got) != c.want || pos != c.wantPos || ok != c.ok {
+			t.Errorf("%q: %q pos %d %v", c.paste, string(got), pos, ok)
+		}
+	}
+}

@@ -2,6 +2,8 @@ package theme
 
 import (
 	"slices"
+	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -10,11 +12,13 @@ import (
 //   - буквы в поле — просто буквы, а не команды;
 //   - Backspace стирает последний знак;
 //   - Ctrl+Backspace или Alt+Backspace стирает всё;
+//   - вставка (tea.PasteMsg) — через PasteText;
 //   - если сохранить пустое поле, значение удаляется (например, имя).
 // Enter (сохранить) и Esc (отменить) утилита обрабатывает сама.
 
 // EditText правит текст поля по нажатой клавише. limit — самая большая
-// длина в знаках. ok — клавиша относится к полю (иначе текст не менялся).
+// длина в знаках: лишнее не принимается, а то, что уже было, не режется.
+// ok — клавиша относится к полю (иначе текст не менялся).
 func EditText(msg tea.KeyPressMsg, text []rune, limit int) (out []rune, ok bool) {
 	switch Key(msg) {
 	case "backspace":
@@ -28,8 +32,35 @@ func EditText(msg tea.KeyPressMsg, text []rune, limit int) (out []rune, ok bool)
 	if msg.Text == "" || msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 {
 		return text, false
 	}
-	text = append(text, []rune(msg.Text)...)
-	return text[:min(len(text), limit)], true
+	r := []rune(msg.Text)
+	return append(text, r[:room(text, r, limit)]...), true
+}
+
+// room — сколько знаков из r ещё влезает в поле. То, что в поле уже было,
+// предел не обрезает: значение из файла бывает длиннее него.
+func room(text, r []rune, limit int) int { return min(len(r), max(limit-len(text), 0)) }
+
+// PasteText вставляет скопированный текст (tea.PasteMsg) в поле на место
+// pos; у поля без каретки pos — len(text). Поле — одна строка: переводы
+// строк и табуляция становятся пробелами, по краям их нет, остальные
+// управляющие знаки пропадают. ok = false — текст не влезает в limit
+// целиком: поле не тронуто, обрезка была бы незаметной.
+func PasteText(content string, text []rune, pos, limit int) (out []rune, newPos int, ok bool) {
+	pos = min(max(pos, 0), len(text))
+	content = strings.ReplaceAll(strings.Trim(content, "\r\n"), "\r\n", "\n")
+	r := []rune(strings.Map(func(c rune) rune {
+		switch {
+		case c == '\n' || c == '\r' || c == '\t':
+			return ' '
+		case unicode.IsControl(c):
+			return -1
+		}
+		return c
+	}, content))
+	if room(text, r, limit) < len(r) {
+		return text, pos, false
+	}
+	return slices.Insert(text, pos, r...), pos + len(r), true
 }
 
 // EditCaret — та же правка, что EditText, но с кареткой, которая ходит
@@ -56,9 +87,6 @@ func EditCaret(msg tea.KeyPressMsg, text []rune, pos int, limit int) (out []rune
 		return text, pos, false
 	}
 	r := []rune(msg.Text)
-	text = slices.Insert(text, pos, r...)
-	if len(text) > limit {
-		text = text[:limit]
-	}
-	return text, min(pos+len(r), len(text)), true
+	r = r[:room(text, r, limit)]
+	return slices.Insert(text, pos, r...), pos + len(r), true
 }
