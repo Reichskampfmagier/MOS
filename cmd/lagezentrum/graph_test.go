@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
@@ -522,5 +523,161 @@ func TestGraphCalmMoves(t *testing.T) {
 	}
 	if m := math.Hypot(s.pos[1].x-rest[1].x, s.pos[1].y-rest[1].y); m < LinkLen {
 		t.Error("связанная не потянулась", m)
+	}
+}
+
+// Свой PNG читается обычным и точка в точку равен нарисованному.
+func TestGraphPNG(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for _, size := range [][2]int{{1, 1}, {7, 3}, {100, 33}, {640, 480}} {
+		k := &ink{w: size[0], h: size[1], pix: make([]uint8, size[0]*size[1])}
+		for i := range k.pix {
+			if r.Intn(3) == 0 {
+				k.pix[i] = uint8(r.Intn(256))
+			}
+		}
+		var pal [256]color.RGBA
+		for i := range pal {
+			pal[i] = color.RGBA{uint8(i), uint8(255 - i), 7, 255}
+		}
+		img, err := png.Decode(bytes.NewReader(k.png(pal)))
+		if err != nil {
+			t.Fatal(size, err)
+		}
+		p := img.(*image.Paletted)
+		_, _, _, clear := p.Palette[0].RGBA()
+		if !bytes.Equal(p.Pix, k.pix) || p.Palette[9] != color.Color(pal[9]) || clear != 0 {
+			t.Error(size)
+		}
+	}
+}
+
+// Кадр по остаткам прошлых — тот же, что с чистого листа.
+func TestGraphReuse(t *testing.T) {
+	st := theme.New()
+	paths, edges := randomGraph(300)
+	d := dataOf(paths, edges)
+	s := newGraphSim(d, nil)
+	f := graphFrame{cols: 100, rows: 30, cw: 10, ch: 20, at: -1, bg: st.Bg, gray: st.Gray}
+	f.view = f.whole(s.pos)
+	names := newGraphNames()
+	check := func(what string, pos []vec, here int32) {
+		t.Helper()
+		a, la := drawGraph(f, d, pos, here, names)
+		b, lb := drawGraph(f, d, pos, here, newGraphNames())
+		if !bytes.Equal(a, b) || !slices.Equal(la, lb) {
+			t.Error(what)
+		}
+	}
+	check("начало", s.pos, -1)
+	f.at = 1
+	check("под мышью", s.pos, -1)
+	f.at = 7
+	check("другая", s.pos, 3)
+	f.at = -1
+	check("открытый файл", s.pos, 3)
+	f.view.x += 40
+	check("окно сдвинули", s.pos, 3)
+	f.view.zoom *= 2
+	check("ближе", s.pos, 3)
+	f.cols = 80
+	check("уже", s.pos, 3)
+	pos := slices.Clone(s.pos)
+	pos[1].x += 50
+	check("точка сдвинулась", pos, 3)
+	f.gray[2] = f.gray[1]
+	check("другие цвета", pos, 3)
+	d.names = slices.Clone(d.names)
+	d.names[0], f.rev = "Новое", f.rev+1
+	check("переименовали", pos, 3)
+}
+
+// Большая база: за точкой идёт только её окрестность, остальные стоят, а отпустили —
+// все вернулись.
+func TestGraphAround(t *testing.T) {
+	paths, edges := randomGraph(3000)
+	s := newGraphSim(dataOf(paths, edges), nil)
+	for !s.done() {
+		s.step()
+	}
+	was := slices.Clone(s.pos)
+	off := func(i int) float64 { return math.Hypot(s.pos[i].x-was[i].x, s.pos[i].y-was[i].y) }
+	for _, core := range []int32{1, 2999} {
+		s.held, s.at = core, vec{was[core].x + 400, was[core].y}
+		before := slices.Clone(s.pos)
+		s.heat()
+		for !s.done() {
+			s.step()
+		}
+		moved := 0
+		for i := range was {
+			if s.in[i] && off(i) > 1 {
+				moved++
+			}
+			if !s.in[i] && s.pos[i] != before[i] {
+				t.Fatal(i, off(i))
+			}
+		}
+		if s.pos[core] != s.at || moved < 2 || len(s.moving) > len(was)/2 {
+			t.Error(core, moved, len(s.moving))
+		}
+		s.held = -1
+		s.heat()
+		for !s.done() {
+			s.step()
+		}
+		for i := range was {
+			if off(i) > LinkLen/2 {
+				t.Error(core, i, off(i))
+			}
+		}
+	}
+}
+
+// Пока вид двигают, картинка у терминала одна и та же: номер прежний, кадры не чаще
+// GraphFrame. Другой размер — другая картинка; граф закрыли посреди кадра — опоздавший
+// не показывается.
+func TestGraphOnePicture(t *testing.T) {
+	lv := newGraphLive(t)
+	g := lv.m.graph
+	id, next := g.shown.id, g.next
+	start, frames, last := time.Now(), 0, g.shown
+	for i := range 40 {
+		g.moved = true
+		g.view.x += float64(i%3) - 1.5
+		lv.update(nil)
+		lv.wait(4 * time.Millisecond)
+		if g.shown != last {
+			frames, last = frames+1, g.shown
+		}
+		if g.shown.id != id {
+			t.Fatal(g.shown.id, id)
+		}
+	}
+	lv.calm()
+	if most := int(time.Since(start)/GraphFrame) + 2; g.next != next || frames < 2 || frames > most {
+		t.Error(g.next, next, frames, most)
+	}
+	lv.update(tea.WindowSizeMsg{Width: lv.m.width - 10, Height: lv.m.height})
+	lv.m.cw, lv.m.ch = 10, 20
+	lv.update(nil)
+	lv.calm()
+	if g.shown.id == id {
+		t.Error("другой размер под тем же номером")
+	}
+	g.view.x += 5
+	g.drawn = time.Time{}
+	lv.update(nil)
+	late := g.pending
+	if late.id == 0 {
+		t.Fatal("кадр не начат")
+	}
+	lv.press("ctrl+w")
+	if g.pending.id != 0 || g.shown.id != 0 {
+		t.Error(g.pending, g.shown)
+	}
+	lv.m.graphDrawn(tea.RawMsg{Msg: graphPayload{g: g, f: late}})
+	if g.shown.id != 0 {
+		t.Error("опоздавший кадр показан")
 	}
 }

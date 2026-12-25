@@ -274,6 +274,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.graphRead(msg) // graph.go
 	case graphSimMsg:
 		return m.graphMoved(msg)
+	case graphSoonMsg:
+		msg.g.soon = false // рисует syncGraph
 	case filesChangedMsg:
 		if m.open && msg.base == m.base {
 			return m.loadFiles(msg.dirs...)

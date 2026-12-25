@@ -73,6 +73,18 @@ var PlaceholderMax = len(diacritics)
 // же номером заменяет прежнюю, и все её заполнители сразу показывают
 // новую. Ответов терминал не шлёт, курсор не двигается.
 func ImageVirtual(id uint32, cols, rows int, png []byte) string {
+	return chunked(png, fmt.Sprintf("a=T,f=100,U=1,i=%d,c=%d,r=%d", id, cols, rows), "")
+}
+
+// ImageRedraw — нарисовать png поверх картинки id, которая уже у терминала (ImageVirtual),
+// того же размера: меняются только её пиксели. Для движения: заполнители остаются как
+// есть, старых кадров не копится, и пустоты между кадрами не бывает.
+func ImageRedraw(id uint32, png []byte) string {
+	return chunked(png, fmt.Sprintf("a=f,f=100,r=1,X=1,i=%d", id), "a=f,")
+}
+
+// chunked — команда keys с картинкой png по кускам; next — что повторить в остальных.
+func chunked(png []byte, keys, next string) string {
 	data := base64.StdEncoding.EncodeToString(png)
 	var b strings.Builder
 	for first := true; first || data != ""; first = false {
@@ -84,9 +96,9 @@ func ImageVirtual(id uint32, cols, rows int, png []byte) string {
 			more = 1
 		}
 		if first {
-			fmt.Fprintf(&b, "\x1b_Ga=T,f=100,U=1,i=%d,c=%d,r=%d,q=2,m=%d;%s\x1b\\", id, cols, rows, more, chunk)
+			fmt.Fprintf(&b, "\x1b_G%s,q=2,m=%d;%s\x1b\\", keys, more, chunk)
 		} else {
-			fmt.Fprintf(&b, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
+			fmt.Fprintf(&b, "\x1b_G%sm=%d;%s\x1b\\", next, more, chunk)
 		}
 	}
 	return b.String()

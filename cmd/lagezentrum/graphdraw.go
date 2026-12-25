@@ -1,11 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"image"
 	"image/color"
-	"image/png"
 	"math"
+	"slices"
 	"sync"
 
 	"github.com/charmbracelet/x/ansi"
@@ -29,6 +28,8 @@ const (
 	graphHubs = 16   // у скольких узлов имя видно всегда
 	graphHub  = 4    // и сколько для этого нужно связей
 	namesMax  = 5000 // сколько нарисованных имён помнить
+	graphFine = 0.25 // граф так далеко, что ветвь короче (в строках): слабых связей не видно
+	graphBand = 16   // на столько полос делится картинка: их рисуют все ядра
 )
 
 // graphLabel — имя точки node на кадре: место в пикселях.
@@ -37,10 +38,24 @@ type graphLabel struct {
 	x0, y0, x1, y1 float64
 }
 
-// graphNames — нарисованные имена: буквы рисуются дольше, чем всё остальное.
+// graphNames — нарисованное, что пригодится следующему кадру: имена (буквы рисуются
+// дольше всего остального), точки с линиями без имён и где чьё имя.
 type graphNames struct {
-	mu   sync.Mutex
+	mu   sync.Mutex // кадр рисуется один за раз
 	pics map[nameKey]*image.Alpha
+
+	text []string // короткие имена точек и их ширина в знаках
+	wide []float64
+	of   *string // чьи они: начало среза имён
+
+	top     ink // кадр целиком
+	base    ink // и его точки с линиями
+	baseKey graphFrame
+	basePos *vec
+
+	labels   []graphLabel // места имён, пока мышь ни на чём; от самого графа
+	labelKey labelKey
+	grid     dotGrid
 }
 
 type nameKey struct {
@@ -48,12 +63,32 @@ type nameKey struct {
 	px   int
 }
 
+// labelKey — от чего зависят места имён.
+type labelKey struct {
+	pos      *vec
+	gen, rev int
+	zoom     float64
+	ch       int
+	here     int32
+}
+
 func newGraphNames() *graphNames { return &graphNames{pics: map[nameKey]*image.Alpha{}} }
+
+// measure — короткие имена точек d.
+func (n *graphNames) measure(d graphData) {
+	if len(d.names) == len(n.text) && (len(n.text) == 0 || n.of == &d.names[0]) {
+		return
+	}
+	n.of, n.text, n.wide = &d.names[0], make([]string, len(d.names)), make([]float64, len(d.names))
+	for i, s := range d.names {
+		n.text[i] = shortName(s)
+		n.wide[i] = float64(ansi.StringWidth(n.text[i]))
+	}
+	n.labelKey = labelKey{}
+}
 
 // pic — имя text буквами высотой px, шириной не больше w.
 func (n *graphNames) pic(text string, px, w int) *image.Alpha {
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	k := nameKey{text, px}
 	if p, ok := n.pics[k]; ok {
 		return p
@@ -121,21 +156,23 @@ func (k *ink) line(a, b vec, c uint8, wide float64) {
 	if dx < 1e-9 {
 		return
 	}
+	// Целыми числами (дробь — 16 знаков): линий тысячи.
+	const one = 1 << 16
 	slope := (b.y - a.y) / dx
-	half := wide / 2 * math.Sqrt(1+slope*slope)
-	for x := int(math.Floor(a.x)); x <= int(math.Floor(b.x)); x++ {
-		mid := a.y + slope*(min(max(float64(x)+0.5, a.x), b.x)-a.x)
-		lo, hi := mid-half, mid+half
-		for y := int(math.Floor(lo)); y <= int(math.Floor(hi)); y++ {
-			part := min(hi, float64(y+1)) - max(lo, float64(y))
-			px, py := x, y
-			if steep {
-				px, py = y, x
-			}
-			if px < 0 || py < 0 || px >= k.w || py >= k.h {
-				continue
-			}
-			if p, v := &k.pix[py*k.w+px], uint8(float64(c)*min(part, 1)); v > *p {
+	half := int(wide / 2 * math.Sqrt(1+slope*slope) * one)
+	long, across, step, side := k.w, k.h, 1, k.w
+	if steep {
+		long, across, step, side = k.h, k.w, k.w, 1
+	}
+	from, to := max(int(math.Floor(a.x)), 0), min(int(math.Floor(b.x)), long-1)
+	mid, by := int((a.y+slope*(float64(from)+0.5-a.x))*one), int(slope*one)
+	least, most := int(min(a.y, b.y)*one), int(max(a.y, b.y)*one)
+	for x := from; x <= to; x, mid = x+1, mid+by {
+		m := min(max(mid, least), most)
+		lo, hi := m-half, m+half
+		for y := max(lo>>16, 0); y < across && y<<16 < hi; y++ {
+			part := min(hi, (y+1)<<16) - max(lo, y<<16)
+			if p, v := &k.pix[x*step+y*side], uint8(int(c)*min(part, one)>>16); v > *p {
 				*p = v
 			}
 		}
@@ -190,146 +227,272 @@ func inkOf(c, bright, bg color.Color) uint8 {
 	return uint8(min(max((lum(c)-lum(bg))/d, 0), 1) * 255)
 }
 
+// band — полоса картинки от строки from до to.
+func (k *ink) band(from, to int) *ink {
+	return &ink{pix: k.pix[from*k.w : to*k.w], w: k.w, h: to - from}
+}
+
+// bands — нарисовать картинку полосами, на всех ядрах; up — на сколько полоса ниже
+// начала картинки.
+func (k *ink) bands(do func(part *ink, up float64)) {
+	inParallel(graphBand, 1, func(from, to int) {
+		for i := from; i < to; i++ {
+			y := k.h * i / graphBand
+			do(k.band(y, k.h*(i+1)/graphBand), float64(y))
+		}
+	})
+}
+
+// graphInks — краски кадра: линия, точка и имя, самое яркое; r и wide — размер точки и
+// толщина линии.
+type graphInks struct {
+	edge, dot, full uint8
+	r, wide         float64
+}
+
+func (f graphFrame) inks() graphInks {
+	of := func(i int) uint8 { return inkOf(f.gray[i], f.gray[3], f.bg) }
+	ch := float64(f.ch)
+	near := f.view.zoom * LinkLen / ch // граф далеко — точки мельче, чтобы не слиться
+	return graphInks{of(1), of(2), of(3), ch * graphDot * min(max(near, 0.35), 1), max(ch*graphThin, 1) * min(max(near, 0.5), 1)}
+}
+
+// drawBase — точки и линии без имён, как будто мышь ни на чём.
+func (f graphFrame) drawBase(k *ink, d graphData, at []vec) {
+	c := f.inks()
+	// Слабые связи издалека сливаются в пятно: чем дальше, тем они тусклее, потом их нет.
+	weak := uint8(float64(c.edge) * graphLink * min(max(f.view.zoom*LinkLen/float64(f.ch)/graphFine-1, 0), 1))
+	k.bands(func(k *ink, up float64) {
+		h := float64(k.h)
+		for i, e := range d.edges {
+			a, b, v := at[e[0]], at[e[1]], c.edge
+			if !d.branch[i] { // ветви — ярче
+				v = weak
+			}
+			a.y, b.y = a.y-up, b.y-up
+			if v == 0 || max(a.y, b.y) < -c.wide-1 || min(a.y, b.y) > h+c.wide+1 {
+				continue
+			}
+			k.line(a, b, v, c.wide)
+		}
+		for _, p := range at {
+			if p.y -= up; p.y > -c.r-2 && p.y < h+c.r+2 && p.x > -c.r-2 && p.x < float64(k.w)+c.r+2 {
+				k.dot(p, c.r, c.dot)
+			}
+		}
+	})
+}
+
 // drawGraph — кадр f (PNG) и где на нём имена. here — открытый файл: он всегда ярче и
 // с именем.
 func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNames) ([]byte, []graphLabel) {
-	k := &ink{w: f.cols * f.cw, h: f.rows * f.ch}
-	k.pix = make([]uint8, k.w*k.h)
-	ch := float64(f.ch)
-	var gray [4]uint8
-	for i, c := range f.gray {
-		gray[i] = inkOf(c, f.gray[3], f.bg)
-	}
-	dim := func(c uint8) uint8 { return uint8(float64(c) * graphDim) }
-	edge, dot, word := gray[1], gray[2], gray[2]
-	if f.at >= 0 {
-		edge, dot, word = dim(edge), dim(dot), dim(word)
-	}
+	names.mu.Lock()
+	defer names.mu.Unlock()
+	names.measure(d)
 	at := make([]vec, len(pos))
 	for i, p := range pos {
 		at[i] = f.place(p)
 	}
-	// Точки — одного размера; граф далеко — все мельче, чтобы не слиться.
-	r := ch * graphDot * min(max(f.view.zoom*LinkLen/ch, 0.35), 1)
-	wide := max(ch*graphThin, 1) * min(max(f.view.zoom*LinkLen/ch, 0.5), 1)
-	for i, e := range d.edges { // ветви — ярче остальных связей
-		c := edge
-		if !d.branch[i] {
-			c = uint8(float64(c) * graphLink)
+	// Под мышью меняется немногое: точки и линии остаются от прошлого кадра.
+	key := f.same()
+	key.at, key.here = -1, ""
+	b := &names.base
+	if key != names.baseKey || names.basePos != &pos[0] {
+		b.w, b.h = f.cols*f.cw, f.rows*f.ch
+		if len(b.pix) != b.w*b.h {
+			b.pix = make([]uint8, b.w*b.h)
 		}
-		k.line(at[e[0]], at[e[1]], c, wide)
+		clear(b.pix)
+		f.drawBase(b, d, at)
+		names.baseKey, names.basePos = key, &pos[0]
 	}
+	c := f.inks()
+	k := &names.top
+	if k.w, k.h = b.w, b.h; len(k.pix) != len(b.pix) {
+		k.pix = make([]uint8, len(b.pix))
+	}
+	word := c.dot
 	lit := map[int32]bool{}
 	if f.at >= 0 {
+		var dim [256]uint8
+		for i := range dim {
+			dim[i] = uint8(float64(i) * graphDim)
+		}
+		word = dim[word]
+		for i, v := range b.pix {
+			k.pix[i] = dim[v]
+		}
 		lit[int32(f.at)] = true
 		for _, n := range d.near[f.at] {
 			lit[n] = true
-			k.line(at[f.at], at[n], gray[2], wide)
+			k.line(at[f.at], at[n], c.dot, c.wide)
+		}
+		k.dot(at[f.at], c.r, c.full)
+		for _, n := range d.near[f.at] {
+			k.dot(at[n], c.r, c.full)
+		}
+	} else {
+		copy(k.pix, b.pix)
+		if here >= 0 {
+			k.dot(at[here], c.r, c.full)
 		}
 	}
-	for i, p := range at {
-		c := dot
-		if lit[int32(i)] || int32(i) == here && f.at < 0 {
-			c = gray[3]
-		}
-		k.dot(p, r, c)
-	}
-	labels := f.labels(d, pos, here, r, names)
+	labels := f.labels(d, pos, here, c.r, names)
 	for _, on := range []bool{false, true} { // яркие — поверх
 		for _, l := range labels {
 			if l.x1 < 0 || l.y1 < 0 || l.x0 > float64(k.w) || l.y0 > float64(k.h) || lit[l.node] != on {
 				continue
 			}
-			c := word
+			v := word
 			if on || l.node == here && f.at < 0 {
-				c = gray[3]
+				v = c.full
 			}
-			k.name(l, names.pic(shortName(d.names[l.node]), f.nameH(), int(l.x1-l.x0)), c)
+			k.name(l, names.pic(names.text[l.node], f.nameH(), int(math.Ceil(names.wide[l.node]*names.charW(f.nameH())))), v)
 		}
 	}
-	pal := make(color.Palette, 256)
+	var pal [256]color.RGBA
 	for i := range pal {
-		pal[i] = theme.Mix(f.bg, f.gray[3], float64(i)/255)
+		pal[i] = color.RGBAModel.Convert(theme.Mix(f.bg, f.gray[3], float64(i)/255)).(color.RGBA)
 	}
-	pal[0] = color.NRGBA{}
-	var b bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	enc.Encode(&b, &image.Paletted{Pix: k.pix, Stride: k.w, Rect: image.Rect(0, 0, k.w, k.h), Palette: pal})
-	return b.Bytes(), labels
+	return k.png(pal), labels
 }
 
 func (f graphFrame) nameH() int { return max(int(math.Round(float64(f.ch)*graphName)), 6) }
 
 func shortName(s string) string { return ansi.Truncate(s, GraphChar, "…") }
 
+// dotGrid — точки и занятые именами места по клеткам: соседей не искать перебором.
+type dotGrid struct {
+	side  float64
+	x, y  float64 // угол первой клетки
+	w, h  int
+	from  []int32 // точки клетки i — dots[from[i]:from[i+1]]
+	dots  []int32
+	last  []int32    // последнее имя клетки в links; 0 — нет
+	links [][2]int32 // имя и предыдущая запись той же клетки
+}
+
+const gridMost = 256 // клеток в ряду
+
+// fill — разложить точки pos по клеткам не меньше least.
+func (g *dotGrid) fill(pos []vec, z, least float64) {
+	lo, hi := pos[0], pos[0]
+	for _, p := range pos {
+		lo, hi = vec{min(lo.x, p.x), min(lo.y, p.y)}, vec{max(hi.x, p.x), max(hi.y, p.y)}
+	}
+	g.side = max(least, max(hi.x-lo.x, hi.y-lo.y)*z/gridMost)
+	g.x, g.y = lo.x*z, lo.y*z
+	g.w, g.h = int((hi.x-lo.x)*z/g.side)+1, int((hi.y-lo.y)*z/g.side)+1
+	g.from, g.last = make([]int32, g.w*g.h+1), make([]int32, g.w*g.h)
+	g.links = append(g.links[:0], [2]int32{})
+	at := make([]int32, len(pos))
+	for i, p := range pos {
+		x, y := g.cell(p.x*z, p.y*z)
+		at[i] = int32(y*g.w + x)
+		g.from[at[i]+1]++
+	}
+	for i := range g.last {
+		g.from[i+1] += g.from[i]
+	}
+	g.dots = make([]int32, len(pos))
+	put := slices.Clone(g.from)
+	for i, c := range at {
+		g.dots[put[c]] = int32(i)
+		put[c]++
+	}
+}
+
+func (g *dotGrid) cell(x, y float64) (int, int) {
+	return min(max(int((x-g.x)/g.side), 0), g.w-1), min(max(int((y-g.y)/g.side), 0), g.h-1)
+}
+
+// cells — все клетки, которых касается прямоугольник; do вернул false — хватит.
+func (g *dotGrid) cells(x0, y0, x1, y1 float64, do func(c int) bool) bool {
+	ax, ay := g.cell(x0, y0)
+	bx, by := g.cell(x1, y1)
+	for y := ay; y <= by; y++ {
+		for x := ax; x <= bx; x++ {
+			if !do(y*g.w + x) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// clash — имена l и o мешают друг другу; cw — просвет между ними.
+func (l graphLabel) clash(o graphLabel, cw float64) bool {
+	return l.x0 < o.x1+cw && o.x0 < l.x1+cw && l.y0 < o.y1 && o.y0 < l.y1
+}
+
 // labels — чьи имена видны: по порядку важности, пока не мешают другим именам и
 // точкам. Считается от самого графа, а не от окна: двигают его — имена не мелькают.
+// Точка под мышью и её соседи — с именами всегда; остальные уступают им место.
 func (f graphFrame) labels(d graphData, pos []vec, here int32, r float64, names *graphNames) []graphLabel {
-	px := f.nameH()
-	h, cw := float64(px), names.charW(px)
-	z := f.view.zoom
-	type cell struct{ x, y int }
-	side := 4 * h
-	key := func(x, y float64) cell { return cell{int(math.Floor(x / side)), int(math.Floor(y / side))} }
-	dots, taken := map[cell][]int32{}, map[cell][]graphLabel{}
-	for i, p := range pos {
-		c := key(p.x*z, p.y*z)
-		dots[c] = append(dots[c], int32(i))
+	h, cw, z := float64(f.nameH()), names.charW(f.nameH()), f.view.zoom
+	spot := func(n int32) [2]graphLabel { // под точкой, нет места — над ней
+		w := names.wide[n] * cw
+		x, y, gap := pos[n].x*z, pos[n].y*z, r+h*0.15
+		return [2]graphLabel{{n, x - w/2, y + gap, x + w/2, y + gap + h}, {n, x - w/2, y - gap - h, x + w/2, y - gap}}
+	}
+	if key := (labelKey{&pos[0], f.gen, f.rev, z, f.ch, here}); key != names.labelKey {
+		g := &names.grid
+		g.fill(pos, z, 4*h)
+		names.labels = nil
+		free := func(l graphLabel, must bool) bool {
+			return g.cells(l.x0-r, l.y0-r, l.x1+r, l.y1+r, func(c int) bool {
+				for i := g.last[c]; i > 0; i = g.links[i][1] {
+					if l.clash(names.labels[g.links[i][0]], cw) {
+						return false
+					}
+				}
+				for _, o := range g.dots[g.from[c]:g.from[c+1]] {
+					if q := pos[o]; !must && o != l.node && q.x*z > l.x0-r && q.x*z < l.x1+r && q.y*z > l.y0-r && q.y*z < l.y1+r {
+						return false
+					}
+				}
+				return true
+			})
+		}
+		put := func(n int32, must bool) {
+			for _, l := range spot(n) {
+				if free(l, must) {
+					g.cells(l.x0-r, l.y0-r, l.x1+r, l.y1+r, func(c int) bool {
+						g.links = append(g.links, [2]int32{int32(len(names.labels)), g.last[c]})
+						g.last[c] = int32(len(g.links) - 1)
+						return true
+					})
+					names.labels = append(names.labels, l)
+					return
+				}
+			}
+		}
+		if here >= 0 {
+			put(here, true)
+		}
+		for i, n := range d.order { // самые связанные узлы — и поверх чужих точек: они и есть карта базы
+			if n != here {
+				put(n, i < graphHubs && len(d.near[n]) >= graphHub)
+			}
+		}
+		names.labelKey = key
 	}
 	var out []graphLabel
-	free := func(l graphLabel, must bool) (lo, hi cell, ok bool) {
-		lo, hi = key(l.x0-r, l.y0-r), key(l.x1+r, l.y1+r)
-		for cx := lo.x; cx <= hi.x; cx++ {
-			for cy := lo.y; cy <= hi.y; cy++ {
-				for _, o := range taken[cell{cx, cy}] {
-					if l.x0 < o.x1+cw && o.x0 < l.x1+cw && l.y0 < o.y1 && o.y0 < l.y1 {
-						return lo, hi, false
-					}
-				}
-				if must {
-					continue
-				}
-				for _, o := range dots[cell{cx, cy}] {
-					if q := pos[o]; o != l.node && q.x*z > l.x0-r && q.x*z < l.x1+r && q.y*z > l.y0-r && q.y*z < l.y1+r {
-						return lo, hi, false
-					}
-				}
-			}
-		}
-		return lo, hi, true
-	}
-	tried := map[int32]bool{}
-	put := func(n int32, must bool) {
-		if tried[n] {
-			return
-		}
-		tried[n] = true
-		w := float64(ansi.StringWidth(shortName(d.names[n]))) * cw
-		x, y, gap := pos[n].x*z, pos[n].y*z, r+h*0.15
-		for _, y := range [2]float64{y + gap, y - gap - h} { // под точкой, нет места — над ней
-			l := graphLabel{n, x - w/2, y, x + w/2, y + h}
-			if lo, hi, ok := free(l, must); ok {
-				for cx := lo.x; cx <= hi.x; cx++ {
-					for cy := lo.y; cy <= hi.y; cy++ {
-						taken[cell{cx, cy}] = append(taken[cell{cx, cy}], l)
-					}
-				}
-				out = append(out, l)
-				return
-			}
-		}
-	}
 	if f.at >= 0 {
-		put(int32(f.at), true)
-		for _, n := range d.near[f.at] {
-			put(n, true)
+		for _, n := range append([]int32{int32(f.at)}, d.near[f.at]...) {
+			for _, l := range spot(n) {
+				if !slices.ContainsFunc(out, func(o graphLabel) bool { return o.node == n || l.clash(o, cw) }) {
+					out = append(out, l)
+					break
+				}
+			}
 		}
 	}
-	if here >= 0 {
-		put(here, true)
-	}
-	for i, n := range d.order { // самые связанные узлы — и поверх чужих точек: они и есть карта базы
-		put(n, i < graphHubs && len(d.near[n]) >= graphHub)
+	for forced, i := out, 0; i < len(names.labels); i++ {
+		l := names.labels[i]
+		if !slices.ContainsFunc(forced, func(o graphLabel) bool { return o.node == l.node || l.clash(o, cw) }) {
+			out = append(out, l)
+		}
 	}
 	o := f.place(vec{})
 	for i := range out {

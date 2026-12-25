@@ -255,6 +255,7 @@ func spread(n int, edges [][2]int32, branch []bool, long func(edge int) float64)
 	lo, wide := make([]float64, n), make([]float64, n) // веер файла: откуда и какой ширины
 	var spots []vec                                    // занятые круги деревьев: x, y
 	var radii []float64
+	try, tried := 0, 0.0 // куда не встал один круг, не встанет и такой же
 	for k, list := range trees {
 		wide[list[0]] = 2 * math.Pi
 		r := LinkLen / 2.0
@@ -277,8 +278,11 @@ func spread(n int, edges [][2]int32, branch []bool, long func(edge int) float64)
 		}
 		// Место дерева — по спирали от середины, первое свободное.
 		c := vec{}
-		for i := 0; k > 0; i++ {
-			a, d := float64(i)*2.39996, LinkLen*math.Sqrt(float64(i))
+		if r != tried {
+			try, tried = 0, r
+		}
+		for ; k > 0; try++ {
+			a, d := float64(try)*2.39996, LinkLen*math.Sqrt(float64(try))
 			c = vec{d * math.Cos(a), d * math.Sin(a)}
 			free := true
 			for j, s := range spots {

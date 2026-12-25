@@ -42,6 +42,8 @@ const (
 	// GraphDrop — через сколько после нового кадра удалять прежний: сначала на экран
 	// должны лечь клетки нового.
 	GraphDrop = 200 * time.Millisecond
+	// GraphFrame — кадры не чаще: быстрее экран всё равно не показывает.
+	GraphFrame = 16 * time.Millisecond
 )
 
 // ownTab — содержимое вкладки рисует Lagezentrum, а не Neovim: база данных и граф.
@@ -69,6 +71,8 @@ type graph struct {
 
 	shown, pending graphFrame
 	next           uint32
+	drawn          time.Time    // когда начат последний кадр
+	soon           bool         // следующий ждёт своей очереди
 	hits           []graphLabel // имена на экране
 	names          *graphNames
 }
@@ -112,6 +116,9 @@ type graphSimMsg struct {
 	pos []vec
 }
 
+// graphSoonMsg — пора рисовать следующий кадр.
+type graphSoonMsg struct{ g *graph }
+
 func newGraph() *graph { return &graph{at: -1, stale: true, names: newGraphNames()} }
 
 // clear — базу закрыли: имён не остаётся. Кадр у терминала убирает syncGraph.
@@ -122,13 +129,13 @@ func (g *graph) clear() {
 // run — считать раскладку s дальше.
 func (g *graph) run(s *graphSim, d time.Duration) tea.Cmd {
 	g.calm, g.sim = false, nil
-	if g.hot {
-		s.heat()
-		g.hot = false
-	}
 	s.held = -1
 	if i := g.dragged(); i >= 0 {
 		s.held, s.at = int32(i), g.press.at
+	}
+	if g.hot {
+		s.heat()
+		g.hot = false
 	}
 	gen := g.gen
 	return func() tea.Msg { return graphSimMsg{gen, s, s.run(d)} }
@@ -291,13 +298,22 @@ func (m model) graphRead(msg graphDataMsg) (model, tea.Cmd) {
 	g.graphData, g.pos = msg.data, nil
 	g.gen++
 	g.at = slices.Index(g.paths, at)
-	sim := newGraphSim(g.graphData, old)
 	if same { // только порядок другой (файл переименовали) — всё на своих местах
-		sim.alpha = 0
-		g.pos, g.sim = slices.Clone(sim.pos), sim
-		return m, nil
+		g.pos = make([]vec, len(g.paths))
+		for i, p := range g.paths {
+			g.pos[i] = old[p]
+		}
+		g.rev++
 	}
-	return m, g.run(sim, GraphFirst)
+	g.calm, g.sim = false, nil
+	gen, data := g.gen, g.graphData
+	return m, func() tea.Msg { // на большой базе и начало — работа: в фоне
+		sim := newGraphSim(data, old)
+		if same {
+			sim.alpha = 0
+		}
+		return graphSimMsg{gen, sim, sim.run(GraphFirst)}
+	}
 }
 
 // graphMoved — точки сдвинулись; ещё не улеглись — считать дальше.
@@ -315,7 +331,11 @@ func (m model) graphMoved(msg graphSimMsg) (model, tea.Cmd) {
 		g.calm, g.sim = true, msg.sim
 		return m, nil
 	}
-	return m, g.run(msg.sim, GraphStep)
+	d := GraphStep
+	if !msg.sim.paced {
+		d = GraphGrow
+	}
+	return m, g.run(msg.sim, d)
 }
 
 // sameLinks — в d те же файлы и связи, возможно в другом порядке.
@@ -366,6 +386,7 @@ func (m model) syncGraph() (model, tea.Cmd) {
 	if !m.open || !slices.Contains(m.tabs, graphTab) {
 		old := g.shown
 		g.shown, g.at, g.hits, g.press = graphFrame{}, -1, nil, graphPress{}
+		g.pending = graphFrame{} // он рисуется поверх убранного: такой не нужен (graphDrawn)
 		return m, dropFrame(old, 0)
 	}
 	if !m.graphOn() {
@@ -378,16 +399,28 @@ func (m model) syncGraph() (model, tea.Cmd) {
 	}
 	l := m.layout()
 	want, ok := m.wantGraph(l)
-	if !ok || g.pending.id != 0 || want == g.shown.same() {
+	if !ok || g.pending.id != 0 || g.soon || want == g.shown.same() {
 		return m, read
 	}
-	g.next = (g.next + 1) & 0xFFFF
-	want.id = GraphPicID + g.next
+	if wait := GraphFrame - time.Since(g.drawn); wait > 0 {
+		g.soon = true
+		return m, tea.Batch(read, tea.Tick(wait, func(time.Time) tea.Msg { return graphSoonMsg{g} }))
+	}
+	g.drawn = time.Now()
+	// Того же размера — поверх прежнего, под тем же номером (theme.ImageRedraw).
+	over := g.shown.id != 0 && g.shown.cols == want.cols && g.shown.rows == want.rows && g.shown.cw == want.cw && g.shown.ch == want.ch
+	if want.id = g.shown.id; !over {
+		g.next = (g.next + 1) & 0xFFFF
+		want.id = GraphPicID + g.next
+	}
 	g.pending = want
 	data, pos, names := g.graphData, g.pos, g.names
 	here := int32(slices.Index(g.paths, g.here))
 	return m, tea.Batch(read, func() tea.Msg {
 		png, hits := drawGraph(want, data, pos, here, names)
+		if over {
+			return tea.Raw(graphPayload{g, want, hits, theme.ImageRedraw(want.id, png)})()
+		}
 		return tea.Raw(graphPayload{g, want, hits, theme.ImageVirtual(want.id, want.cols, want.rows, png)})()
 	})
 }
@@ -454,11 +487,17 @@ func (p graphPayload) String() string { return p.seq }
 func (m model) graphDrawn(msg tea.RawMsg) tea.Cmd {
 	p, ok := msg.Msg.(graphPayload)
 	g := m.graph
-	if !ok || p.g != g || p.f.id != g.pending.id {
+	switch {
+	case !ok || p.g != g:
 		return nil
+	case p.f != g.pending: // пока рисовался, граф закрыли
+		return dropFrame(p.f, 0)
 	}
 	old := g.shown
 	g.shown, g.hits, g.pending = p.f, p.hits, graphFrame{}
+	if old.id == p.f.id {
+		return nil
+	}
 	return dropFrame(old, GraphDrop) // закрытую базу или вкладку догонит syncGraph
 }
 
