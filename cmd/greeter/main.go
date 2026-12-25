@@ -12,6 +12,7 @@ package main
 
 import (
 	"fmt"
+	"log/syslog"
 	"os"
 	"time"
 
@@ -41,6 +42,7 @@ func main() {
 	}
 	m := newModel(g, sessionCmd)
 	m.demo = g == greeter(d)
+	logged = !m.demo
 	if m.demo {
 		m.readSleep = demoSleep(time.Now())
 	}
@@ -58,7 +60,17 @@ func main() {
 	}
 }
 
+// logged — ошибку писать и в журнал (journalctl -t magicos-greeter): под
+// greetd окно с ней сразу закрывается. Не вышло — не беда.
+var logged = os.Getenv("GREETD_SOCK") != ""
+
 func fail(err error) {
+	if logged {
+		if w, lerr := syslog.New(syslog.LOG_ERR|syslog.LOG_AUTH, "magicos-greeter"); lerr == nil {
+			w.Err(err.Error())
+			w.Close()
+		}
+	}
 	fmt.Fprintln(os.Stderr, theme.New().Error.Render("greeter: "+err.Error()))
 	os.Exit(1)
 }

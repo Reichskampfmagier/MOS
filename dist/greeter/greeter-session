@@ -17,5 +17,34 @@ if systemd-detect-virt --vm -q; then
 	export WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1
 fi
 
+# Раскладка — первая латинская из раскладок системы (localectl, /etc/vconsole.conf): логин и пароль на другой не
+# набрать, а переключать здесь нечем. Задана только раскладка консоли (KEYMAP) — какая это раскладка XKB, знает таблица
+# systemd. Каждая проверяется: собирается ли и на месте ли на ней латинская буква (клавиша AC01: a, у французской q).
+# Что-то не вышло — ничего не меняется, раскладка US.
+set_layout() {
+	vc=${MAGICOS_VCONSOLE:-/etc/vconsole.conf} # другой файл — для проверки
+	[ -r "$vc" ] || return 0
+	value() { sed -n "s/^[[:space:]]*$1=//p" "$vc" | tail -n 1 | tr -d "\"' \t\r"; }
+	layouts=$(value XKBLAYOUT) variants=$(value XKBVARIANT) keymap=$(value KEYMAP)
+	if [ -z "$layouts" ] && [ -n "$keymap" ]; then
+		found=$(awk -v k="$keymap" '$1 == k { print $2, ($4 == "-" ? "" : $4); exit }' /usr/share/systemd/kbd-model-map)
+		layouts=${found%% *} variants=${found#* }
+	fi
+	i=1
+	while [ "$i" -le 4 ]; do
+		l=$(printf '%s,\n' "$layouts" | cut -d, -f"$i") v=$(printf '%s,\n' "$variants" | cut -d, -f"$i")
+		i=$((i + 1))
+		case "$l$v" in "" | *[!A-Za-z0-9_-]*) continue ;; esac
+		if [ -n "$l" ] && timeout 3 xkbcli compile-keymap --layout "$l" --variant "$v" |
+			grep -A 3 'key <AC01>' | grep -Eq '\[ *[a-z] *,'; then
+			export XKB_DEFAULT_LAYOUT="$l" XKB_DEFAULT_VARIANT="$v"
+			return 0
+		fi
+	done
+}
+if [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then
+	set_layout 2>/dev/null
+fi
+
 # Сообщения cage и kitty — в журнал (journalctl -t magicos-greeter), а не текстом поверх tty1 перед экраном входа.
 exec systemd-cat -t magicos-greeter cage -s -m last -- kitty --config /usr/share/magicos/greeter/kitty.conf /usr/lib/magicos/greeter

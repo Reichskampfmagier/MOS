@@ -16,6 +16,11 @@ import (
 	"magicos/internal/theme"
 )
 
+func init() {
+	// Таймеры (мигание, паузы) в тестах не ждём.
+	after = func(time.Duration, func(time.Time) tea.Msg) tea.Cmd { return nil }
+}
+
 // run — выполнить команду модели и отдать её ответ обратно в модель, пока
 // команды не кончатся (или не придёт выход).
 func run(t *testing.T, m model, cmd tea.Cmd) (model, bool) {
@@ -108,6 +113,7 @@ func (p *pamScript) send(r request) (response, error) {
 func TestPamNoteShownOnFailure(t *testing.T) {
 	p := &pamScript{resp: []response{
 		{Type: "auth_message", MessageType: "error", Message: "The account is locked due to 3 failed logins.\n"},
+		{Type: "auth_message", MessageType: "info", Message: "(10 minutes left to unlock)"},
 		{Type: "auth_message", MessageType: "secret", Message: "Password: "},
 		{Type: "error", ErrorType: "auth_error"},
 	}}
@@ -116,11 +122,13 @@ func TestPamNoteShownOnFailure(t *testing.T) {
 	if m.phase != askPassword {
 		t.Fatalf("phase %v", m.phase)
 	}
+	shows(t, m, "account is locked") // видно уже, пока просят пароль
 	m = typeText(t, m, "x")
 	m, _ = enter(t, m)
-	if m.note != "The account is locked due to 3 failed logins." {
+	if m.note != "login failed" {
 		t.Fatalf("note %q", m.note)
 	}
+	shows(t, m, "account is locked due to 3 failed logins.", "(10 minutes left to unlock)")
 	if last := p.got[len(p.got)-1]; last.Type != "cancel_session" {
 		t.Fatalf("last request %q, want cancel_session", last.Type)
 	}
@@ -304,8 +312,119 @@ func TestReveal(t *testing.T) {
 		t.Fatal("screen shown before the logo picture is delivered")
 	}
 	deliver(t, m, cmd)
-	mm, _ = m.Update(pulseMsg(time.Now()))
+	mm, _ = m.Update(pulseMsg{t: time.Now()})
 	if m = mm.(model); !m.revealed || !strings.Contains(m.render(), "\U0010EEEE") {
 		t.Fatal("logo delivered, screen still hidden")
+	}
+}
+
+// shows — на экране есть все эти тексты, и он ровно в свой размер.
+func shows(t *testing.T, m model, texts ...string) {
+	t.Helper()
+	m.revealed = true
+	for _, size := range [][2]int{{100, 30}, {80, 24}, {80, 12}} {
+		m.width, m.height = size[0], size[1]
+		v := ansi.Strip(m.render())
+		if n := strings.Count(v, "\n") + 1; n != size[1] {
+			t.Errorf("%v: %d lines", size, n)
+		}
+		for _, s := range append(texts, "└") {
+			if !strings.Contains(v, s) {
+				t.Errorf("%v: no %q in\n%s", size, s, v)
+			}
+		}
+	}
+}
+
+func login(t *testing.T, p *pamScript) model {
+	t.Helper()
+	m := typeText(t, newModel(p, sessionCmd), "anna")
+	m, _ = enter(t, m)
+	m = typeText(t, m, "x")
+	m, _ = enter(t, m)
+	return m
+}
+
+// Просроченный пароль: длинное сообщение целиком, и где его сменить.
+func TestExpiredPassword(t *testing.T) {
+	m := login(t, &pamScript{resp: []response{
+		{Type: "auth_message", MessageType: "secret", Message: "Password: "},
+		{Type: "auth_message", MessageType: "error", Message: "You are required to change your password immediately (administrator enforced)."},
+		{Type: "error", ErrorType: "error", Description: "pam_acct_mgmt: NEW_AUTHTOK_REQD"},
+	}})
+	shows(t, m, "password expired", "enforced).", "ctrl+alt+F2")
+}
+
+// Вошли, но PAM сказал что-то после пароля: сессия ждёт клавиши.
+func TestNoteBeforeSession(t *testing.T) {
+	p := &pamScript{resp: []response{
+		{Type: "auth_message", MessageType: "secret", Message: "Password: "},
+		{Type: "auth_message", MessageType: "info", Message: "Warning: your password will expire in 3 days."},
+		{Type: "success"}, {Type: "success"},
+	}}
+	m := login(t, p)
+	if m.starting || !m.reading {
+		t.Fatalf("starting %v reading %v", m.starting, m.reading)
+	}
+	shows(t, m, "expire in 3 days", "welcome")
+	m, quit := enter(t, m)
+	if last := p.got[len(p.got)-1]; !quit || !m.started || last.Type != "start_session" {
+		t.Fatalf("quit %v, last %q", quit, last.Type)
+	}
+	if _, cmd := m.Update(noteReadMsg{}); cmd != nil {
+		t.Fatal("session started twice")
+	}
+}
+
+// Сообщение до пароля (заблокирован, палец) входу не мешает: без паузы.
+func TestEarlyNoteNoWait(t *testing.T) {
+	m := login(t, &pamScript{resp: []response{
+		{Type: "auth_message", MessageType: "info", Message: "Place your finger on the reader"},
+		{Type: "auth_message", MessageType: "secret", Message: "Password: "},
+		{Type: "success"}, {Type: "success"},
+	}})
+	if !m.started {
+		t.Fatal("not started")
+	}
+}
+
+// Esc, пока greetd думает: ответ пришёл — вход отменяется, даже удачный.
+func TestEscWhileBusy(t *testing.T) {
+	for _, r := range []response{{Type: "success"}, {Type: "auth_message", MessageType: "info", Message: "touch"}, {Type: "error"}} {
+		p := &pamScript{resp: []response{r}}
+		m := typeText(t, newModel(p, sessionCmd), "anna")
+		mm, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		mm, _ = mm.(model).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		m, quit := run(t, mm.(model), cmd)
+		if quit || m.busy || m.phase != askLogin || len(p.got) != 2 || p.got[1].Type != "cancel_session" {
+			t.Errorf("%s: busy %v phase %v requests %+v", r.Type, m.busy, m.phase, p.got)
+		}
+	}
+}
+
+// Кадры мигания — только когда на экране что-то меняется: место ввода
+// гаснет и загорается раз в секунду, то есть два кадра, а не двадцать.
+func TestPulseRate(t *testing.T) {
+	var d time.Duration
+	defer func(f func(time.Duration, func(time.Time) tea.Msg) tea.Cmd) { after = f }(after)
+	after = func(x time.Duration, _ func(time.Time) tea.Msg) tea.Cmd { d = x; return nil }
+	m := newModel(&demo{}, sessionCmd)
+	m.picked = time.Now()
+	m.pulse()
+	if d < 150*time.Millisecond || d > 250*time.Millisecond {
+		t.Errorf("caret off: next frame in %v", d)
+	}
+	m.picked = time.Now().Add(-theme.BlinkOff)
+	m.pulse()
+	if d < 700*time.Millisecond || d > 850*time.Millisecond {
+		t.Errorf("caret on: next frame in %v", d)
+	}
+	// Таймер прежнего ритма новых за собой не заводит.
+	d = 0
+	mm, _ := m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	d = 0
+	mm.(model).Update(pulseMsg{t: time.Now(), beat: m.beat})
+	if d != 0 {
+		t.Error("stale pulse goes on")
 	}
 }

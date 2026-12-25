@@ -34,8 +34,9 @@ import (
 //     знак. Место ввода коротко гаснет раз в секунду и сразу, когда поле
 //     стало просить другое.
 //   - Справа — ячейки: раскладка и Caps Lock (включён — оранжевый ▲).
-//   - Вместо поля: ◌ checking (мигает), ! login incorrect или сообщение
-//     PAM — пока не начали набирать снова.
+//   - Вместо поля: ◌ checking или canceling (мигает), ! login incorrect —
+//     пока не начали набирать снова, ● welcome — вошли.
+//   - Под рамкой — всё, что сказал PAM, целиком (notes).
 //   - Подсказки клавиш — в нижней линии слева.
 
 const (
@@ -75,6 +76,10 @@ func fg(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c)
 func (m model) field() string {
 	st := m.st.Pulse(m.now)
 	switch {
+	case m.reading:
+		return fg(st.Color(theme.Active)).Render(theme.GlyphActive + " welcome")
+	case m.cancel:
+		return fg(st.Progress).Render(theme.GlyphProgress + " canceling")
 	case m.busy:
 		return fg(st.Progress).Render(theme.GlyphProgress + " checking")
 	case m.note != "" && m.phase == askLogin && len(m.user) == 0:
@@ -106,8 +111,12 @@ func (m model) cells() []string {
 
 func (m model) hints() []theme.KeyHint {
 	switch {
-	case m.busy:
+	case m.reading:
+		return []theme.KeyHint{{Key: "enter", Do: "continue"}}
+	case m.starting || m.cancel:
 		return nil
+	case m.busy:
+		return []theme.KeyHint{{Key: "esc", Do: "cancel"}}
 	case m.phase == askPassword:
 		return []theme.KeyHint{{Key: "enter", Do: "log in"}, {Key: "esc", Do: "other login"}}
 	}
@@ -176,6 +185,12 @@ func (m model) box(w int) []string {
 	return []string{top, mid + line("│"), bot + line("┘")}
 }
 
+// sleepLeft — секунд до автосна в момент now.
+func (m model) sleepLeft(now time.Time) int {
+	left := max(time.UnixMilli(m.sleep.SleepAt).Sub(now), 0)
+	return int((left + time.Second - 1) / time.Second)
+}
+
 // top — верхняя линия: имя компьютера и время до автосна над полем
 // (ширина fw), стыки ячеек (ширины cw). Сама линия — всегда серая.
 func (m model) top(fw int, cw []int) string {
@@ -183,9 +198,7 @@ func (m model) top(fw int, cw []int) string {
 	line := func(s string) string { return fg(st.Line).Render(s) }
 	label := ""
 	if m.sleepOK {
-		left := max(time.UnixMilli(m.sleep.SleepAt).Sub(m.now), 0)
-		secs := int((left + time.Second - 1) / time.Second)
-		label = fmt.Sprintf(" %s sleep %d s ", theme.GlyphProgress, secs)
+		label = fmt.Sprintf(" %s sleep %d s ", theme.GlyphProgress, m.sleepLeft(m.now))
 	}
 	title := ""
 	if m.host != "" {
@@ -247,8 +260,32 @@ func (m model) render() string {
 		lines = append(lg, "", line, "", "")
 	}
 	lines = append(lines, m.box(bw)...)
-	for i := range lines {
-		lines[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, lines[i])
+	// Сообщения PAM — на пустом месте под рамкой: рамка от них не сдвигается.
+	// Места мало — уходит верх логотипа.
+	top := max(h-len(lines), 0) / 2
+	rows := append(make([]string, top), lines...)
+	rows = append(rows, m.noteLines(bw, h-boxH)...)
+	rows = rows[max(len(rows)-h, 0):]
+	rows = append(rows, make([]string, h-len(rows))...)
+	for i := range rows {
+		rows[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, rows[i])
 	}
-	return lipgloss.PlaceVertical(h, lipgloss.Center, strings.Join(lines, "\n"))
+	return strings.Join(rows, "\n")
+}
+
+// noteLines — что сказал PAM, строками не шире w и не больше n.
+func (m model) noteLines(w, n int) []string {
+	if len(m.notes) == 0 || n < 1 {
+		return nil
+	}
+	var out []string
+	if n > len(m.notes) {
+		out = append(out, "") // воздух под рамкой
+	}
+	for _, note := range m.notes {
+		for l := range strings.SplitSeq(ansi.Wrap(note, w, ""), "\n") {
+			out = append(out, fg(m.st.Gray[2]).Render(l))
+		}
+	}
+	return out[:min(len(out), n)]
 }
