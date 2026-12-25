@@ -9,12 +9,12 @@
 // win+q (правило sway, qs ipc call eyesaver lock) — перерыв: отсчёт
 // обнуляется, экран блокируется на lock time — чёрный экран «screen
 // locked» с отсчётом на всех мониторах, ввод не проходит никуда
-// (блокировка сеанса Wayland, как у экрана блокировки). Когда уходить на
-// перерыв и ставить ли что-то на паузу — решает человек.
+// (блокировка сеанса Wayland, как у экрана блокировки, — ScreenLock.qml).
+// Когда уходить на перерыв и ставить ли что-то на паузу — решает человек.
 //
 // Настройки — из intrusive (Intrusive.qml),
-// состояние для intrusive — $XDG_RUNTIME_DIR/magicos-eye-saver.json,
-// раз в секунду.
+// состояние для intrusive — $XDG_RUNTIME_DIR/magicos-eye-saver.json, при
+// каждой перемене и раз в 5 секунд («я жив»).
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -35,6 +35,9 @@ Scope {
 	// с нуля, рамки нет (задаёт shell.qml).
 	property bool guarded: false
 
+	// secure — блокировка сеанса взялась (ScreenLock.qml; задаёт shell.qml).
+	property bool secure: false
+
 	// --- Состояние. ---
 
 	property real work: 0       // секунд работы с последнего перерыва
@@ -43,6 +46,12 @@ Scope {
 	property real lockUntil: 0   // до какого момента (мс от эпохи)
 	property real now: Date.now()
 	property real last: Date.now() // прошлый шаг отсчёта
+	property real savedAt: 0
+	property bool ready: false // прежнее состояние прочитано: можно писать
+
+	// counting — работа считается прямо сейчас: между записями intrusive
+	// прибавляет время сам.
+	readonly property bool counting: enabled && !guarded && !locked && !idle.isIdle
 
 	// reset — перерыв засчитан: отсчёт с нуля, рамки нет.
 	function reset() {
@@ -61,7 +70,6 @@ Scope {
 		now = Date.now()
 		lockUntil = now + lockFor * 1000
 		locked = true
-		save()
 	}
 
 	// left — сколько осталось блокировки, «0:42».
@@ -70,17 +78,18 @@ Scope {
 		return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
 	}
 
-	// step — шаг отсчёта, раз в секунду. Время — по часам, а не числом
+	// step — шаг отсчёта, раз в секунду (выключен — раз в 5). Время — по часам, а не числом
 	// шагов: если компьютер спал дольше idle reset, это тоже перерыв.
 	function step() {
 		const t = Date.now()
-		const d = (t - last) / 1000
+		const d = Math.max((t - last) / 1000, 0) // часы перевели назад — не вычитать
 		last = t
 		now = t
 		if (locked) {
+			lockUntil = Math.min(lockUntil, t + lockFor * 1000) // часы перевели назад — не дольше lock time
 			// Снимать — когда блокировка уже взялась (secure); не взялась за
 			// 5 секунд после срока — всё равно снять, иначе не выйти.
-			if (t >= lockUntil && (sessionLock.secure || t >= lockUntil + 5000))
+			if (t >= lockUntil && (secure || t >= lockUntil + 5000))
 				locked = false
 		} else if (!enabled || guarded || d > idleReset) {
 			work = 0
@@ -90,11 +99,12 @@ Scope {
 			if (work >= warnAfter)
 				warning = true
 		}
-		save()
+		if (Math.abs(t - savedAt) >= 5000)
+			save()
 	}
 
 	Timer {
-		interval: 1000
+		interval: eye.enabled || eye.locked ? 1000 : 5000
 		running: true
 		repeat: true
 		onTriggered: eye.step()
@@ -125,11 +135,18 @@ Scope {
 		atomicWrites: true
 	}
 
+	readonly property string saveKey: [enabled, warnAfter, warning, locked, lockUntil, counting].join()
+	onSaveKeyChanged: save()
+
 	function save() {
+		if (!ready)
+			return
+		savedAt = Date.now()
 		stateFile.setText(JSON.stringify({
-			at: Date.now(),
+			at: savedAt,
 			enabled: enabled,
 			work: Math.floor(work),
+			counting: counting,
 			warnAfter: warnAfter,
 			warning: warning,
 			locked: locked,
@@ -138,12 +155,19 @@ Scope {
 	}
 
 	Component.onCompleted: {
+		restore()
+		ready = true
+		save()
+	}
+
+	function restore() {
 		let s = null
 		try {
 			s = JSON.parse(stateFile.text())
 		} catch (e) {
-			return
 		}
+		if (!s)
+			return
 		const t = Date.now()
 		if (s.locked) {
 			// Упали во время перерыва: экран так и остался заблокирован
@@ -186,40 +210,32 @@ Scope {
 		}
 	}
 
-	// --- Перерыв: блокировка сеанса на всех экранах. ---
+	// --- Перерыв: что на закрытом экране (ScreenLock.qml). ---
 
-	WlSessionLock {
-		id: sessionLock
-		locked: eye.locked
+	// Сверху — «screen locked» обычным размером, под ним — отсчёт чуть
+	// крупнее.
+	readonly property Component face: Component {
+		Item {
+			id: view
+			readonly property real px: Math.max(Math.min(width, height) / 45, 16)
 
-		WlSessionLockSurface {
-			color: Theme.bg
+			Column {
+				anchors.centerIn: parent
+				spacing: view.px * 0.6
 
-			// Сверху — «screen locked» обычным размером, под ним — отсчёт
-			// чуть крупнее.
-			Item {
-				id: face
-				anchors.fill: parent
-				readonly property real px: Math.max(Math.min(width, height) / 45, 16)
-
-				Column {
-					anchors.centerIn: parent
-					spacing: face.px * 0.6
-
-					Text {
-						anchors.horizontalCenter: parent.horizontalCenter
-						text: "screen locked"
-						color: Theme.gray1
-						font.family: "monospace"
-						font.pixelSize: face.px
-					}
-					Text {
-						anchors.horizontalCenter: parent.horizontalCenter
-						text: eye.left()
-						color: Theme.gray3
-						font.family: "monospace"
-						font.pixelSize: face.px * 1.6
-					}
+				Text {
+					anchors.horizontalCenter: parent.horizontalCenter
+					text: "screen locked"
+					color: Theme.gray1
+					font.family: "monospace"
+					font.pixelSize: view.px
+				}
+				Text {
+					anchors.horizontalCenter: parent.horizontalCenter
+					text: eye.left()
+					color: Theme.gray3
+					font.family: "monospace"
+					font.pixelSize: view.px * 1.6
 				}
 			}
 		}

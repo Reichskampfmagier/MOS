@@ -211,12 +211,14 @@ func values(r rowID, s snapshot) []int {
 var (
 	errZero      = errors.New("can't be zero")
 	errSameAsUp  = errors.New("same as wake up")
+	errAfterUp   = errors.New("must be before wake up")
 	errStartFull = errors.New("start must be before full")
 )
 
 // apply кладёт значения v строки r в настройки c; для bed time —
-// возвращает новое время отхода ко сну (минуты), его хранит clock.
-func apply(r rowID, v []int, c *settings) (bed int, err error) {
+// возвращает новое время отхода ко сну (минуты), его хранит clock. night —
+// сколько длится сон, секунды: forced powermenu — до подъёма.
+func apply(r rowID, v []int, c *settings, night int) (bed int, err error) {
 	bed = -1
 	pos := func(sec int, p *int) error {
 		if sec <= 0 {
@@ -237,7 +239,11 @@ func apply(r rowID, v []int, c *settings) (bed int, err error) {
 	case rSleepWarn:
 		err = pos(v[0]*3600+v[1]*60, &c.SleepSaver.WarnBefore)
 	case rPowermenu:
-		c.SleepSaver.PowermenuAt = fromSigned(v)
+		at := fromSigned(v)
+		if at >= night {
+			return bed, errAfterUp // меню не появилось бы никогда
+		}
+		c.SleepSaver.PowermenuAt = at
 	case rArm:
 		err = pos(v[0]*3600+v[1]*60, &c.NeugierGuard.ArmAfter)
 	case rWait:

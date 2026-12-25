@@ -37,8 +37,8 @@ func testFiles(t *testing.T, demo bool) *files {
 	return &files{
 		conf: filepath.Join(dir, "intrusive.json"), state: filepath.Join(dir, EyeState),
 		sleepState: filepath.Join(dir, SleepState), guardState: filepath.Join(dir, GuardState), previewFile: filepath.Join(dir, Preview),
-		clock: &fakeClock{clock.DefaultSleep},
-		now:   func() time.Time { return now }, demo: demo, demoUntil: now.Add(30 * time.Second),
+		clock: &fakeClock{clock.DefaultSleep}, clockBusy: make(chan struct{}, 1),
+		now: func() time.Time { return now }, demo: demo, demoUntil: now.Add(30 * time.Second),
 	}
 }
 
@@ -56,6 +56,28 @@ func press(m model, code rune) model {
 	return mm.(model)
 }
 
+// pressRun — то же, но дождаться ответа clock (sleepMsg, bedMsg).
+func pressRun(m model, code rune) model {
+	mm, cmd := m.Update(tea.KeyPressMsg{Code: code})
+	return deliver(mm.(model), cmd)
+}
+
+func deliver(m model, cmd tea.Cmd) model {
+	if cmd == nil {
+		return m
+	}
+	switch msg := cmd().(type) {
+	case tea.BatchMsg:
+		for _, c := range msg {
+			m = deliver(m, c)
+		}
+	case sleepMsg, bedMsg:
+		mm, _ := m.Update(msg)
+		m = mm.(model)
+	}
+	return m
+}
+
 // Из нескольких действий показывается самое важное: охрана важнее перерыва.
 func TestTopAction(t *testing.T) {
 	s, _ := testFiles(t, true).load()
@@ -69,7 +91,7 @@ func TestEyeState(t *testing.T) {
 	f := testFiles(t, false)
 	c := defaults()
 	c.EyeSaver.Enabled = true
-	f.save(c)
+	f.edit(func(s *settings) { *s = c })
 	if s, _ := f.load(); s.running[eyeSaver] {
 		t.Fatal("running without a state file")
 	}
@@ -78,7 +100,7 @@ func TestEyeState(t *testing.T) {
 	if !s.running[eyeSaver] || !s.wants(eyeSaver) || s.work != 2800 {
 		t.Fatalf("fresh state: running %v wants %v work %d", s.running[eyeSaver], s.wants(eyeSaver), s.work)
 	}
-	writeState(t, f, eyeState{Warning: true}, 10*time.Second)
+	writeState(t, f, eyeState{Warning: true}, 2*StaleTime)
 	if s, _ := f.load(); s.running[eyeSaver] || s.wants(eyeSaver) {
 		t.Fatal("stale state still counts")
 	}
@@ -225,6 +247,7 @@ func TestCountdown(t *testing.T) {
 func TestBedTime(t *testing.T) {
 	f := testFiles(t, false)
 	m := newModel(f)
+	m = deliver(m, m.askSleep())
 	m = press(m, '2')
 	m = press(m, tea.KeyDown) // bed time
 	m = press(m, tea.KeyEnter)
@@ -233,7 +256,7 @@ func TestBedTime(t *testing.T) {
 	m = press(m, tea.KeyRight)
 	m = press(m, '3') // минуты: 03
 	m = press(m, '0') // 30
-	m = press(m, tea.KeyEnter)
+	m = pressRun(m, tea.KeyEnter)
 	if got := f.clock.(*fakeClock).x.Bed; got != 23*60+30 || m.field != nil {
 		t.Fatalf("bed = %d, field %v, err %q", got, m.field, m.err)
 	}
@@ -303,7 +326,7 @@ func TestSleepState(t *testing.T) {
 	f := testFiles(t, false)
 	c := defaults()
 	c.SleepSaver.Enabled = true
-	f.save(c)
+	f.edit(func(s *settings) { *s = c })
 	// Первое предупреждение — только рамка, действия не требует.
 	b, _ := json.Marshal(sleepState{At: f.now().UnixMilli(), Warning: true, Night: true})
 	os.WriteFile(f.sleepState, b, 0o644)
@@ -395,5 +418,141 @@ func TestLogoutRows(t *testing.T) {
 	c, _ = readConf(f.conf)
 	if i := c.SleepSaver.IdleLogout; !i.Enabled || i.After != 40*60 {
 		t.Fatalf("idle logout = %+v", i)
+	}
+}
+
+// Пока clock не ответил, время подъёма неизвестно: bed time не пишется —
+// вместе с ним записалось бы время подъёма по умолчанию.
+func TestBedTimeUnknown(t *testing.T) {
+	f := testFiles(t, false)
+	c := &fakeClock{clock.Sleep{Bed: 60, Wake: 9 * 60}}
+	f.clock = c
+	m := newModel(f)
+	m = press(m, '2')
+	m = press(m, tea.KeyDown)
+	m = press(m, tea.KeyEnter)
+	m = pressRun(m, tea.KeyEnter)
+	if c.x.Bed != 60 || c.x.Wake != 9*60 || m.err != errClock.Error() {
+		t.Fatalf("clock = %+v, err %q", c.x, m.err)
+	}
+}
+
+// hungClock — clockd завис: не отвечает, пока не отпустят.
+type hungClock struct{ free chan struct{} }
+
+func (c hungClock) Sleep() (clock.Sleep, error)  { <-c.free; return clock.DefaultSleep, nil }
+func (c hungClock) SetSleep(x clock.Sleep) error { <-c.free; return nil }
+
+// clockd завис — окно не замирает: опрос и правка ограничены временем.
+func TestHungClock(t *testing.T) {
+	defer func(d time.Duration) { clockWait = d }(clockWait)
+	clockWait = 20 * time.Millisecond
+	f := testFiles(t, false)
+	c := hungClock{make(chan struct{})}
+	defer close(c.free)
+	f.clock = c
+	m := newModel(f) // раньше зависало здесь
+	mm, _ := m.Update(pollMsg{})
+	m = mm.(model)
+	for range 3 { // и повторные вопросы не ждут прежнего
+		if m = deliver(m, m.askSleep()); m.err != errClock.Error() {
+			t.Fatalf("err = %q", m.err)
+		}
+	}
+	if err := f.setBed(clock.DefaultSleep); err != errClock {
+		t.Fatalf("setBed: %v", err)
+	}
+}
+
+// Опечатка в файле: настройки не перезаписываются, ошибка видна.
+func TestBrokenConf(t *testing.T) {
+	f := testFiles(t, false)
+	broken := `{"eyeSaver": {"warnAfter": 2700,},}`
+	if err := os.WriteFile(f.conf, []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := press(newModel(f), tea.KeyEnter)
+	if b, _ := os.ReadFile(f.conf); string(b) != broken {
+		t.Fatalf("file overwritten: %s", b)
+	}
+	if !strings.Contains(m.err, "intrusive.json") {
+		t.Fatalf("err = %q", m.err)
+	}
+}
+
+// Правка идёт по свежему файлу: перемена из другого окна остаётся. Ссылка
+// остаётся ссылкой.
+func TestEditFresh(t *testing.T) {
+	f := testFiles(t, false)
+	real := filepath.Join(t.TempDir(), "mine.json")
+	if err := os.WriteFile(real, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, f.conf); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(f)
+	f.edit(func(s *settings) { s.EyeSaver.LockFor = 77 }) // другое окно
+	press(m, tea.KeyEnter)
+	if c, err := readConf(real); err != nil || c.EyeSaver.LockFor != 77 || !c.EyeSaver.Enabled {
+		t.Fatalf("conf = %+v %v", c.EyeSaver, err)
+	}
+	if to, err := os.Readlink(f.conf); err != nil || to != real {
+		t.Fatalf("link = %q %v", to, err)
+	}
+}
+
+// forced powermenu позже подъёма не появился бы никогда: не сохраняется.
+func TestPowermenuAfterWake(t *testing.T) {
+	f := testFiles(t, false) // сон 23–7
+	m := newModel(f)
+	m = press(m, '2')
+	for range 3 {
+		m = press(m, tea.KeyDown)
+	}
+	m = press(m, tea.KeyEnter)
+	m = press(m, tea.KeyRight)
+	m = press(m, '8')
+	m = press(m, tea.KeyEnter)
+	if c, _ := readConf(f.conf); m.err != errAfterUp.Error() || c.SleepSaver.PowermenuAt != 5*60 {
+		t.Fatalf("err %q, at %d", m.err, c.SleepSaver.PowermenuAt)
+	}
+	m = press(m, tea.KeyDown) // 7 часов
+	m = press(m, tea.KeyEnter)
+	if c, _ := readConf(f.conf); m.err != "" || c.SleepSaver.PowermenuAt != 7*3600+5*60 {
+		t.Fatalf("err %q, at %d", m.err, c.SleepSaver.PowermenuAt)
+	}
+}
+
+// Между записями eye-saver отсчёт идёт дальше, если он не стоит.
+func TestWorkCounts(t *testing.T) {
+	f := testFiles(t, false)
+	f.edit(func(s *settings) { s.EyeSaver.Enabled = true })
+	for counting, want := range map[bool]int{true: 104, false: 100} {
+		writeState(t, f, eyeState{Work: 100, Counting: counting}, 4*time.Second)
+		if s, _ := f.load(); s.work != want {
+			t.Errorf("counting %v: work = %d, want %d", counting, s.work, want)
+		}
+	}
+}
+
+// Меню охраны без срока (выход не удался): действие есть, срока нет.
+func TestGuardNoDeadline(t *testing.T) {
+	f := testFiles(t, false)
+	f.edit(func(s *settings) { s.NeugierGuard.Enabled = true })
+	b, _ := json.Marshal(guardState{At: f.now().UnixMilli(), Armed: true, Auth: true})
+	os.WriteFile(f.guardState, b, 0o644)
+	s, _ := f.load()
+	if a, ok := s.top(); !ok || a.what != "type the password" || !a.deadline.IsZero() {
+		t.Fatalf("action = %+v", a)
+	}
+}
+
+// Отступ снизу — не больше места в терминале: верх окна не срезается.
+func TestLowTerminal(t *testing.T) {
+	m := newModel(testFiles(t, false))
+	mm, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	if got := lipgloss.Height(mm.(model).View().Content); got > 12 {
+		t.Fatalf("%d lines in 12", got)
 	}
 }

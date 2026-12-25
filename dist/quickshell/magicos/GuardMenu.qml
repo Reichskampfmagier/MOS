@@ -8,13 +8,14 @@
 //
 //   - Верхняя линия рамки — отсчёт: выгорает справа налево, мигает (идёт
 //     процесс), в последние 10 секунд — чаще. Справа на ней — сколько
-//     осталось.
+//     осталось. Срока нет (охрана ждёт пароль сколько нужно) — линия серая.
 //   - Поле пароля — звёздочка на каждый знак.
 //   - Справа — ячейки: раскладка (не первая — оранжевый ▲), Caps Lock
 //     (включён — оранжевый ▲), сколько попыток осталось (после неверной —
 //     коралловым).
 //   - Состояния вместо поля: ◌ checking, ! wrong password, ● away … (снята,
-//     линия зелёная), ! time out · logging out.
+//     линия зелёная), ! time out · logging out, ! и причина, почему пароль
+//     нужен ещё раз (logout failed).
 //
 // Линии рамки — линиями, а не знаками: знаки рамки в Qt не смыкаются между
 // строками, как в терминале.
@@ -23,18 +24,22 @@ import QtQuick
 Rectangle {
 	id: m
 
-	property real fraction: 1   // сколько времени осталось, доля
-	property int secondsLeft: 0
-	property string phase: ""   // "", checking, wrong, passed, timeout, denied
-	property int count: 0       // сколько знаков набрано
-	property string layout: ""  // раскладка, коротко: US, RU
-	property bool layoutOk: true
-	property bool caps: false
-	property int triesLeft: 2
-	property int tries: 2
-	property int away: 0        // минут не было за ПК (для passed)
-	property real now: 0        // мс: мигание
-	property real picked: 0     // мс: когда открыли (место ввода сразу гаснет)
+	property var guard: null // охрана (NeugierGuard.qml): меню грузится отдельно от неё
+
+	readonly property bool timed: guard ? guard.timed : false // срок идёт
+	readonly property real fraction: guard ? guard.left / (guard.authFor * 1000) : 1 // сколько времени осталось, доля
+	readonly property int secondsLeft: guard ? Math.ceil(guard.left / 1000) : 0
+	readonly property string phase: guard ? guard.phase : "" // "", checking, wrong, again, passed, timeout, denied
+	readonly property string reason: guard ? guard.reason : "" // для again
+	readonly property int count: guard ? guard.typed.length : 0 // сколько знаков набрано
+	readonly property string layout: guard ? guard.layoutShort(guard.layoutName) : "" // раскладка, коротко: US, RU
+	readonly property bool layoutOk: guard ? guard.layoutIndex === 0 : true
+	readonly property bool caps: guard ? guard.caps : false
+	readonly property int triesLeft: guard ? guard.triesLeft : 2
+	readonly property int tries: guard ? guard.tries : 2
+	readonly property int away: guard ? Math.round((now - guard.armedAt) / 60000) : 0 // минут не было за ПК (для passed)
+	readonly property real now: guard ? guard.now : 0 // мс: мигание
+	readonly property real picked: guard ? guard.picked : 0 // мс: когда открыли (место ввода сразу гаснет)
 
 	readonly property int cols: 76
 	readonly property int maxStars: 32 // больше — не показываем, чтобы не наехать на ячейки
@@ -57,7 +62,7 @@ Rectangle {
 
 	// --- Что показать. ---
 
-	readonly property bool typing: phase === "" || phase === "wrong"
+	readonly property bool typing: phase === "" || phase === "wrong" || phase === "again"
 	readonly property bool over: phase === "timeout" || phase === "denied"
 
 	// Место ввода коротко гаснет раз в секунду и сразу при открытии.
@@ -78,6 +83,8 @@ Rectangle {
 			return seg(Theme.glyphActive + " disarmed", Theme.active)
 		if (over)
 			return seg(Theme.glyphError + " 0 s", Theme.error)
+		if (!timed)
+			return seg("no limit", Theme.gray1)
 		return seg(Theme.glyphProgress + " " + secondsLeft + " s", Theme.progress)
 	}
 
@@ -97,6 +104,10 @@ Rectangle {
 		case "wrong":
 			if (count === 0)
 				return [seg(Theme.glyphError + " wrong password", Theme.error)]
+			break
+		case "again":
+			if (count === 0)
+				return [seg(Theme.glyphError + " " + reason, Theme.error)]
 		}
 		return [seg(Theme.glyphSecret.repeat(Math.min(count, maxStars)), Theme.gray3), seg(caretOn ? Theme.glyphCaret : " ", Theme.gray3)]
 	}
@@ -133,7 +144,7 @@ Rectangle {
 		width: frame.width * Math.min(Math.max(m.over ? 0 : m.fraction, 0), 1)
 		height: m.bw
 		color: m.lineColor
-		visible: m.lineOn
+		visible: m.lineOn && (m.timed || m.phase === "passed")
 	}
 
 	// Вертикальные линии между полем и ячейками справа.

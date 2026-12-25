@@ -1,6 +1,6 @@
 // Закрыть окно щелчком: пока зажаты ctrl+win+q, вокруг указателя мигает
-// красный прицел — квадрат, от которого остались только углы; щелчок по
-// окну закрывает его.
+// красный прицел — квадрат, от которого остались только углы, — и рамка у
+// окна, которое закроет щелчок.
 //
 // ctrl+win+q в sway — не команда, а сигнал (nop magicos-killmode open):
 // окно прицела слышит его по событиям sway и накрывает все экраны.
@@ -10,7 +10,15 @@
 //
 // Окно под указателем ищется в дереве sway: видимые окна, у которых
 // прямоугольник содержит точку щелчка; сверху — полноэкранное, потом
-// плавающие (последнее — верхнее), потом обычные.
+// плавающие (последнее — верхнее), потом обычные. Дерево читается, пока
+// прицел открыт, несколько раз в секунду — по нему рисуется рамка — и ещё
+// раз на сам щелчок: окна успели сдвинуться, и под указателем уже другое —
+// закрывать нельзя, рамка переходит на него.
+//
+// Компактного терминала (win+shift+enter) и других окон-слоёв в дереве нет.
+// Но пока такое окно держит клавиатуру, в дереве нет и окна в фокусе: по
+// этому его видно, и на его экране щелчок ничего не закрывает — иначе
+// закрылось бы то, что под ним.
 //
 // Окно kitty, если оно у своего процесса одно, закрывается сигналом
 // SIGTERM процессу: так kitty не спрашивает, закрывать ли окно с
@@ -28,18 +36,63 @@ Scope {
 	property bool open: false
 	property string keyScreen: "" // экран, окно которого держит клавиатуру
 	property bool lit: true       // фаза мигания: горит
+	property bool held: false     // сочетание ещё зажато
+	property bool layered: false  // на экране keyScreen сверху окно-слой с клавиатурой
 
+	property var root: null       // дерево окон sway
+	property real px: -1          // указатель в пространстве sway; меньше нуля — ещё не двигался
+	property real py: -1
+	property string pScreen: ""   // и экран, на котором он
+	property bool clicked: false  // щелчок ждёт свежего дерева
+
+	// under — окно под указателем: то, что закроет щелчок.
+	readonly property var under: open && root && px >= 0 && !(layered && pScreen === keyScreen) ? target(root, px, py) : null
+
+	// Прицел открывается, когда прочитано дерево: пока он не забрал
+	// клавиатуру, видно, у кого она была.
 	function show() {
 		if (open)
 			return
 		const m = I3.focusedMonitor
 		keyScreen = m ? m.name : ""
-		lit = true
-		open = true
+		held = true
+		clicked = false
+		px = py = -1
+		tree.running = true
 	}
 
 	function hide() {
-		open = false
+		held = open = clicked = false
+	}
+
+	function loaded(t) {
+		if (held && !open) {
+			layered = !hasFocus(t)
+			lit = true
+			open = true
+		}
+		const aimed = under
+		root = t
+		if (clicked) {
+			clicked = false
+			if (under && aimed && under.id === aimed.id)
+				close(under)
+		}
+	}
+
+	function hasFocus(node) {
+		return node.focused || (node.nodes || []).concat(node.floating_nodes || []).some(hasFocus)
+	}
+
+	function moveTo(screen, x, y) {
+		pScreen = screen.name
+		px = screen.x + x
+		py = screen.y + y
+	}
+
+	function click() {
+		clicked = true
+		tree.running = true
 	}
 
 	// Требует внимания — горит и гаснет каждую четверть секунды, резко.
@@ -47,17 +100,10 @@ Scope {
 		interval: Theme.alertHalf
 		repeat: true
 		running: kill.open
-		onTriggered: kill.lit = !kill.lit
-	}
-
-	// Щелчок в точке (x, y) всего пространства sway: дерево читается
-	// заново — окна могли сдвинуться.
-	property real clickX: 0
-	property real clickY: 0
-	function clickAt(x, y) {
-		clickX = x
-		clickY = y
-		tree.running = true
+		onTriggered: {
+			kill.lit = !kill.lit
+			tree.running = true
+		}
 	}
 
 	// target — окно под точкой: [полноэкранное, плавающие, обычные];
@@ -88,7 +134,7 @@ Scope {
 		}
 		walk(root, false)
 		const t = full[0] || floating[floating.length - 1] || tiled[0] || null
-		return t ? { id: t.id, pid: t.pid || 0, alone: t.pid > 0 && pids[t.pid] === 1 } : null
+		return t ? { id: t.id, pid: t.pid || 0, alone: t.pid > 0 && pids[t.pid] === 1, rect: t.rect } : null
 	}
 
 	// close — окно kitty, одно у процесса, — сигналом, иначе командой sway.
@@ -118,9 +164,7 @@ Scope {
 		stdout: StdioCollector {
 			onStreamFinished: {
 				try {
-					const t = kill.target(JSON.parse(text), kill.clickX, kill.clickY)
-					if (t)
-						kill.close(t)
+					kill.loaded(JSON.parse(text))
 				} catch (e) {
 					console.warn("get_tree:", e)
 				}
@@ -179,7 +223,24 @@ Scope {
 				anchors.fill: parent
 				hoverEnabled: true
 				acceptedButtons: Qt.LeftButton
-				onPressed: m => kill.clickAt(win.modelData.x + m.x, win.modelData.y + m.y)
+				onPositionChanged: m => kill.moveTo(win.modelData, m.x, m.y)
+				onEntered: kill.moveTo(win.modelData, mouseX, mouseY)
+				onPressed: m => {
+					kill.moveTo(win.modelData, m.x, m.y)
+					kill.click()
+				}
+			}
+
+			// Рамка окна, которое закроется: мигает вместе с прицелом.
+			Rectangle {
+				visible: kill.under !== null && kill.lit
+				x: visible ? kill.under.rect.x - win.modelData.x : 0
+				y: visible ? kill.under.rect.y - win.modelData.y : 0
+				width: visible ? kill.under.rect.width : 0
+				height: visible ? kill.under.rect.height : 0
+				color: "transparent"
+				border.color: Theme.alert
+				border.width: 2
 			}
 
 			// Прицел: квадрат с серединой в указателе, видны только углы.

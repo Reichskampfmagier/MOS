@@ -22,35 +22,57 @@ Singleton {
 	property int bed: 23 * 60
 	property int wake: 7 * 60
 
+	// Файла нет — настройки по умолчанию. Файл испорчен или не читается —
+	// остаются последние верные: опечатка не должна выключать помощников.
 	FileView {
+		id: confFile
 		path: Quickshell.env("HOME") + "/.config/magicos/intrusive.json"
 		watchChanges: true
-		printErrors: false // файла нет — настройки по умолчанию
+		printErrors: false
+		blockLoading: true
 		onFileChanged: reload()
-		onLoaded: {
-			try {
-				conf.data = JSON.parse(text())
-			} catch (e) {
+		onLoaded: conf.readConf(text())
+		onLoadFailed: error => {
+			if (error === FileViewError.FileNotFound)
 				conf.data = ({})
-			}
 		}
-		onLoadFailed: conf.data = ({})
+	}
+
+	function readConf(text) {
+		try {
+			const d = JSON.parse(text)
+			if (d && typeof d === "object")
+				data = d
+		} catch (e) {
+			console.warn("intrusive.json:", e)
+		}
 	}
 
 	FileView {
+		id: clockFile
 		path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/magicos/clock.json"
 		watchChanges: true
 		printErrors: false
+		blockLoading: true
 		onFileChanged: reload()
-		onLoaded: {
-			try {
-				const s = JSON.parse(text()).Sleep
-				if (s) {
-					conf.bed = s.Bed
-					conf.wake = s.Wake
-				}
-			} catch (e) {
+		onLoaded: conf.readClock(text())
+	}
+
+	function readClock(text) {
+		try {
+			const s = JSON.parse(text).Sleep
+			if (s) {
+				bed = s.Bed
+				wake = s.Wake
 			}
+		} catch (e) {
 		}
+	}
+
+	// Оба файла — сразу при запуске, до первого шага помощников: иначе они
+	// начинали бы с настроек по умолчанию.
+	Component.onCompleted: {
+		readConf(confFile.text() || "{}")
+		readClock(clockFile.text())
 	}
 }

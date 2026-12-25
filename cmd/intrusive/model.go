@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/clock"
 	"magicos/internal/theme"
 )
 
@@ -24,12 +25,22 @@ type (
 		g   gammaSetter
 		err error
 	}
+	sleepMsg struct { // время сна из clock
+		x   clock.Sleep
+		err error
+	}
+	bedMsg struct { // новое время отхода ко сну записано
+		x   clock.Sleep
+		err error
+	}
 )
 
 type model struct {
-	b    backend
-	snap snapshot
-	err  string // последнее действие не удалось; "" — всё хорошо
+	b     backend
+	snap  snapshot
+	sleep clock.Sleep // время сна из clock: приходит отдельно, sleepMsg
+	known bool        // и уже пришло: до этого в sleep — по умолчанию
+	err   string      // последнее действие не удалось; "" — всё хорошо
 
 	tab    helper
 	cursor int
@@ -44,6 +55,7 @@ type model struct {
 	releases bool // терминал сообщает об отпускании клавиш
 
 	width   int
+	height  int
 	st      theme.Styles
 	now     time.Time
 	ticking bool // идёт таймер мигания
@@ -51,7 +63,7 @@ type model struct {
 }
 
 func newModel(b backend) model {
-	m := model{b: b, st: theme.New(), now: time.Now()}
+	m := model{b: b, st: theme.New(), now: time.Now(), sleep: clock.DefaultSleep}
 	m.reload()
 	return m
 }
@@ -59,15 +71,24 @@ func newModel(b backend) model {
 // reload перечитывает состояние; ошибка — в линию вкладок.
 func (m *model) reload() {
 	s, err := m.b.load()
+	s.bed, s.wake = int(m.sleep.Bed), int(m.sleep.Wake)
 	m.snap = s
 	if err != nil {
 		m.err = err.Error()
 	}
 }
 
+// askSleep — узнать время сна у clock, в фоне: clockd может зависнуть.
+func (m model) askSleep() tea.Cmd {
+	b := m.b
+	return func() tea.Msg { x, err := b.sleep(); return sleepMsg{x, err} }
+}
+
 func poll() tea.Cmd { return tea.Tick(PollEvery, func(time.Time) tea.Msg { return pollMsg{} }) }
 
-func (m model) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, poll(), m.tick()) }
+func (m model) Init() tea.Cmd {
+	return tea.Batch(tea.RequestBackgroundColor, poll(), m.askSleep(), m.tick())
+}
 
 // animating — нужен ли таймер мигания: что-то требует действия (красное
 // мигает) или правится промежуток (мигает блок цифр).
@@ -86,7 +107,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()
 	case pulseMsg:
@@ -95,6 +116,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reload()
 		m.now = time.Now()
 		return m, tea.Batch(poll(), m.tick(), m.syncPreview(true))
+	case sleepMsg:
+		if msg.err != nil {
+			m.err = msg.err.Error()
+		} else {
+			m.setSleep(msg.x)
+		}
+		b := m.askSleep() // следующий — только после ответа на этот
+		return m, tea.Batch(m.tick(), tea.Tick(PollEvery, func(time.Time) tea.Msg { return b() }))
+	case bedMsg:
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			return m, m.tick()
+		}
+		m.setSleep(msg.x)
+		if m.field != nil && m.field.row == rBed {
+			m.field = nil
+		}
 	case tea.KeyReleaseMsg:
 		if m.help && m.releases && theme.Key(tea.KeyPressMsg(msg)) == "h" {
 			m.help = false
@@ -167,6 +205,11 @@ func (m model) row() (rowID, bool) {
 	return rows[m.cursor], true
 }
 
+func (m *model) setSleep(x clock.Sleep) {
+	m.sleep, m.known = x, true
+	m.snap.bed, m.snap.wake = int(x.Bed), int(x.Wake)
+}
+
 func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := theme.Key(msg)
 	if k == "ctrl+c" {
@@ -215,8 +258,7 @@ func (m *model) setTab(h helper) {
 func (m model) act() (tea.Model, tea.Cmd) {
 	c := m.snap.conf
 	if m.cursor == cursorNextday {
-		c.Nextday = !c.Nextday
-		return m.save(c)
+		return m.edit(func(s *settings) { s.Nextday = !c.Nextday })
 	}
 	r, ok := m.row()
 	if !ok {
@@ -224,20 +266,18 @@ func (m model) act() (tea.Model, tea.Cmd) {
 	}
 	switch r {
 	case rEnabled:
-		c.setEnabled(m.tab, !c.enabled(m.tab))
+		return m.edit(func(s *settings) { s.setEnabled(m.tab, !c.enabled(m.tab)) })
 	case rCancel:
-		c.SleepSaver.LockLogout = !c.SleepSaver.LockLogout
+		return m.edit(func(s *settings) { s.SleepSaver.LockLogout = !c.SleepSaver.LockLogout })
 	case rSilent:
-		c.NeugierGuard.Silent = !c.NeugierGuard.Silent
-	default:
-		m.field = newField(r, values(r, m.snap))
-		return m, nil
+		return m.edit(func(s *settings) { s.NeugierGuard.Silent = !c.NeugierGuard.Silent })
 	}
-	return m.save(c)
+	m.field = newField(r, values(r, m.snap))
+	return m, nil
 }
 
-func (m model) save(c settings) (tea.Model, tea.Cmd) {
-	if err := m.b.save(c); err != nil {
+func (m model) edit(change func(*settings)) (tea.Model, tea.Cmd) {
+	if err := m.b.edit(change); err != nil {
 		m.err = err.Error()
 		return m, nil
 	}
@@ -264,22 +304,27 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 	case "+", "=", "shift+=", "plus", "equal":
 		f.setSign(false)
 	case "enter", "f":
+		night := (m.snap.wake - m.snap.bed + 24*60) % (24 * 60) * 60
 		c := m.snap.conf
-		bed, err := apply(f.row, f.v, &c)
-		if err == nil && bed >= 0 {
-			err = m.b.setBed(bed) // время отхода ко сну хранит clock
-			if err == nil {
-				m.field, m.err = nil, ""
-				m.reload()
-				return m, nil
-			}
+		bed, err := apply(f.row, f.v, &c, night)
+		if err == nil && bed == m.snap.wake {
+			err = errSameAsUp
+		}
+		if err == nil && bed >= 0 && !m.known {
+			err = errClock // записали бы вместе с чужим временем подъёма
 		}
 		if err != nil {
 			m.err = err.Error()
 			return m, nil
 		}
-		m.field, m.err = nil, ""
-		return m.save(c)
+		m.err = ""
+		if bed >= 0 { // время отхода ко сну хранит clock; поле закроет bedMsg
+			b, x := m.b, m.sleep
+			x.Bed = int32(bed)
+			return m, func() tea.Msg { return bedMsg{x, b.setBed(x)} }
+		}
+		m.field = nil
+		return m.edit(func(s *settings) { apply(f.row, f.v, s, night) })
 	default:
 		if len(k) == 1 && k[0] >= '0' && k[0] <= '9' {
 			f.digit(int(k[0] - '0'))
@@ -320,7 +365,7 @@ func (m model) View() tea.View {
 	if !m.quit {
 		v = tea.NewView(render(screen{
 			st: m.st, now: m.now, snap: m.snap, err: m.err, tab: m.tab, cursor: m.cursor,
-			field: m.field, width: m.width, hints: m.hints(), help: m.help,
+			field: m.field, width: m.width, height: m.height, hints: m.hints(), help: m.help,
 		}))
 	}
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке

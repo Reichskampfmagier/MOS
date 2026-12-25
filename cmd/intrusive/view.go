@@ -21,7 +21,7 @@ import (
 //	  intrusive helper
 //	  services:           ● all running
 //	  required action:    eye-saver · take a break
-//	  nextday protection   off   on
+//	  nextday protection   off   on   soon
 //	─ ¹eye-saver ─ ²sleep-saver ─ ³neugier-guard ───────────────────
 //	› enabled              off   on
 //	  first warning        00h 45m   now 12:04
@@ -63,6 +63,7 @@ type screen struct {
 	cursor int
 	field  *field
 	width  int // 0 — неизвестна
+	height int // тоже
 	hints  []theme.KeyHint
 	help   bool // h зажата
 }
@@ -87,7 +88,7 @@ func render(sc screen) string {
 		strings.Repeat(" ", labelIn) + fg(st.Gray[3]).Render("intrusive helper"),
 		reading("services:", servicesValue(st, sc.snap)),
 		reading("required action:", actionValue(st, sc.snap, sc.now)),
-		toggleRow(st, "nextday protection", sc.snap.conf.Nextday, sc.cursor == cursorNextday, w),
+		toggleRow(st, "nextday protection", sc.snap.conf.Nextday, sc.cursor == cursorNextday, w, "soon"), // пока ничего не делает
 	} {
 		add(l)
 	}
@@ -138,7 +139,7 @@ func render(sc screen) string {
 		hints = label.Render(bar)
 	}
 	add(strings.Repeat(" ", labelIn) + hints)
-	return strings.Join(out, "\n") + theme.Gap()
+	return strings.Join(out, "\n") + theme.GapIn(sc.height, len(out))
 }
 
 // pad дополняет r пробелами (или обрезает) до ширины n.
@@ -205,11 +206,14 @@ func cursorBg(st theme.Styles, selected bool) (bg lipgloss.Style, cur string, te
 
 // toggleRow — настройка «выключено │ включено»: подпись и две кнопки, у
 // текущего положения яркий фон (theme.Button). Строка под курсором — с
-// курсором › и тусклой подложкой во всю ширину w.
-func toggleRow(st theme.Styles, name string, on, selected bool, w int) string {
+// курсором › и тусклой подложкой во всю ширину w. note — тускло после кнопок.
+func toggleRow(st theme.Styles, name string, on, selected bool, w int, note string) string {
 	bg, cur, text := cursorBg(st, selected)
 	r := bg.Foreground(st.Gray[3]).Render(cur+" ") + text.Render(pad(name, valCol-labelIn))
 	r += st.Button(theme.Off, "off", !on) + bg.Render(" ") + st.Button(theme.Active, "on", on)
+	if note != "" {
+		r += bg.Foreground(st.Gray[0]).Render("  " + note)
+	}
 	return r + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(r), 0)))
 }
 
@@ -219,11 +223,11 @@ func toggleRow(st theme.Styles, name string, on, selected bool, w int) string {
 func settingRow(st theme.Styles, sc screen, r rowID, selected bool, w int) string {
 	switch r {
 	case rEnabled:
-		return toggleRow(st, rowNames[r], sc.snap.conf.enabled(sc.tab), selected, w)
+		return toggleRow(st, rowNames[r], sc.snap.conf.enabled(sc.tab), selected, w, "")
 	case rCancel:
-		return toggleRow(st, rowNames[r], !sc.snap.conf.SleepSaver.LockLogout, selected, w)
+		return toggleRow(st, rowNames[r], !sc.snap.conf.SleepSaver.LockLogout, selected, w, "")
 	case rSilent:
-		return toggleRow(st, rowNames[r], sc.snap.conf.NeugierGuard.Silent, selected, w)
+		return toggleRow(st, rowNames[r], sc.snap.conf.NeugierGuard.Silent, selected, w, "")
 	}
 	bg, cur, text := cursorBg(st, selected)
 	cells, tail := layout(r)

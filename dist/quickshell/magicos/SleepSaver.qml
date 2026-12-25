@@ -11,6 +11,8 @@
 //
 // Обе — до подъёма (Intrusive.wake).
 //
+// Помощник выключен — только проверяет время раз в 5 секунд.
+//
 // Night light — ужелтение экрана, его делает wlsunset (протокол гаммы
 // Wayland): от start до full температура плавно опускается до temp, к day
 // плавно возвращается к обычной (за то же время, что и вечером). start и
@@ -25,7 +27,7 @@
 // запускается снова.
 //
 // Forced powermenu — с bed time + powermenuAt (может быть и до bed time)
-// до подъёма: принудительное меню powermenu (powermenu --forced) в окне
+// до подъёма (дольше сна — не бывает): принудительное меню powermenu (powermenu --forced) в окне
 // kitty panel — поверх всех окон, даже полноэкранных, в левом верхнем
 // углу экрана. Клавиатура — у того окна, по которому щёлкнули. В меню
 // только logout, reboot и poweroff, сразу. Меню закрыли (q, Esc) — оно
@@ -44,12 +46,14 @@
 // выход (powermenu --logout). Простой считается с появления меню (монитор
 // простоя включается вместе с ним), видео его не накапливает.
 //
-// Состояние для intrusive — $XDG_RUNTIME_DIR/magicos-sleep-saver.json, раз
-// в секунду.
+// Состояние для intrusive — $XDG_RUNTIME_DIR/magicos-sleep-saver.json, при
+// каждой перемене и раз в 5 секунд («я жив»). Число закрытий меню берётся
+// из него и после перезапуска quickshell.
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Quickshell.I3
 
 Scope {
 	id: sleep
@@ -89,24 +93,28 @@ Scope {
 	// mod — остаток от деления на сутки (в минутах), всегда неотрицательный.
 	function mod(m) { return ((m % 1440) + 1440) % 1440 }
 
-	// within — момент t внутри отрезка суток [from, to) (минуты от полуночи;
-	// отрезок может переходить через полночь).
-	function within(t, from, to) { return mod(t - from) < mod(to - from) }
+	// night — момент t внутри ночи: от времени отхода ко сну, сдвинутого на
+	// shift, до подъёма (минуты от полуночи). Сдвиг дальше подъёма — ночи нет.
+	function night(t, shift) {
+		const left = mod(Intrusive.wake - t) || 1440 // до ближайшего подъёма
+		return left <= mod(Intrusive.wake - Intrusive.bed) - shift
+	}
 
 	function step() {
 		const d = new Date()
 		const t = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60
-		warning = enabled && within(t, Intrusive.bed - warnBefore / 60, Intrusive.wake)
-		alarm = enabled && within(t, Intrusive.bed, Intrusive.wake)
-		forced = enabled && within(t, Intrusive.bed + powermenuAt / 60, Intrusive.wake)
+		warning = enabled && night(t, -warnBefore / 60)
+		alarm = enabled && night(t, 0)
+		forced = enabled && night(t, powermenuAt / 60)
 		syncMenu()
 		readPreview()
-		save()
+		if (Math.abs(Date.now() - savedAt) >= 5000)
+			save()
 	}
 
 	Timer {
-		interval: 1000
-		running: true
+		interval: sleep.enabled || sleep.previewTemp > 0 ? 1000 : 5000
+		running: sleep.ready
 		repeat: true
 		triggeredOnStart: true
 		onTriggered: sleep.step()
@@ -152,33 +160,22 @@ Scope {
 	property real notBefore: 0  // упало — открыть снова не раньше, мс
 
 	// Монитор в фокусе: kitty panel выбирает монитор только при создании,
-	// поэтому имя берём у sway и при смене монитора открываем меню заново.
+	// поэтому при смене монитора меню открываем заново.
 	property string focusOut: ""
 	property bool moving: false // меню перезапускается на другой монитор
 
-	Process {
-		id: focusProc
-		command: ["swaymsg", "-r", "-t", "get_outputs"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				try {
-					const f = JSON.parse(text).find(o => o.focused)
-					if (f && f.name !== sleep.focusOut) {
-						sleep.focusOut = f.name
-						if (menu.running) {
-							sleep.moving = true
-							menu.running = false
-						}
-					}
-				} catch (e) {
-				}
-			}
+	readonly property string focusNow: I3.focusedMonitor ? I3.focusedMonitor.name : ""
+	onFocusNowChanged: {
+		if (focusNow === "")
+			return // мониторов нет — прежний
+		focusOut = focusNow
+		if (menu.running) {
+			moving = true
+			menu.running = false
 		}
 	}
 
 	function syncMenu() {
-		if (forced && !focusProc.running)
-			focusProc.running = true
 		if (!forced) {
 			closes = 0
 			menu.running = false
@@ -295,6 +292,17 @@ Scope {
 		id: sunset
 		command: sleep.nightCommand
 		running: false
+		onExited: {
+			// Упал сам, а не мы остановили, — поднять, но не в цикле.
+			if (sleep.nightKey !== "" && !nightStartTimer.running)
+				nightRetry.restart()
+		}
+	}
+
+	Timer {
+		id: nightRetry
+		interval: 10000
+		onTriggered: if (!nightStartTimer.running) sunset.running = sleep.nightKey !== ""
 	}
 
 	Timer {
@@ -303,20 +311,30 @@ Scope {
 		onTriggered: sunset.running = sleep.nightKey !== ""
 	}
 
-	Component.onCompleted: restartNight()
-
-	// --- Состояние для intrusive. ---
+	// --- Состояние: для intrusive и для себя после перезапуска. ---
 
 	FileView {
 		id: stateFile
 		path: Quickshell.env("XDG_RUNTIME_DIR") + "/magicos-sleep-saver.json"
 		printErrors: false
+		blockLoading: true
 		atomicWrites: true
 	}
 
+	property real savedAt: 0
+	property bool ready: false // прежнее состояние прочитано
+	readonly property string session: Quickshell.env("SWAYSOCK") || "" // чьё: у каждого входа свой адрес sway
+
+	readonly property string saveKey: [enabled, warning, alarm, forced, closes, nightOn, sunset.running].join()
+	onSaveKeyChanged: save()
+
 	function save() {
+		if (!ready)
+			return
+		savedAt = Date.now()
 		stateFile.setText(JSON.stringify({
-			at: Date.now(),
+			at: savedAt,
+			session: session,
 			enabled: enabled,
 			warning: warning,
 			alarm: alarm,
@@ -325,5 +343,19 @@ Scope {
 			night: nightOn,
 			nightRunning: sunset.running
 		}))
+	}
+
+	// Меню закрыли, а quickshell перезапустился той же ночью: закрытия
+	// помнятся — иначе меню открывалось бы ещё два раза.
+	Component.onCompleted: {
+		try {
+			const s = JSON.parse(stateFile.text())
+			if (s.session === session && s.forced && Date.now() - s.at < 12 * 3600 * 1000)
+				closes = s.menuCloses || 0
+		} catch (e) {
+		}
+		ready = true
+		step()
+		restartNight()
 	}
 }

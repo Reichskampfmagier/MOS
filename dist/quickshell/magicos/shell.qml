@@ -1,7 +1,8 @@
 // Графический слой MagicOS на quickshell: один процесс на весь сеанс
 // (служба magicos-shell): круговое меню раскладок и помощники intrusive —
 // перерывы eye-saver (рамка и блокировка экрана), sleep-saver (рамка,
-// ужелтение экрана, принудительное меню выключения) и охрана neugier-guard;
+// ужелтение экрана, принудительное меню выключения) и охрана neugier-guard
+// (рамка и невидимые окна, которые забирают ввод);
 // закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a).
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
@@ -17,9 +18,11 @@ ShellRoot {
 	LayoutMenu {}
 	KillMode {}
 	ArkanStatus {}
-	EyeSaver { id: eye; guarded: guard.armed }
-	SleepSaver { guarded: guard.armed }
-	NeugierGuard { id: guard }
+	RecordSign {}
+	EyeSaver { id: eyeSaver; guarded: neugierGuard.armed; secure: screenLock.secure }
+	SleepSaver { guarded: neugierGuard.armed }
+	NeugierGuard { id: neugierGuard; covered: eyeSaver.locked; secure: screenLock.secure }
+	ScreenLock { id: screenLock; eye: eyeSaver; guard: neugierGuard }
 
 	// win+q — общая клавиша intrusive: охрана взведена — авторизация,
 	// иначе перерыв eye-saver.
@@ -27,12 +30,12 @@ ShellRoot {
 		target: "intrusive"
 		function winq(): void {
 			console.info("win+q")
-			if (!guard.auth())
-				eye.lock()
+			if (!neugierGuard.auth())
+				eyeSaver.lock()
 		}
 		function arm(): void {
 			console.info("win+alt+q")
-			guard.armNow()
+			neugierGuard.armNow()
 		}
 	}
 }

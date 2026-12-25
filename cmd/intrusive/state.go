@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 
 	"magicos/internal/clock"
+	"magicos/internal/safefile"
 	"magicos/internal/wl"
 )
 
@@ -30,15 +32,15 @@ var helperNames = [nHelpers]string{"eye-saver", "sleep-saver", "neugier-guard"}
 var priority = [nHelpers]int{neugierGuard: 3, eyeSaver: 2, sleepSaver: 1}
 
 // Файлы. Настройки пишет intrusive, читает графический слой (Intrusive.qml);
-// состояние помощников он пишет раз в секунду. Время отхода
-// ко сну хранит clock (служба clockd): оно общее.
+// состояние помощников он пишет при каждой перемене и раз в 5 секунд («я
+// жив»). Время отхода ко сну хранит clock (служба clockd): оно общее.
 const (
 	ConfFile   = ".config/magicos/intrusive.json" // от домашней папки
 	EyeState   = "magicos-eye-saver.json"         // в $XDG_RUNTIME_DIR
 	SleepState = "magicos-sleep-saver.json"       // в $XDG_RUNTIME_DIR
 	GuardState = "magicos-neugier-guard.json"     // в $XDG_RUNTIME_DIR
 	Preview    = "magicos-night-preview.json"     // в $XDG_RUNTIME_DIR: предпросмотр температуры
-	StaleTime  = 3 * time.Second                  // запись старше — помощник не работает
+	StaleTime  = 12 * time.Second                 // запись старше — помощник не работает
 )
 
 // settings — настройки из ConfFile. Время — в секундах.
@@ -129,6 +131,7 @@ func (s *settings) setEnabled(h helper, on bool) {
 type eyeState struct {
 	At        int64 `json:"at"` // когда записано, мс от эпохи
 	Work      int   `json:"work"`
+	Counting  bool  `json:"counting"` // отсчёт идёт: после записи набежало ещё
 	WarnAfter int   `json:"warnAfter"`
 	Warning   bool  `json:"warning"`
 	Locked    bool  `json:"locked"`
@@ -149,7 +152,7 @@ type guardState struct {
 	Armed    bool  `json:"armed"`    // охрана взведена: красная рамка
 	Waiting  bool  `json:"waiting"`  // за ПК сели: ждём win+q (меню авторизации)
 	Auth     bool  `json:"auth"`     // открыто меню авторизации: ждём пароль
-	Deadline int64 `json:"deadline"` // до какого момента, мс от эпохи
+	Deadline int64 `json:"deadline"` // до какого момента, мс от эпохи; 0 — без срока
 }
 
 // action — что помощник требует сделать прямо сейчас.
@@ -172,10 +175,11 @@ type snapshot struct {
 
 // backend — то, через что утилита узнаёт и меняет состояние.
 type backend interface {
-	load() (snapshot, error)
-	save(settings) error
-	setBed(min int) error   // время отхода ко сну — в clock
-	preview(temp int) error // предпросмотр температуры; 0 — убрать
+	load() (snapshot, error)     // без времени сна
+	edit(func(*settings)) error  // поправить настройки в файле
+	sleep() (clock.Sleep, error) // время сна из clock; ждёт не дольше clockWait
+	setBed(clock.Sleep) error    // записать его в clock; тоже
+	preview(temp int) error      // предпросмотр температуры; 0 — убрать
 	openGamma() (gammaSetter, error)
 }
 
@@ -232,6 +236,7 @@ func (b *busClock) SetSleep(x clock.Sleep) error {
 type files struct {
 	conf, state, sleepState, guardState, previewFile string
 	clock                                            sleepClock
+	clockBusy                                        chan struct{} // место на один вызов clock
 	now                                              func() time.Time
 	demo                                             bool
 	demoUntil                                        time.Time
@@ -248,7 +253,8 @@ func newFiles(demo bool) (*files, error) {
 	}
 	return &files{
 		conf: filepath.Join(home, ConfFile), state: filepath.Join(run, EyeState),
-		sleepState: filepath.Join(run, SleepState), guardState: filepath.Join(run, GuardState), previewFile: filepath.Join(run, Preview), clock: &busClock{},
+		sleepState: filepath.Join(run, SleepState), guardState: filepath.Join(run, GuardState), previewFile: filepath.Join(run, Preview),
+		clock: &busClock{}, clockBusy: make(chan struct{}, 1),
 		now: time.Now, demo: demo, demoUntil: time.Now().Add(30 * time.Second),
 	}, nil
 }
@@ -256,27 +262,28 @@ func newFiles(demo bool) (*files, error) {
 // readConf — настройки; файла нет — по умолчанию. Чего нет в файле —
 // тоже по умолчанию.
 func readConf(path string) (settings, error) {
-	s := defaults()
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return defaults(), err
+	}
+	return parseConf(b)
+}
+
+// parseConf — настройки из содержимого файла (пусто — файла нет).
+func parseConf(b []byte) (settings, error) {
+	s := defaults()
+	if len(b) == 0 {
 		return s, nil
 	}
-	if err != nil {
-		return s, err
+	if err := json.Unmarshal(b, &s); err != nil {
+		return s, fmt.Errorf("intrusive.json: %w", err)
 	}
-	return s, json.Unmarshal(b, &s)
+	return s, nil
 }
 
 func (f *files) load() (snapshot, error) {
 	conf, err := readConf(f.conf)
 	s := snapshot{conf: conf, work: -1}
-
-	x, cerr := f.clock.Sleep()
-	if cerr != nil {
-		x = clock.DefaultSleep
-		err = errors.Join(err, cerr)
-	}
-	s.bed, s.wake = int(x.Bed), int(x.Wake)
 
 	// fresh читает состояние помощника в v; false — файла нет или он старый
 	// (помощник не работает).
@@ -299,11 +306,11 @@ func (f *files) load() (snapshot, error) {
 		s.running[neugierGuard] = true
 		if conf.NeugierGuard.Enabled && gs.Armed {
 			a := action{who: neugierGuard, what: "press win+q"} // снять охрану
-			if gs.Waiting {
-				a.deadline = time.UnixMilli(gs.Deadline) // не успели — выход
-			}
 			if gs.Auth {
-				a.what, a.deadline = "type the password", time.UnixMilli(gs.Deadline)
+				a.what = "type the password"
+			}
+			if (gs.Waiting || gs.Auth) && gs.Deadline > 0 {
+				a.deadline = time.UnixMilli(gs.Deadline) // не успели — выход
 			}
 			s.actions = append(s.actions, a)
 		}
@@ -314,6 +321,9 @@ func (f *files) load() (snapshot, error) {
 		s.running[eyeSaver] = true
 		if conf.EyeSaver.Enabled {
 			s.work = es.Work
+			if es.Counting {
+				s.work += max(int(f.now().Sub(time.UnixMilli(es.At))/time.Second), 0)
+			}
 			if es.Warning && !es.Locked {
 				s.actions = append(s.actions, action{who: eyeSaver, what: "take a break"})
 			}
@@ -329,16 +339,50 @@ func (f *files) load() (snapshot, error) {
 	return s, err
 }
 
-func (f *files) setBed(m int) error {
-	x, err := f.clock.Sleep()
-	if err != nil {
+// clockWait — сколько ждать clockd. Переменная — для тестов.
+var clockWait = 3 * time.Second
+
+var errClock = errors.New("clock is not responding")
+
+// ask — вызов clockd с пределом времени: зависшая служба не должна вешать
+// окно. Вызов, который не дождались, доделывается сам; пока он идёт,
+// новые не начинаются — иначе они копились бы.
+func (f *files) ask(call func() error) error {
+	limit := time.After(clockWait)
+	select {
+	case f.clockBusy <- struct{}{}:
+	case <-limit:
+		return errClock
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := call()
+		<-f.clockBusy
+		done <- err
+	}()
+	select {
+	case err := <-done:
 		return err
+	case <-limit:
+		return errClock
 	}
-	x.Bed = int32(m)
-	if x.Bed == x.Wake {
-		return errSameAsUp
+}
+
+func (f *files) sleep() (clock.Sleep, error) {
+	got := make(chan clock.Sleep, 1) // через канал: опоздавший ответ никому не мешает
+	err := f.ask(func() error {
+		x, err := f.clock.Sleep()
+		got <- x
+		return err
+	})
+	if err != nil {
+		return clock.Sleep{}, err
 	}
-	return f.clock.SetSleep(x)
+	return <-got, nil
+}
+
+func (f *files) setBed(x clock.Sleep) error {
+	return f.ask(func() error { return f.clock.SetSleep(x) })
 }
 
 // preview пишет температуру для предпросмотра (SleepSaver.qml берёт её,
@@ -354,7 +398,7 @@ func (f *files) preview(temp int) error {
 		Temp int   `json:"temp"`
 		At   int64 `json:"at"`
 	}{temp, f.now().UnixMilli()})
-	return writeFile(f.previewFile, b)
+	return safefile.Write(f.previewFile, b, 0o644)
 }
 
 // openGamma берёт гамму экранов для предпросмотра. Пока её держит
@@ -377,36 +421,19 @@ func (f *files) openGamma() (gammaSetter, error) {
 // GammaWait — сколько ждать, пока wlsunset отпустит гамму.
 const GammaWait = 3 * time.Second
 
-func (f *files) save(s settings) error {
-	b, err := json.MarshalIndent(s, "", "\t")
-	if err != nil {
-		return err
-	}
-	return writeFile(f.conf, append(b, '\n'))
-}
-
-// writeFile пишет файл целиком или не пишет вовсе: через временный файл
-// рядом и переименование (так же, как layouttool).
-func writeFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+// edit правит настройки по свежему содержимому файла: перемены из другого
+// окна не теряются. Файл не прочитать (опечатка) — не трогаем: иначе на его
+// место легли бы настройки по умолчанию.
+func (f *files) edit(change func(*settings)) error {
+	return safefile.Update(f.conf, 0o644, func(old []byte) ([]byte, error) {
+		s, err := parseConf(old)
+		if err != nil {
+			return nil, err
+		}
+		change(&s)
+		b, err := json.MarshalIndent(s, "", "\t")
+		return append(b, '\n'), err
+	})
 }
 
 // failing — включённые помощники, чья служба не работает.
