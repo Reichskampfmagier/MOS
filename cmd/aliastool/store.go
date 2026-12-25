@@ -1,19 +1,25 @@
 package main
 
-// Хранилище алиасов — rc-файл шелла входа (~/.bashrc или ~/.zshrc).
-// Файл хранится строка за строкой; сохранение атомарное (временный файл +
-// переименование), права — как у исходного. Свои алиасы утилита держит в
-// блоке-маркерах; чужие строки остаются как есть.
+// Хранилище алиасов — rc-файл шелла входа (~/.bashrc или ~/.zshrc). Каждая
+// правка читает файл заново и меняет в нём только своё (safefile.Update):
+// то, что дописали другие, пока окно открыто, остаётся. Свои алиасы утилита
+// держит в блоке-маркерах; чужие строки остаются как есть. Новый текст
+// перед записью проверяет сама оболочка: сломать ~/.bashrc нельзя.
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"time"
+
+	"magicos/internal/safefile"
 )
 
 // Маркеры блока: свои алиасы утилита держит между ними; блок виден
@@ -28,61 +34,17 @@ const (
 // каждом входе в сеанс). Нет файла (пакет удалён) — строка ничего не делает.
 const hookLine = "[ -r /usr/share/magicos/shellrc ] && . /usr/share/magicos/shellrc"
 
-// ErrExists — алиас с таким именем уже есть.
-var ErrExists = errors.New("exists")
-
-// entry — одно определение алиаса в файле. line — 1-based номер строки
-// (правка и удаление бьют именно в неё).
-type entry struct {
-	name  string
-	value string
-	line  int
-}
-
 var (
-	// aliasRe — строка «alias имя=значение»; имя парсится мягко (любое
-	// без пробела и '='), чтобы показывать то, что есть в файле, даже
-	// если утилита такое имя создать не даст.
-	aliasRe = regexp.MustCompile(`^\s*alias\s+([^=\s]+)=(.*)$`)
-	// nameRe — имя, которое утилита готова создать: идентификатор шелла.
-	nameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// ErrExists — алиас с таким именем уже есть.
+	ErrExists = errors.New("exists")
+	// ErrLocked — строка не простая, утилита её не меняет.
+	ErrLocked = errors.New("edit by hand")
+	// ErrChanged — этой строки в файле больше нет: её изменили снаружи.
+	ErrChanged = errors.New("file changed, try again")
 )
 
-// validName — можно ли это имя использовать в поле ввода утилиты.
-func validName(name string) bool { return nameRe.MatchString(name) }
-
-// parseAliases — определения алиасов из содержимого файла, по порядку строк.
-func parseAliases(data []byte) []entry {
-	var out []entry
-	for i, ln := range strings.Split(string(data), "\n") {
-		m := aliasRe.FindStringSubmatch(ln)
-		if m == nil {
-			continue
-		}
-		out = append(out, entry{name: m[1], value: unquoteValue(m[2]), line: i + 1})
-	}
-	return out
-}
-
-// unquoteValue — значение из файла: внешние кавычки ('...' или "...")
-// снимаются; идиома вложенной одинарной кавычки разворачивается в кавычку.
-func unquoteValue(raw string) string {
-	if len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'' {
-		return strings.ReplaceAll(raw[1:len(raw)-1], `'\''`, "'")
-	}
-	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
-		return raw[1 : len(raw)-1]
-	}
-	return raw
-}
-
-// quoteValue — значение для записи в файл: всегда в одинарных кавычках,
-// вложенные одинарные экранируются идиомой: закрыть, экранировать, открыть.
-func quoteValue(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
-}
-
-// storePath — rc-файл шелла входа по $SHELL.
+// storePath — rc-файл шелла входа по $SHELL. У zsh он лежит в $ZDOTDIR,
+// если она задана.
 func storePath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -92,48 +54,113 @@ func storePath() (string, error) {
 	case "bash":
 		return filepath.Join(home, ".bashrc"), nil
 	case "zsh":
+		if dir := os.Getenv("ZDOTDIR"); dir != "" {
+			home = dir
+		}
 		return filepath.Join(home, ".zshrc"), nil
 	}
 	return "", fmt.Errorf("unsupported shell: %q", os.Getenv("SHELL"))
 }
 
-// store — rc-файл: путь, строки, права.
+// store — rc-файл: путь и строки, какими они были при последнем чтении.
 type store struct {
 	path  string
 	lines []string
-	mode  fs.FileMode
 }
 
-// loadStore читает файл. Нет файла — пустое хранилище: блок появится
-// при первом сохранении.
+// loadStore читает файл. Нет файла — пустое хранилище: файл появится при
+// первой правке. Ссылка в никуда — ошибка safefile.ErrDangling: файл есть,
+// но сейчас недоступен (например, диск с настройками ещё не открыт).
 func loadStore(path string) (*store, error) {
-	// rc-файл — ссылка (dotfiles в своём каталоге): пишем в сам файл, иначе
-	// переименование при сохранении заменило бы ссылку обычным файлом.
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	s := &store{path: path, mode: 0o644}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return s, err
-	}
-	if fi, err := os.Stat(path); err == nil {
-		s.mode = fi.Mode().Perm()
-	}
-	lines := strings.Split(string(data), "\n")
-	if n := len(lines); n > 0 && lines[n-1] == "" {
-		lines = lines[:n-1] // завершающий перевод строки — не строка
-	}
-	s.lines = lines
-	return s, nil
+	s := &store{path: path}
+	return s, s.load()
 }
 
-// entries — определения алиасов текущего содержимого файла.
-func (s *store) entries() []entry {
-	return parseAliases([]byte(strings.Join(s.lines, "\n")))
+func (s *store) load() error {
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, lerr := os.Lstat(s.path); lerr == nil {
+			return fmt.Errorf("%s: %w", s.path, safefile.ErrDangling)
+		}
+	} else if err != nil {
+		return err
+	}
+	s.lines = splitLines(data)
+	return nil
+}
+
+// splitLines — строки файла; завершающий перевод строки — не строка.
+func splitLines(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// entries — определения алиасов в файле.
+func (s *store) entries() []entry { return parseAliases(s.lines) }
+
+// change правит свежее содержимое файла: fn получает его строки и отдаёт
+// новые. Те же строки — файл не пишется. s.lines после этого — то, что в
+// файле, и при ошибке тоже.
+func (s *store) change(fn func(lines []string) ([]string, error)) error {
+	err := safefile.Update(s.path, 0o644, func(old []byte) ([]byte, error) {
+		lines := splitLines(old)
+		next, err := fn(slices.Clone(lines))
+		if err != nil {
+			return nil, err
+		}
+		if slices.Equal(lines, next) {
+			return old, nil
+		}
+		data := []byte(strings.Join(next, "\n") + "\n")
+		return data, checkSyntax(s.path, old, data)
+	})
+	if lerr := s.load(); err == nil {
+		err = lerr
+	}
+	return err
+}
+
+// checkTime — сколько ждать проверку файла оболочкой: обычно миллисекунды.
+const checkTime = 5 * time.Second
+
+// checkSyntax — не сломает ли правка файл: оболочка только читает новый
+// текст (-n), ни одна команда из него не выполняется. Файл с ошибкой ещё до
+// правки не проверить: тогда правка разрешена.
+func checkSyntax(path string, old, data []byte) error {
+	name := filepath.Base(path)
+	msg := syntaxError(name, data)
+	if msg == "" || syntaxError(name, old) != "" {
+		return nil
+	}
+	return fmt.Errorf("would break %s · %s", name, msg)
+}
+
+// syntaxError — ошибка разбора файла name с текстом data его оболочкой;
+// пусто — её нет или проверить нечем (оболочка не установлена).
+func syntaxError(name string, data []byte) string {
+	shell, args := "bash", []string{"--norc", "--noprofile", "-n", "/dev/stdin"}
+	if name == ".zshrc" {
+		shell, args = "zsh", []string{"-f", "-n", "/dev/stdin"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), checkTime)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, args...)
+	cmd.Env = []string{"LC_ALL=C"} // без BASH_ENV и подобного: лишнего оболочка не читает
+	cmd.Stdin = bytes.NewReader(data)
+	var out bytes.Buffer
+	cmd.Stderr = &out
+	var exit *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exit) {
+		return ""
+	}
+	msg, _, _ := strings.Cut(out.String(), "\n")
+	msg = strings.TrimSpace(strings.TrimPrefix(msg, "/dev/stdin:"))
+	if msg == "" {
+		msg = "syntax error"
+	}
+	return msg
 }
 
 // findBlock — первый блок маркеров: индексы start и end в lines.
@@ -152,105 +179,103 @@ func findBlock(lines []string) (start, end int, ok bool) {
 	return -1, -1, false
 }
 
-// aliasLine — строка определения для записи в файл.
-func aliasLine(e entry) string {
-	return "alias " + e.name + "=" + quoteValue(e.value)
-}
-
 // add — новый алиас: дубль имени отклоняется (ErrExists); блок есть —
 // строка встаёт перед end-маркером, блока нет — три строки в конец файла.
 func (s *store) add(name, value string) error {
-	for _, e := range s.entries() {
-		if e.name == name {
-			return ErrExists
+	return s.change(func(lines []string) ([]string, error) {
+		for _, e := range parseAliases(lines) {
+			if e.name == name {
+				return nil, ErrExists
+			}
 		}
-	}
-	e := entry{name: name, value: value}
-	if _, end, ok := findBlock(s.lines); ok {
-		s.lines = slices.Insert(s.lines, end, aliasLine(e))
+		ln := "alias " + name + "=" + quoteValue(value)
+		if _, end, ok := findBlock(lines); ok {
+			return slices.Insert(lines, end, ln), nil
+		}
+		return append(lines, blockStart, ln, blockEnd), nil
+	})
+}
+
+// hooked — стоит ли в блоке hookLine.
+func hooked(lines []string) bool {
+	start, end, ok := findBlock(lines)
+	return ok && slices.ContainsFunc(lines[start+1:end], func(ln string) bool {
+		return strings.TrimSpace(ln) == hookLine
+	})
+}
+
+// ensureHook ставит в блок hookLine: блок есть — первой строкой в нём,
+// блока нет — блок из одной этой строки в конец файла. Уже стоит — файл не
+// трогается, и на это хватает одного чтения.
+func (s *store) ensureHook() error {
+	if hooked(s.lines) {
 		return nil
 	}
-	s.lines = append(s.lines, blockStart, aliasLine(e), blockEnd)
-	return nil
+	return s.change(func(lines []string) ([]string, error) {
+		if hooked(lines) {
+			return lines, nil
+		}
+		if start, _, ok := findBlock(lines); ok {
+			return slices.Insert(lines, start+1, hookLine), nil
+		}
+		return append(lines, blockStart, hookLine, blockEnd), nil
+	})
 }
 
-// ensureHook — в блоке есть hookLine: блок есть — строка встаёт первой в нём,
-// блока нет — блок из одной этой строки в конец файла. Уже стоит — ничего не
-// меняется, и changed = false: файл тогда не перезаписывается.
-func (s *store) ensureHook() (changed bool) {
-	start, end, ok := findBlock(s.lines)
-	if !ok {
-		s.lines = append(s.lines, blockStart, hookLine, blockEnd)
-		return true
-	}
-	for _, ln := range s.lines[start+1 : end] {
-		if strings.TrimSpace(ln) == hookLine {
-			return false
+// find — индекс строки алиаса e в свежем файле: выше него могли добавить
+// или убрать строки. Такой строки нет или непонятно, которая из одинаковых, —
+// ErrChanged.
+func find(lines []string, e entry) (int, error) {
+	at, n := -1, 0
+	for _, x := range parseAliases(lines) {
+		if x.raw != e.raw || x.locked != e.locked {
+			continue
+		}
+		at = x.line - 1
+		n++
+		if x.line == e.line {
+			n = 1
+			break
 		}
 	}
-	s.lines = slices.Insert(s.lines, start+1, hookLine)
-	return true
-}
-
-// aliasAt — на строке idx именно этот алиас. Номер строки может устареть
-// (сохранение не прошло, строки сдвинулись), поэтому мутации сверяют имя,
-// а не верят номеру вслепую.
-func (s *store) aliasAt(idx int, name string) bool {
-	m := aliasRe.FindStringSubmatch(s.lines[idx])
-	return m != nil && m[1] == name
-}
-
-// set — заменить значение алиаса ровно на его строке; строка не та —
-// ничего не меняем.
-func (s *store) set(e entry, value string) {
-	idx := e.line - 1
-	if idx < 0 || idx >= len(s.lines) || !s.aliasAt(idx, e.name) {
-		return
+	switch {
+	case e.locked:
+		return -1, ErrLocked
+	case n != 1:
+		return -1, ErrChanged
 	}
-	e.value = value
-	s.lines[idx] = aliasLine(e)
+	return at, nil
+}
+
+// set — заменить команду алиаса на его строке; отступ и имя остаются. Та же
+// команда — файл не трогается, даже если в нём она записана иначе.
+func (s *store) set(e entry, value string) error {
+	if value == e.value && !e.locked {
+		return nil
+	}
+	return s.change(func(lines []string) ([]string, error) {
+		i, err := find(lines, e)
+		if err != nil {
+			return nil, err
+		}
+		lines[i] = aliasRe.FindStringSubmatch(lines[i])[1] + quoteValue(value)
+		return lines, nil
+	})
 }
 
 // remove — убрать строку алиаса; если это был последний алиас блока,
-// блок уходит вместе с маркерами. Строка не та — ничего не убираем.
-func (s *store) remove(e entry) {
-	idx := e.line - 1
-	if idx < 0 || idx >= len(s.lines) || !s.aliasAt(idx, e.name) {
-		return
-	}
-	inBlock := false
-	if start, end, ok := findBlock(s.lines); ok && idx > start && idx < end {
-		inBlock = true
-	}
-	s.lines = slices.Delete(s.lines, idx, idx+1)
-	if !inBlock {
-		return
-	}
-	if start, end, ok := findBlock(s.lines); ok && end == start+1 {
-		s.lines = slices.Delete(s.lines, start, end+1) // оба маркера
-	}
-}
-
-// save — записывает файл: временный файл в том же каталоге, затем
-// переименование (неполный файл не остаётся), права — как у исходного.
-func (s *store) save() error {
-	dir := filepath.Dir(s.path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(s.path)+".*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp) // при неудаче временный файл убирается; при успехе он уже переименован
-	if _, err := f.WriteString(strings.Join(s.lines, "\n") + "\n"); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Chmod(s.mode); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+// блок уходит вместе с маркерами.
+func (s *store) remove(e entry) error {
+	return s.change(func(lines []string) ([]string, error) {
+		i, err := find(lines, e)
+		if err != nil {
+			return nil, err
+		}
+		start, end, ok := findBlock(lines)
+		lines = slices.Delete(lines, i, i+1)
+		if ok && start == i-1 && end == i+1 {
+			lines = slices.Delete(lines, start, start+2) // оба маркера
+		}
+		return lines, nil
+	})
 }

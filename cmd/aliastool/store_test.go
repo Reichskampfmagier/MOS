@@ -3,9 +3,25 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"magicos/internal/safefile"
 )
+
+// Замки safefile — в своей папке, а не в настоящей папке сеанса.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "aliastool")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_RUNTIME_DIR", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -26,46 +42,138 @@ func fileOf(t *testing.T, path string) string {
 	return string(data)
 }
 
+func parse(text string) []entry { return parseAliases(splitLines([]byte(text))) }
+
 // TestParseAliases — кавычки снимаются, чужие строки игнорируются;
 // имена парсятся мягко (любое без пробела и '='), порядок — по файлу.
 func TestParseAliases(t *testing.T) {
-	data := []byte("alias ls='ls --color=auto'\nalias qwen4=\"$HOME/bin/q.sh\"\nalias bare=echo hi\n  alias ind='x'\n# comment\nalias foo-bar='y'\n")
-	got := parseAliases(data)
+	got := parse("alias ls='ls --color=auto'\nalias qwen4=\"$HOME/bin/q.sh\"\nalias bare=htop\n  alias ind='x'\n# comment\nalias foo-bar='y'\nalias empty=\n")
 	want := []entry{
 		{name: "ls", value: "ls --color=auto", line: 1},
 		{name: "qwen4", value: "$HOME/bin/q.sh", line: 2},
-		{name: "bare", value: "echo hi", line: 3},
+		{name: "bare", value: "htop", line: 3},
 		{name: "ind", value: "x", line: 4},
 		{name: "foo-bar", value: "y", line: 6},
+		{name: "empty", value: "", line: 7},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("parseAliases: got %d entries %+v, want %d", len(got), got, len(want))
 	}
 	for i := range want {
+		got[i].raw = ""
 		if got[i] != want[i] {
 			t.Errorf("entry %d: got %+v, want %+v", i, got[i], want[i])
 		}
 	}
 }
 
-// TestParseAliasesEmptyValue — «alias foo=» — запись с пустым значением.
-func TestParseAliasesEmptyValue(t *testing.T) {
-	got := parseAliases([]byte("alias foo=\n"))
-	if len(got) != 1 || got[0].name != "foo" || got[0].value != "" || got[0].line != 1 {
-		t.Fatalf("got %+v", got)
+// TestShellWord — значение по правилам оболочки. Каждая простая запись
+// сверяется с настоящим bash: что он понял, то и мы. Непростые — ok = false.
+func TestShellWord(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	for raw, want := range map[string]string{
+		`'echo hi'`:               "echo hi",
+		`"echo \"hi\""`:           `echo "hi"`,
+		`"echo \$USER \\ \d"`:     `echo $USER \ \d`,
+		`echo\ hi`:                "echo hi",
+		`'it'"'"'s'`:              "it's",
+		`'it'\''s'`:               "it's",
+		`a"b c"'d e'\"`:           `ab cd e"`,
+		`a#b`:                     "a#b",
+		`"a;b|c&d<e>(f) * ? # ~"`: "a;b|c&d<e>(f) * ? # ~",
+		`'x'   `:                  "x",
+		``:                        "",
+		`"привет 'мир'"`:          "привет 'мир'",
+	} {
+		got, ok := shellWord(raw)
+		if !ok || got != want {
+			t.Errorf("%s: got %q %v, want %q", raw, got, ok, want)
+		}
+		// Свой опыт: чужих файлов оболочка не читает, строка — из этого теста.
+		cmd := exec.Command(bash, "--norc", "--noprofile", "-c", "alias x="+raw+"\nprintf %s \"${BASH_ALIASES[x]}\"")
+		cmd.Env = []string{"LC_ALL=C.UTF-8"}
+		if out, err := cmd.Output(); err != nil || string(out) != want {
+			t.Errorf("%s: bash %q %v, want %q", raw, out, err, want)
+		}
+	}
+	for _, raw := range []string{
+		`'echo hi' # note`, `'echo 1' y='echo 2'`, `'a'; echo b`, `'a' && b`, `'a';`, `'a'&`,
+		`$'echo a\tb'`, `$"a"`, `"$(date)"`, "`date`", "\"`date`\"", `"cd $dir"`, `$dir`, `"${dir}"`, `"$HOMEDIR"`,
+		`'one`, `"one`, `one\`, `echo hi`, `x*`, `{a,b}`, `~/bin`, `=ls`,
+		`"echo '$HOME'"`, "'a'\r", "'a\tb'", "'\xff'",
+	} {
+		if got, ok := shellWord(raw); ok {
+			t.Errorf("%s: must not be simple, got %q", raw, got)
+		}
+	}
+	for _, raw := range []string{`"$HOME/bin/q.sh"`, `$HOME/bin/q.sh`, `"${HOME}/bin/q.sh"`} {
+		if _, ok := shellWord(raw); !ok {
+			t.Errorf("%s: must be simple", raw)
+		}
 	}
 }
 
-// TestUnquoteRoundTrip — значение переживает quoteValue → unquoteValue
-// и через парсер строки: повторные правки не накапливают escape-последовательности.
-func TestUnquoteRoundTrip(t *testing.T) {
-	for _, v := range []string{"echo hi", "echo 'a b'", `echo "x"`, "$HOME/bin/q.sh", "a'b'c", "", "a b  c"} {
-		if got := unquoteValue(quoteValue(v)); got != v {
-			t.Errorf("quoteValue(%q) → %q", v, got)
+// TestLocked — непростые строки видны, но не меняются: ни set, ни remove
+// файл не трогают.
+func TestLocked(t *testing.T) {
+	for _, text := range []string{
+		"alias x='echo hi' # note\n",
+		"alias x='echo 1' y='echo 2'\n",
+		"alias x=$'echo a\\tb'\n",
+		"alias x='one\ntwo'\n",
+		"alias x=one\\\ntwo\n",
+		"echo 'text\nalias x='y\n",
+		"text='\nalias x=1\n'\n",
+		"cat <<EOF\ndon't\nalias x='y'\nEOF\n",
+		"foo \\\nalias x='y'\n",
+		"alias a;x='y'\n",
+	} {
+		path := filepath.Join(t.TempDir(), ".bashrc")
+		writeTestFile(t, path, text)
+		s, err := loadStore(path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		line := []byte("alias x=" + quoteValue(v) + "\n")
-		got := parseAliases(line)
-		if len(got) != 1 || got[0].value != v {
+		ents := s.entries()
+		if len(ents) != 1 || !ents[0].locked || ents[0].value == "" {
+			t.Errorf("%q: %+v", text, ents)
+			continue
+		}
+		if err := s.set(ents[0], "new"); !errors.Is(err, ErrLocked) {
+			t.Errorf("%q: set %v", text, err)
+		}
+		if err := s.remove(ents[0]); !errors.Is(err, ErrLocked) {
+			t.Errorf("%q: remove %v", text, err)
+		}
+		if got := fileOf(t, path); got != text {
+			t.Errorf("%q → %q", text, got)
+		}
+	}
+}
+
+// TestInnerLines — после чужих кавычек, here-документа, комментария с
+// апострофом и сдвига в арифметике простые алиасы остаются простыми.
+func TestInnerLines(t *testing.T) {
+	for _, before := range []string{
+		"# don't", "echo it\\'s", "echo \"it's\"", "echo 'a\nb'", "x=$'it\\'s'",
+		"cat <<EOF\ndon't\nEOF", "cat <<-'E F'\n\tdon't\n\tE F", "echo $((1<<2))", "read x <<<\"it's\"", "n=${#x} # don't",
+	} {
+		ents := parse(before + "\nalias x='y'\n")
+		if len(ents) != 1 || ents[0].locked || ents[0].value != "y" {
+			t.Errorf("%q: %+v", before, ents)
+		}
+	}
+}
+
+// TestQuoteRoundTrip — значение переживает запись и чтение: повторные
+// правки не накапливают escape-последовательности.
+func TestQuoteRoundTrip(t *testing.T) {
+	for _, v := range []string{"echo hi", "echo 'a b'", `echo "x"`, "$HOME/bin/q.sh", "a'b'c", "", "a b  c", `a\b $(date) !`} {
+		got := parse("alias x=" + quoteValue(v) + "\n")
+		if len(got) != 1 || got[0].value != v || got[0].locked {
 			t.Errorf("parse(quote(%q)): %+v", v, got)
 		}
 	}
@@ -78,7 +186,7 @@ func TestValidName(t *testing.T) {
 			t.Errorf("validName(%q) = false", ok)
 		}
 	}
-	for _, bad := range []string{"", "foo-bar", "1abc", "foo bar", "foo=x", "фук", "a.b"} {
+	for _, bad := range []string{"", "foo-bar", "1abc", "foo bar", "foo=x", "фук", "a.b", "if", "fi", "done", "function", "alias"} {
 		if validName(bad) {
 			t.Errorf("validName(%q) = true", bad)
 		}
@@ -89,6 +197,7 @@ func TestValidName(t *testing.T) {
 // прочее и пустое — ошибка.
 func TestStorePath(t *testing.T) {
 	t.Setenv("HOME", "/home/x")
+	t.Setenv("ZDOTDIR", "")
 	for _, tc := range []struct{ shell, want string }{
 		{"/bin/bash", "/home/x/.bashrc"},
 		{"bash", "/home/x/.bashrc"},
@@ -98,6 +207,13 @@ func TestStorePath(t *testing.T) {
 		p, err := storePath()
 		if err != nil || p != tc.want {
 			t.Errorf("SHELL=%q: path %q err %v, want %q", tc.shell, p, err, tc.want)
+		}
+	}
+	t.Setenv("ZDOTDIR", "/home/x/.config/zsh") // zsh читает .zshrc оттуда, bash — нет
+	for shell, want := range map[string]string{"zsh": "/home/x/.config/zsh/.zshrc", "bash": "/home/x/.bashrc"} {
+		t.Setenv("SHELL", shell)
+		if p, err := storePath(); err != nil || p != want {
+			t.Errorf("ZDOTDIR, %s: path %q err %v", shell, p, err)
 		}
 	}
 	for _, shell := range []string{"/bin/fish", "", "/usr/bin/sh"} {
@@ -131,9 +247,6 @@ func TestAddCreatesBlock(t *testing.T) {
 	if err := s.add("qwen4", "$HOME/bin/q.sh"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.save(); err != nil {
-		t.Fatal(err)
-	}
 	want := "alias ls='ls --color=auto'\n# magicos alias: start\nalias qwen4='$HOME/bin/q.sh'\n# magicos alias: end\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
@@ -151,9 +264,6 @@ func TestAddDuplicate(t *testing.T) {
 	if err := s.add("foo", "2"); !errors.Is(err, ErrExists) {
 		t.Fatalf("add duplicate: err = %v", err)
 	}
-	if err := s.save(); err != nil {
-		t.Fatal(err)
-	}
 	if got, want := fileOf(t, path), "alias foo='1'\n"; got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -168,8 +278,7 @@ func TestSetInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	ents := s.entries()
-	s.set(ents[1], "new value")
-	if err := s.save(); err != nil {
+	if err := s.set(ents[1], "new value"); err != nil {
 		t.Fatal(err)
 	}
 	want := "alias a='1'\nalias b='new value'\nalias c='3'\n"
@@ -191,8 +300,7 @@ func TestBlockInMiddle(t *testing.T) {
 	if len(ents) != 4 {
 		t.Fatalf("entries: %+v", ents)
 	}
-	s.set(ents[1], "changed") // первая строка блока
-	if err := s.save(); err != nil {
+	if err := s.set(ents[1], "changed"); err != nil { // первая строка блока
 		t.Fatal(err)
 	}
 	want := "alias first='1'\n# magicos alias: start\nalias in1='changed'\nalias in2='2'\n# magicos alias: end\nalias last='3'\n"
@@ -211,8 +319,7 @@ func TestRemoveLastKillsBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	ents := s.entries()
-	s.remove(ents[1]) // единственный алиас блока
-	if err := s.save(); err != nil {
+	if err := s.remove(ents[1]); err != nil { // единственный алиас блока
 		t.Fatal(err)
 	}
 	want := "alias first='1'\nalias last='3'\n" // блок ушёл вместе с маркерами
@@ -221,32 +328,161 @@ func TestRemoveLastKillsBlock(t *testing.T) {
 	}
 }
 
-// TestStaleLineSafe — номер строки может устареть: сохранение не прошло,
-// строки в памяти сдвинулись, а список на экране остался прежним. Повторное
-// remove/set по устаревшему номеру не должны трогать чужую строку.
+// TestStaleLineSafe — в файле уже нет той строки, что на экране: remove и set
+// не трогают чужую строку на её месте.
 func TestStaleLineSafe(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".bashrc")
-	writeTestFile(t, path, "alias a='1'\nalias b='2'\nalias c='3'\n")
+	writeTestFile(t, path, "alias a='1'\nalias b='2'\nalias c='3'\nalias c='3'\n")
 	s, err := loadStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ents := s.entries()
 	stale := ents[0] // a, строка 1
-	s.remove(stale)  // a убран, b и c сдвинулись вверх
-	s.remove(stale)  // номер устарел: на строке 1 теперь b — удаляться ничего не должно
-	s.set(stale, "x")
-	if err := s.save(); err != nil {
+	if err := s.remove(stale); err != nil {
 		t.Fatal(err)
 	}
-	want := "alias b='2'\nalias c='3'\n"
+	if err := s.remove(stale); !errors.Is(err, ErrChanged) {
+		t.Fatalf("second remove: %v", err)
+	}
+	if err := s.set(stale, "x"); !errors.Is(err, ErrChanged) {
+		t.Fatalf("set: %v", err)
+	}
+	lost := ents[3]
+	lost.line = 9 // две одинаковые строки, и ни одна не на месте: непонятно, которая
+	if err := s.remove(lost); !errors.Is(err, ErrChanged) {
+		t.Fatalf("ambiguous remove: %v", err)
+	}
+	want := "alias b='2'\nalias c='3'\nalias c='3'\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
 }
 
+// TestKeepsOutsideChanges — пока окно открыто, файл дописали: правка
+// ложится на свежий текст, чужое остаётся.
+func TestKeepsOutsideChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	writeTestFile(t, path, "alias a='1'\nalias b='2'\n")
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ents := s.entries()
+	writeTestFile(t, path, "export X=1\nalias a='1'\nalias b='2'\nalias other='3'\n")
+	if err := s.set(ents[0], "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.remove(ents[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.add("other", "4"); !errors.Is(err, ErrExists) {
+		t.Fatalf("add: %v", err)
+	}
+	want := "export X=1\nalias a='new'\nalias other='3'\n"
+	if got := fileOf(t, path); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+	if len(s.entries()) != 2 { // и на экране — то, что в файле
+		t.Fatalf("entries: %+v", s.entries())
+	}
+}
+
+// TestRefusesToBreak — после правки оболочка не прочла бы файл: он остаётся
+// прежним, а в ошибке — что не так. Файл с ошибкой ещё до правки правится.
+func TestRefusesToBreak(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	text := "if true; then\n\talias a='1'\nfi\nexport X=1\n"
+	writeTestFile(t, path, text)
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := s.entries()[0]
+	if err := s.remove(e); err == nil || !strings.Contains(err.Error(), "would break .bashrc · line 2") {
+		t.Fatalf("remove: %v", err)
+	}
+	if got := fileOf(t, path); got != text {
+		t.Fatalf("file:\n%q", got)
+	}
+	if err := s.set(e, "it's"); err != nil { // отступ остаётся
+		t.Fatal(err)
+	}
+	if got, want := fileOf(t, path), strings.Replace(text, "'1'", `'it'\''s'`, 1); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+
+	writeTestFile(t, path, "alias a='1'\nalias b='2'\nfi\n")
+	if err := s.load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.remove(s.entries()[0]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCheckRunsNothing — проверка только читает текст: команды из файла и из
+// BASH_ENV не выполняются.
+func TestCheckRunsNothing(t *testing.T) {
+	dir := t.TempDir()
+	env := filepath.Join(dir, "env")
+	writeTestFile(t, env, "touch "+dir+"/env-ran\n")
+	t.Setenv("BASH_ENV", env)
+	if msg := syntaxError(".bashrc", []byte("touch "+dir+"/ran\n: $(touch "+dir+"/ran)\n")); msg != "" {
+		t.Fatal(msg)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Fatalf("something ran: %v", left)
+	}
+}
+
+// TestSameValueKeepsFile — команда та же: файл не переписывается, даже если
+// алиас в нём записан иначе.
+func TestSameValueKeepsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	text := "alias a=\"echo \\\"hi\\\"\"" // и без перевода строки в конце
+	writeTestFile(t, path, text)
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := s.entries()[0]
+	if e.value != `echo "hi"` {
+		t.Fatalf("value %q", e.value)
+	}
+	if err := s.set(e, e.value); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileOf(t, path); got != text {
+		t.Fatalf("file: %q", got)
+	}
+}
+
+// TestDangling — ссылка в никуда (диск с настройками не открыт): это
+// ошибка, и ни ссылка, ни файл на её месте не появляются.
+func TestDangling(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".bashrc")
+	if err := os.Symlink(filepath.Join(dir, "closed", "bashrc"), path); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadStore(path)
+	if !errors.Is(err, safefile.ErrDangling) {
+		t.Fatalf("load: %v", err)
+	}
+	if err := s.ensureHook(); !errors.Is(err, safefile.ErrDangling) {
+		t.Fatalf("ensure: %v", err)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link: %v %v", fi, err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Fatalf("left: %v", left)
+	}
+}
+
 // TestSaveKeepsForeignLines — файл без завершающего перевода строки и
-// с дублями имён: save оставляет остальное как есть, права сохраняются.
+// с дублями имён: правка оставляет остальное как есть, права сохраняются.
 func TestSaveKeepsForeignLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".bashrc")
 	writeTestFile(t, path, "alias dup='1'\nalias dup='2'\n# note")
@@ -260,10 +496,10 @@ func TestSaveKeepsForeignLines(t *testing.T) {
 	if len(s.entries()) != 2 { // дубли видны обеими строками
 		t.Fatalf("entries: %+v", s.entries())
 	}
-	if err := s.save(); err != nil {
+	if err := s.set(s.entries()[1], "3"); err != nil {
 		t.Fatal(err)
 	}
-	want := "alias dup='1'\nalias dup='2'\n# note\n" // завершающий \n добавлен (как у defapp)
+	want := "alias dup='1'\nalias dup='3'\n# note\n" // завершающий \n добавлен (как у defapp)
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -285,14 +521,15 @@ func TestEnsureHookCreatesBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.ensureHook() {
-		t.Fatal("ensureHook: changed = false, want true")
-	}
-	if s.ensureHook() {
-		t.Fatal("second ensureHook: changed = true, want false")
-	}
-	if err := s.save(); err != nil {
+	if err := s.ensureHook(); err != nil {
 		t.Fatal(err)
+	}
+	before, _ := os.Stat(path)
+	if err := s.ensureHook(); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(path); !os.SameFile(before, after) {
+		t.Fatal("second ensureHook rewrote the file")
 	}
 	want := "alias ls='ls --color=auto'\n# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
 	if got := fileOf(t, path); got != want {
@@ -310,10 +547,7 @@ func TestEnsureHookMissingFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.ensureHook() {
-		t.Fatal("changed = false")
-	}
-	if err := s.save(); err != nil {
+	if err := s.ensureHook(); err != nil {
 		t.Fatal(err)
 	}
 	want := "# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
@@ -331,10 +565,7 @@ func TestEnsureHookExistingBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.ensureHook() {
-		t.Fatal("changed = false")
-	}
-	if err := s.save(); err != nil {
+	if err := s.ensureHook(); err != nil {
 		t.Fatal(err)
 	}
 	want := "alias first='1'\n# magicos alias: start\n" + hookLine + "\nalias in='x'\n# magicos alias: end\nalias last='3'\n"
@@ -347,8 +578,12 @@ func TestEnsureHookExistingBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.ensureHook() {
-		t.Fatal("hook already in block: changed = true")
+	before, _ := os.Stat(path)
+	if err := s.ensureHook(); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(path); !os.SameFile(before, after) {
+		t.Fatal("hook already in block: file rewritten")
 	}
 }
 
@@ -361,8 +596,11 @@ func TestEnsureHookOutsideBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.ensureHook() {
-		t.Fatal("changed = false")
+	if err := s.ensureHook(); err != nil {
+		t.Fatal(err)
+	}
+	if !hooked(splitLines([]byte(fileOf(t, path)))) {
+		t.Fatalf("file:\n%s", fileOf(t, path))
 	}
 }
 
@@ -375,11 +613,10 @@ func TestHookKeepsBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.remove(s.entries()[0])
-	if err := s.add("next", "y"); err != nil {
+	if err := s.remove(s.entries()[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.save(); err != nil {
+	if err := s.add("next", "y"); err != nil {
 		t.Fatal(err)
 	}
 	want := "# magicos alias: start\n" + hookLine + "\nalias next='y'\n# magicos alias: end\n"
@@ -402,8 +639,7 @@ func TestSaveKeepsSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ensureHook()
-	if err := s.save(); err != nil {
+	if err := s.ensureHook(); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Lstat(link)

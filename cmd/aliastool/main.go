@@ -7,14 +7,20 @@
 // aliastool --ensure — тихо, без окна: первая строка блока подключает оболочку
 // MagicOS (/usr/share/magicos/shellrc). Запускается при каждом входе в сеанс;
 // строка уже есть — файл не трогается.
+//
+// Меняет утилита только простые строки «alias имя=команда»; остальные
+// (пояснение после #, два алиаса в строке, алиас на несколько строк)
+// показывает, но правит их сам человек: «edit by hand».
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/safefile"
 	"magicos/internal/theme"
 )
 
@@ -28,15 +34,18 @@ func main() {
 		fail(err)
 	}
 	s, err := loadStore(path)
+	if ensure {
+		if err == nil {
+			err = s.ensureHook()
+		}
+		if errors.Is(err, safefile.ErrDangling) {
+			return // файл сейчас недоступен (диск не открыт) — в другой раз
+		}
+	}
 	if err != nil {
 		fail(err)
 	}
 	if ensure {
-		if s.ensureHook() {
-			if err := s.save(); err != nil {
-				fail(err)
-			}
-		}
 		return
 	}
 	// Без alt-screen: список рисуется прямо под командой.
