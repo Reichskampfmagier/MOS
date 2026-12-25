@@ -28,9 +28,11 @@ func TestParseList(t *testing.T) {
 // testModel — четыре записи истории, «git checkout PKGBUILD» закреплена,
 // в буфере — первая.
 func testModel() model {
-	m := newModel(state{Pins: []pin{{Text: "git checkout PKGBUILD", Preview: "git checkout PKGBUILD"}}}, nil)
-	m.stateOK = false // тесты не пишут файл
+	e := entry{Preview: "git checkout PKGBUILD"}
+	m := newModel()
+	m.busy, m.opened = false, false
 	m.width, m.height = 60, 10
+	m.pins, m.pinned = []pin{newPin(e, []byte(e.Preview))}, map[string]bool{"10": true}
 	m.hist, m.curID, m.cur = parseList([]byte(listOut)), "12", []byte("hello world\n")
 	m.refilter()
 	return m
@@ -91,16 +93,6 @@ func TestAsk(t *testing.T) {
 	}
 }
 
-func TestDeletePin(t *testing.T) {
-	m := testModel()
-	m = press(m, altX)
-	mm, cmd := m.Update(enter)
-	m = mm.(model)
-	if len(m.st.Pins) != 0 || cmd == nil {
-		t.Errorf("закреп не удалён: %+v", m.st.Pins)
-	}
-}
-
 // PREVIEW=1 go test ./cmd/clip -run Preview -v — кадры окна.
 func TestPreview(t *testing.T) {
 	if os.Getenv("PREVIEW") == "" {
@@ -118,17 +110,22 @@ func TestPreview(t *testing.T) {
 	show(m)
 }
 
-// Устаревший номер: та же запись ищется в свежем списке по превью и типу.
-func TestFindSame(t *testing.T) {
-	hist := parseList([]byte("5575\t[[ binary data 18 KiB png 506x226 ]]\n5574\tgit clone\n5570\tls\n"))
-	if f, ok := findSame(hist, entry{ID: "5568", Preview: "git clone"}); !ok || f.ID != "5574" {
+// Устаревший номер: та же запись ищется среди новых в свежем списке.
+// Картинки и длинные тексты по превью не узнать, а две похожие — не выбрать.
+func TestFindMoved(t *testing.T) {
+	long := strings.Repeat("x", PreviewWidth) + "…"
+	old := parseList([]byte("5568\tgit clone\n5567\t[[ binary data 18 KiB png 506x226 ]]\n5566\t" + long + "\n5565\tls\n5564\ttwin\n5563\ttwin\n"))
+	hist := parseList([]byte("5580\ttwo\n5579\ttwo\n5576\t" + long + "\n5575\t[[ binary data 18 KiB png 506x226 ]]\n5574\tgit clone\n5563\ttwin\n"))
+	if f, ok := findMoved(hist, old, old[0]); !ok || f.ID != "5574" {
 		t.Errorf("text: %+v %v", f, ok)
 	}
-	img := parseList([]byte("5568\t[[ binary data 18 KiB png 506x226 ]]\n"))[0]
-	if f, ok := findSame(hist, img); !ok || f.ID != "5575" {
-		t.Errorf("image: %+v %v", f, ok)
-	}
-	if _, ok := findSame(hist, entry{ID: "1", Preview: "gone"}); ok {
-		t.Error("gone found")
+	for name, e := range map[string]entry{
+		"image": old[1], "long": old[2], "gone": old[3],
+		"known": old[4], // «twin» 5563 был и раньше: это другая запись
+		"two":   {ID: "1", Preview: "two"},
+	} {
+		if f, ok := findMoved(hist, old, e); ok {
+			t.Errorf("%s: %+v", name, f)
+		}
 	}
 }

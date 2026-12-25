@@ -76,7 +76,7 @@ func (m model) hints() []theme.KeyHint {
 // searchLine — нутро верхней линии рамки шириной w: поле поиска.
 func (m model) searchLine(st theme.Styles, w int) string {
 	caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
-	field := " " + st.Header.Render("/ ") + st.Selected.Render(string(m.query)) + caret
+	field := " " + st.Header.Render("/ ") + st.Selected.Render(theme.Safe(string(m.query))) + caret
 	if len(m.query) == 0 {
 		field += st.Dim.Render("search")
 	}
@@ -146,20 +146,35 @@ func (m model) line(st theme.Styles, i, w int) string {
 	return "  " + st.Glyph(state) + " " + st.Row.Render(text) + pad + st.Dim.Render(label)
 }
 
-// preview — текст строки и её тип.
+// preview — текст строки и её тип. Текст чужой: управляющие знаки и знаки
+// направления письма видны как «?», иначе на экране было бы одно, а
+// вставилось другое.
 func (m model) preview(r row) (text, label string) {
+	var image bool
 	if r.pin >= 0 {
-		p := m.st.Pins[r.pin]
-		if p.Data != nil {
-			return p.Preview, "image"
+		p := m.pins[r.pin]
+		text, image = p.Preview, p.Mime != ""
+	} else {
+		e := m.hist[r.hist]
+		text, image = e.Preview, e.Image
+	}
+	if image {
+		return theme.Safe(text), "image"
+	}
+	return theme.Safe(text), "text"
+}
+
+// errText — что показать об ошибках, одной строкой: последняя и, пока файл
+// закрепов не читается, — о нём.
+func (m model) errText() string {
+	s := m.err
+	if m.pinsErr != "" {
+		if s != "" {
+			s += " · "
 		}
-		return p.Preview, "text"
+		s += m.pinsErr
 	}
-	e := m.hist[r.hist]
-	if e.Image {
-		return e.Preview, "image"
-	}
-	return e.Preview, "text"
+	return theme.Safe(strings.Join(strings.Fields(s), " "))
 }
 
 // countLabel — сколько записей.
@@ -178,8 +193,8 @@ func (m model) bottomLine(st theme.Styles, w int, bar string) string {
 	switch {
 	case m.ask == askClear:
 		label = " " + st.Chip(theme.Inactive, "clear?") + " " + st.Hint.Render(bar) + " "
-	case m.err != "":
-		label = " " + st.Error.Render(theme.GlyphError+" failed · "+m.err) + " "
+	case m.errText() != "":
+		label = " " + st.Error.Render(theme.GlyphError+" failed · "+m.errText()) + " "
 	}
 	return left + st.FrameLabel(w-lipgloss.Width(left), label)
 }

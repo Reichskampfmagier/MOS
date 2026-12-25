@@ -29,8 +29,7 @@ func main() {
 		}
 		return
 	}
-	st, err := loadState()
-	if _, err := tea.NewProgram(newModel(st, err)).Run(); err != nil {
+	if _, err := tea.NewProgram(newModel()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, theme.New().Error.Render("clip: "+err.Error()))
 		os.Exit(1)
 	}
