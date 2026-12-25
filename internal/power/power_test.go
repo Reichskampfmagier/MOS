@@ -107,13 +107,14 @@ func TestCommands(t *testing.T) {
 			t.Fatalf("update: %+v", got)
 		}
 		up := got[0]
-		if up.Argv[0] != inhibit || !reflect.DeepEqual(up.Argv[len(up.Argv)-3:], []string{pacman, "-Syu", "--noconfirm"}) {
+		if up.Argv[0] != inhibit || !reflect.DeepEqual(up.Argv[len(up.Argv)-2:], []string{ConfHelper, "update"}) {
 			t.Errorf("update command: %v", up.Argv)
 		}
 		if up.IgnoreFailure != (onErr == GoOnError) {
 			t.Errorf("onErr %v: IgnoreFailure %v", onErr, up.IgnoreFailure)
 		}
-		if !reflect.DeepEqual(got[1], Command{Argv: []string{systemctl, "poweroff"}}) {
+		// Последняя команда проверяет чужой pacman: её сбой не прощается и при GoOnError.
+		if !reflect.DeepEqual(got[1], Command{Argv: []string{ConfHelper, "finish", "poweroff"}}) {
 			t.Errorf("after update: %+v", got[1])
 		}
 	}
@@ -192,20 +193,23 @@ func TestIdleWatchAlways(t *testing.T) {
 	if v := w.Check(at(31), 0, true); v != Wait {
 		t.Fatal("slept while inhibited")
 	}
-	if v := w.Check(at(32), 0, false); v != SleepNow {
+	if v := w.Check(at(32), 0, false); v != Wait {
+		t.Fatal("slept right after the update, before poweroff")
+	}
+	if v := w.Check(at(61), 0, false); v != SleepNow {
 		t.Fatal("no sleep after 30 s")
 	}
-	if v := w.Resumed(at(33)); v != Wait {
+	if v := w.Resumed(at(62)); v != Wait {
 		t.Fatal("always must keep watching")
 	}
-	if v := w.Check(at(40), 0, false); v != Wait {
+	if v := w.Check(at(70), 0, false); v != Wait {
 		t.Fatal("slept again too soon after resume")
 	}
-	if v := w.Check(at(63), 0, false); v != SleepNow {
+	if v := w.Check(at(92), 0, false); v != SleepNow {
 		t.Fatal("no second sleep after resume")
 	}
-	w.Check(at(64), 1, false) // вошёл
-	if v := w.Check(at(120), 1, false); v != Wait {
+	w.Check(at(93), 1, false) // вошёл
+	if v := w.Check(at(150), 1, false); v != Wait {
 		t.Fatal("slept with a session")
 	}
 }

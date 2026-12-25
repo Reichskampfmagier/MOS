@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -16,22 +17,54 @@ import (
 	"magicos/internal/theme"
 )
 
+// passLimit — самый длинный пароль системы, в знаках.
+const passLimit = 256
+
 // authField — поле пароля системы под меню: его просит polkit, когда
 // назначают действие с обновлением.
 type authField struct {
 	req      polkit.Request
-	text     []rune
+	text     []rune // место — сразу на passLimit: набранное не переносится в новую память
 	picked   time.Time
 	checking bool   // пароль отправили — ждём ответ
 	err      string // прошлая попытка не удалась
 }
 
-// wipe затирает введённое.
+func newAuth(req polkit.Request) *authField {
+	return &authField{req: req, text: make([]rune, 0, passLimit), picked: time.Now()}
+}
+
+// of — поле a — для запроса req (nil — поля нет).
+func (a *authField) of(req polkit.Request) bool { return a != nil && a.req.Done == req.Done }
+
+// watch ждёт конца запроса: поле на экране живёт столько же.
+func (a *authField) watch() tea.Cmd {
+	req := a.req
+	return func() tea.Msg { <-req.Done; return authGoneMsg{req} }
+}
+
+// wipe затирает введённое, и стёртое Backspace тоже.
 func (a *authField) wipe() {
-	for i := range a.text {
-		a.text[i] = 0
-	}
+	clear(a.text[:cap(a.text)])
 	a.text = a.text[:0]
+}
+
+// bytes — пароль в UTF-8 сразу в []byte: строку (string) из памяти не стереть.
+func (a *authField) bytes() []byte {
+	b := make([]byte, 0, len(a.text)*utf8.UTFMax)
+	for _, r := range a.text {
+		b = utf8.AppendRune(b, r)
+	}
+	return b
+}
+
+// paste — вставка из буфера обмена.
+func (a *authField) paste(s string) {
+	text, _, ok := theme.PasteText(s, a.text, len(a.text), passLimit)
+	if a.err = ""; !ok {
+		a.err = "too long to paste"
+	}
+	a.text = text
 }
 
 // nameW — ширина колонки имён действий.
@@ -81,9 +114,9 @@ func (m model) View() tea.View {
 		b.WriteString(ansi.Truncate(l, w, "…") + "\n")
 	}
 	b.WriteString("  " + st.Hint.Render(bar))
-	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
-	v := tea.NewView(b.String())
-	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
+	frame := b.String()
+	v := tea.NewView(frame + theme.GapIn(m.height, theme.FrameLines(frame))) // окно чуть выше низа терминала
+	v.KeyboardEnhancements = theme.Keyboard                                  // клавиши на любой раскладке
 	return v
 }
 
@@ -212,7 +245,8 @@ const ExecMinW = 56
 //	○ hooks
 //	  log  linux-7.2.10-1-x86_64 downloading...
 //
-// Пройденный этап — тёмно-зелёный ✓, текущий мигает оранжевым,
+// На месте sync — и то, что бывает до обновления: ожидание чужого pacman,
+// ключи. Пройденный этап — тёмно-зелёный ✓, текущий мигает оранжевым,
 // предстоящие — серые ○; этап, на котором упало, — коралловый «!».
 
 // execLines — строки экрана выполнения шириной w (0 — для замера).
@@ -220,21 +254,38 @@ func (m model) execLines(st theme.Styles, w int) []string {
 	p := m.shown()
 	ask := ""
 	if m.asking {
-		q := "cancel?"
-		if p.Status == power.Failed {
-			q = "dismiss?"
-		}
-		ask = " " + m.st.Chip(theme.Progress, q) // вопрос не мигает
+		ask = " " + m.st.Chip(theme.Progress, cancelWord(p)+"?") // вопрос не мигает
 	}
 	switch {
 	case p.Status == power.Waiting:
 		return m.timerLines(st, p, w, ask)
 	case p.Update:
 		out := m.updateLines(st, p)
-		out[0] += ask
+		out[0] = withAsk(out[0], ask, w)
 		return out
+	case p.Status == power.Failed:
+		return []string{withAsk(m.failedLine(st, p), ask, w)}
 	}
-	return []string{"  " + st.Selected.Render(doingNow[p.Action])}
+	l := "  " + st.Selected.Render(doingNow[p.Action])
+	if m.progress.Doing != "" { // ждёт чужой pacman
+		l += st.Header.Render("  " + theme.Safe(m.progress.Doing))
+	}
+	return []string{withAsk(l, ask, w)}
+}
+
+// withAsk — строка l с вопросом ask в конце. Вопрос виден всегда: в узком
+// окне шириной w (0 — без предела) место ему уступает строка.
+func withAsk(l, ask string, w int) string {
+	if ask != "" && w > 0 {
+		l = ansi.Truncate(l, max(w-lipgloss.Width(ask), 0), "…")
+	}
+	return l + ask
+}
+
+// failedLine — действие не удалось: какое и почему.
+func (m model) failedLine(st theme.Styles, p *power.Pending) string {
+	e := lipgloss.NewStyle().Foreground(m.st.Color(theme.Error))
+	return "  " + e.Render(theme.GlyphError) + " " + st.Selected.Render(p.Action.Name()) + "   " + e.Render(theme.Safe(m.reason))
 }
 
 // timerLines — ожидание таймера: срок, сколько осталось и шкала; ask —
@@ -248,9 +299,10 @@ func (m model) timerLines(st theme.Styles, p *power.Pending, w int, ask string) 
 	if p.Locked {
 		left += st.Header.Render(" · can't be canceled")
 	}
-	right := st.Header.Render("left ") + fg(m.st.Progress).Render(remaining(p.When.Sub(m.now))) + ask
+	right := st.Header.Render("left ") + fg(m.st.Progress).Render(remaining(p.When.Sub(m.now)))
 	l := "  " + left
-	l += strings.Repeat(" ", max(w-lipgloss.Width(l)-lipgloss.Width(right), 2)) + right
+	l += strings.Repeat(" ", max(w-lipgloss.Width(l)-lipgloss.Width(right)-lipgloss.Width(ask), 2)) + right
+	l = withAsk(l, ask, w)
 	out := []string{l}
 	if p.Since.IsZero() || !p.When.After(p.Since) || w-2 < 20 {
 		return out
@@ -364,7 +416,7 @@ const StageBar = 20
 // updateLines — ход обновления по этапам pacman и последняя строка вывода.
 func (m model) updateLines(st theme.Styles, p *power.Pending) []string {
 	fg := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
-	pr := power.ParseProgress(m.log)
+	pr := m.progress
 	failed := p.Status == power.Failed
 	bar := func(done, total int) string {
 		k := 0
@@ -390,25 +442,30 @@ func (m model) updateLines(st theme.Styles, p *power.Pending) []string {
 			}
 		case s == pr.Stage && failed:
 			glyph, name = fg(m.st.Color(theme.Error)).Render(theme.GlyphError), st.Selected.Render(name)
-			info = fg(m.st.Color(theme.Error)).Render(pr.Err)
+			info = fg(m.st.Color(theme.Error)).Render(theme.Safe(m.reason))
 		case s == pr.Stage:
 			glyph = fg(m.st.SlowBlink(m.now, m.st.Progress)).Render(theme.GlyphProgress)
 			name = st.Selected.Render(name)
 			switch s {
+			case power.StageSync:
+				info = st.Header.Render(theme.Safe(pr.Doing))
 			case power.StagePackages:
 				info = st.Header.Render(packagesInfo(pr))
 			case power.StageDownload:
 				info = bar(pr.Got, pr.Packages) + st.Header.Render(fmt.Sprintf(" %d / %d", pr.Got, pr.Packages))
 			case power.StageInstall, power.StageHooks:
-				info = bar(pr.Done, pr.Total) + st.Header.Render(fmt.Sprintf(" %d / %d  ", pr.Done, pr.Total)) + st.Selected.Render(pr.Doing)
+				info = bar(pr.Done, pr.Total) + st.Header.Render(fmt.Sprintf(" %d / %d  ", pr.Done, pr.Total)) + st.Selected.Render(theme.Safe(pr.Doing))
 			}
 		default:
 			glyph, name = fg(st.Gray[0]).Render(theme.GlyphInactive), st.Dim.Render(name)
 		}
 		out = append(out, "  "+glyph+" "+name+info)
 	}
-	if pr.Last != "" && !failed {
-		out = append(out, "    "+st.Dim.Render("log  "+pr.Last))
+	switch {
+	case pr.Stage == power.StageDone && failed:
+		out = append(out, m.failedLine(st, p)) // обновилось, а выключиться не вышло
+	case pr.Last != "" && !failed:
+		out = append(out, "    "+st.Dim.Render("log  "+theme.Safe(pr.Last)))
 	}
 	return out
 }
@@ -522,6 +579,10 @@ func (m model) buttons(st theme.Styles, f field, cur bool, sep string) string {
 			{theme.Active, "once", o.autosleep == power.AutosleepOnce},
 			{theme.Active, "always", o.autosleep == power.AutosleepAlways}}
 	}
+	note := ""
+	if f == fAutosleep && o.autosleep == power.AutosleepOnce && m.autosleep == power.AutosleepAlways {
+		note = m.st.Dim.Render("  turns always off") // после этого раза автосна не будет
+	}
 	parts := make([]string, len(bs))
 	for i, b := range bs {
 		// Время, которое сейчас вводится, коротко гаснет раз в секунду.
@@ -531,20 +592,20 @@ func (m model) buttons(st theme.Styles, f field, cur bool, sep string) string {
 		}
 		parts[i] = m.st.Button(b.st, b.label, b.on)
 	}
-	return strings.Join(parts, sep)
+	return strings.Join(parts, sep) + note
 }
 
 // authLine — поле пароля системы.
 func (m model) authLine(st theme.Styles) string {
 	a := m.auth
 	fg := func(c color.Color, s string) string { return lipgloss.NewStyle().Foreground(c).Render(s) }
-	l := "    " + fg(st.Gray[1], "password for "+a.req.User+"  ") +
+	l := "    " + fg(st.Gray[1], "password for "+theme.Safe(a.req.User)+"  ") +
 		fg(st.Gray[3], strings.Repeat("•", len(a.text))) + fg(st.Blink(m.now, a.picked), theme.GlyphCaret)
 	switch {
 	case a.checking:
 		l += fg(st.Gray[1], "  checking…")
 	case a.err != "":
-		l += fg(st.Color(theme.Error), "  "+theme.GlyphError+" "+a.err)
+		l += fg(st.Color(theme.Error), "  "+theme.GlyphError+" "+theme.Safe(a.err))
 	}
 	return l
 }
@@ -575,11 +636,7 @@ func (m model) hints() []theme.KeyHint {
 	if m.executing() {
 		var hs []theme.KeyHint
 		if p := m.cancelable(); p != nil {
-			do := "cancel"
-			if p.Status == power.Failed {
-				do = "dismiss"
-			}
-			hs = append(hs, hint("x", do))
+			hs = append(hs, hint("x", cancelWord(p)))
 		}
 		return append(hs, hint("q", "close"))
 	}

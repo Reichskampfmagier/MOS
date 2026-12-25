@@ -27,8 +27,21 @@ import (
 //	( 1/38) Generating the configured locale...
 //	error: failed to commit transaction (conflicting files)
 //
+// Помощник power-conf добавляет к этому свои строки (LineWaiting и другие).
+//
 // Хуки печатают и своё (предупреждения, цвета) — это не ход обновления, и
 // в Last не попадает.
+
+// Строки помощника power-conf среди вывода pacman.
+const (
+	LineWaiting = ":: Waiting for another pacman to finish..."
+	LineKeyring = ":: Updating keyrings..."
+	LineUpdated = ":: Update finished"
+)
+
+// hookErrors — так pacman сообщает, что хук не удался. После установки это
+// не меняет его код выхода: он 0, как будто всё хорошо.
+var hookErrors = []string{"command failed to execute correctly", "command terminated by signal ", "unable to run hook "}
 
 // Stage — этап обновления.
 type Stage int
@@ -61,6 +74,7 @@ type Progress struct {
 	Total    int
 	Doing    string // что именно: пакет, проверка, хук
 	Err      string // последняя ошибка pacman; "" — не было
+	BadHook  string // первый хук после установки, который не удался; "" — таких нет
 	Last     string // последняя строка хода обновления (без вывода хуков)
 }
 
@@ -75,7 +89,8 @@ var (
 // ParseProgress — ход обновления по строкам вывода, от старых к новым.
 func ParseProgress(lines []string) Progress {
 	var p Progress
-	table := false // идут строки таблицы пакетов
+	table := false   // идут строки таблицы пакетов
+	keyring := false // сначала обновляются ключи: это ещё не само обновление
 	for _, raw := range lines {
 		l := strings.TrimSpace(colors.ReplaceAllString(raw, ""))
 		if table {
@@ -93,14 +108,30 @@ func ParseProgress(lines []string) Progress {
 		if l == "" {
 			continue
 		}
+		if keyring && !strings.HasPrefix(l, ":: Starting") {
+			continue // не вышло с ключами — скажет само обновление
+		}
 		known := true // строка хода обновления, а не вывод хука
 		switch {
 		case strings.HasPrefix(l, "error:"):
 			p.Err = strings.TrimSpace(strings.TrimPrefix(l, "error:"))
+			if p.Stage == StageHooks && p.BadHook == "" &&
+				slices.ContainsFunc(hookErrors, func(e string) bool { return strings.HasPrefix(p.Err, e) }) {
+				p.BadHook = p.Doing
+			}
+		case l == LineWaiting:
+			p.Doing = "waiting for another pacman"
+		case l == LineKeyring:
+			keyring, p.Doing = true, "keyrings"
+		case l == LineUpdated:
+			p.Stage, p.Doing = StageDone, ""
+		case p.Stage >= StageHooks && !step.MatchString(l):
+			known = false // хуки пишут что угодно, даже похожее на pacman
 		case strings.HasPrefix(l, ":: Synchronizing"):
-			p.Stage = StageSync
+			p.Stage, p.Doing = StageSync, ""
 		case strings.HasPrefix(l, ":: Starting"):
-			p.Stage = StagePackages
+			keyring = false
+			p.Stage, p.Doing = StagePackages, ""
 		case strings.HasPrefix(l, ":: Retrieving"):
 			p.Stage = StageDownload
 		case strings.HasPrefix(l, ":: Running pre-transaction"):
@@ -151,6 +182,20 @@ func ParseProgress(lines []string) Progress {
 		}
 	}
 	return p
+}
+
+// Reason — почему служба не удалась, по её выводу: последняя ошибка, а без
+// неё — последняя строка.
+func Reason(lines []string) string {
+	if e := ParseProgress(lines).Err; e != "" {
+		return e
+	}
+	for _, l := range slices.Backward(lines) {
+		if l = strings.TrimSpace(colors.ReplaceAllString(l, "")); l != "" {
+			return l
+		}
+	}
+	return "no details in the journal"
 }
 
 // stripVersion — имя пакета без версии: «linux-7.3.6.arch1-1» → «linux».

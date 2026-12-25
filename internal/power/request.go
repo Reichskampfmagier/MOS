@@ -128,7 +128,13 @@ const (
 	AutosleepOff    Autosleep = iota // не засыпать
 	AutosleepOnce                    // только после этого выхода
 	AutosleepAlways                  // всегда
+
+	// AutosleepKeep — не менять (или положение не удалось узнать).
+	AutosleepKeep Autosleep = -1
 )
+
+// On — после выхода компьютер заснёт.
+func (s Autosleep) On() bool { return s == AutosleepOnce || s == AutosleepAlways }
 
 // Name — имя положения: оно же аргумент помощника power-conf.
 func (s Autosleep) Name() string {
@@ -154,7 +160,8 @@ type Request struct {
 
 	// Locked — таймер нельзя отменить: ни из powermenu, ни systemctl stop
 	// (RefuseManualStop). Его ставит принудительное меню sleep-saver, если
-	// так выбрано в intrusive. Сработает — и пропадёт сам.
+	// так выбрано в intrusive. Сработает — и пропадёт сам. У обновления —
+	// нельзя отказаться от действия после него (StayUnit).
 	Locked bool
 }
 
@@ -163,7 +170,7 @@ func (r Request) Check() error {
 	if r.Update && !r.Action.CanUpdate() {
 		return ErrNoUpdate
 	}
-	if r.Autosleep != AutosleepOff && !r.Action.CanAutosleep() {
+	if r.Autosleep.On() && !r.Action.CanAutosleep() {
 		return ErrNoAutoSlp
 	}
 	return nil

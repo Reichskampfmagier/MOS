@@ -1,4 +1,4 @@
-// power-conf — помощник powermenu с правами root. Только автосон:
+// power-conf — помощник powermenu. Автосон — с правами root:
 //
 //	power-conf autosleep off|once|always  — через pkexec (polkit:
 //	                                        org.magicos.power.autosleep)
@@ -7,16 +7,28 @@
 //
 // Положение автосна — это состояние служб в systemd (internal/power/
 // autosleep.go): помощник их включает и выключает, сторож усыпляет
-// компьютер, когда в системе никого нет. Обновление и сами действия
-// запускает systemd.
+// компьютер, когда в системе никого нет.
+//
+// Команды служб отложенных действий (их запускает systemd; без обновления —
+// с правами пользователя, с обновлением — от root, см. update.go):
+//
+//	power-conf on-time <секунды от эпохи> — срок не проспали
+//	power-conf pacman-idle                — чужой pacman кончил работу
+//	power-conf update                     — обновить систему
+//	power-conf finish reboot|poweroff     — действие после обновления
+//
+// Через pkexec без пароля доступен только autosleep (правило polkit).
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"magicos/internal/power"
 )
@@ -32,13 +44,41 @@ func main() {
 		}
 	case len(args) == 2 && args[0] == "autosleep-watch" && (args[1] == "always" || args[1] == "once"):
 		err = watch(args[1] == "once")
+	case len(args) > 0 && args[0] != "autosleep" && args[0] != "autosleep-watch":
+		if err = step(args); err != nil {
+			if err != errTold {
+				fmt.Fprintln(os.Stderr, "error: "+err.Error())
+			}
+			os.Exit(1)
+		}
 	default:
-		err = fmt.Errorf("usage: power-conf autosleep off|once|always")
+		err = errUsage
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "power-conf: "+err.Error())
 		os.Exit(1)
 	}
+}
+
+var errUsage = errors.New("usage: power-conf autosleep off|once|always")
+
+// step — команда службы отложенного действия.
+func step(args []string) error {
+	switch {
+	case len(args) == 2 && args[0] == "on-time":
+		when, err := parseTime(args[1])
+		if err != nil {
+			return err
+		}
+		return power.OnTime(when, time.Now())
+	case len(args) == 1 && args[0] == "pacman-idle":
+		return newWaiter().wait()
+	case len(args) == 1 && args[0] == "update":
+		return update()
+	case len(args) == 2 && args[0] == "finish" && (args[1] == "reboot" || args[1] == "poweroff"):
+		return finish(args[1])
+	}
+	return errUsage
 }
 
 func parseAutosleep(s string) (power.Autosleep, error) {
@@ -52,16 +92,19 @@ func parseAutosleep(s string) (power.Autosleep, error) {
 
 // unitCommands — какие команды systemctl приводят службы к положению s.
 // «Только в этот раз» отменяет «всегда»: так его и выбирают — на один выход.
+// Сначала останавливается прежняя служба, и только потом запускается новая:
+// каталог отсчёта (RuntimeDirectory) у них общий, и остановленная последней
+// унесла бы его с собой.
 func unitCommands(s power.Autosleep) [][]string {
-	always := []string{"disable", "--now", power.AutosleepUnit}
-	once := []string{"stop", "--no-block", power.AutosleepOnceUnit}
+	alwaysOff := []string{"disable", "--now", power.AutosleepUnit}
+	onceOff := []string{"stop", power.AutosleepOnceUnit}
 	switch s {
 	case power.AutosleepAlways:
-		always = []string{"enable", "--now", power.AutosleepUnit}
+		return [][]string{onceOff, {"enable", "--now", power.AutosleepUnit}}
 	case power.AutosleepOnce:
-		once = []string{"start", "--no-block", power.AutosleepOnceUnit}
+		return [][]string{alwaysOff, {"start", "--no-block", power.AutosleepOnceUnit}}
 	}
-	return [][]string{always, once}
+	return [][]string{alwaysOff, onceOff}
 }
 
 // setAutosleep — службы в положении s, старая настройка logind убрана.
@@ -97,10 +140,12 @@ func removeLegacy(root string) error {
 	return nil
 }
 
+const systemctlBin = "/usr/bin/systemctl"
+
 func systemctl(args ...string) error {
-	out, err := exec.Command("/usr/bin/systemctl", args...).CombinedOutput()
+	out, err := exec.Command(systemctlBin, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemctl %v: %v: %s", args, err, out)
+		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
 	}
 	return nil
 }

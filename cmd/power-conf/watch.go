@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -11,9 +12,10 @@ import (
 	"magicos/internal/power"
 )
 
-// Сторож автосна: раз в секунду считает сессии людей и, когда никого нет
+// Сторож автосна: считает сессии людей и, когда никого нет
 // power.AutosleepAfter, усыпляет компьютер. Решает power.IdleWatch, здесь —
-// только logind.
+// только logind. О входе и выходе logind сообщает сам; раз в секунду сторож
+// проверяет, только пока идёт отсчёт, — его показывает экран входа.
 
 const (
 	login1Name = "org.freedesktop.login1"
@@ -22,8 +24,24 @@ const (
 	ifSession  = login1Name + ".Session"
 )
 
-// checkEvery — как часто проверять сессии.
-const checkEvery = time.Second
+// Как часто проверять сессии: пока идёт отсчёт и пока кто-то в системе (на
+// случай, если сессия закрывается без сигнала).
+const (
+	countEvery = time.Second
+	checkEvery = 10 * time.Second
+)
+
+// pause — через сколько проверить снова.
+func pause(w *power.IdleWatch, now time.Time) time.Duration {
+	if _, counting := w.Left(now); counting {
+		return countEvery
+	}
+	return checkEvery
+}
+
+// errNoBus — системная шина пропала: без неё сторож слеп. systemd запустит
+// его снова (Restart=on-failure).
+var errNoBus = errors.New("system bus is gone")
 
 func watch(once bool) error {
 	conn, err := dbus.ConnectSystemBus()
@@ -31,40 +49,54 @@ func watch(once bool) error {
 		return err
 	}
 	defer conn.Close()
+	return watchBus(conn, once, power.AutosleepStatusPath)
+}
+
+// watchBus — сторож на шине conn; отсчёт пишет в файл status.
+func watchBus(conn *dbus.Conn, once bool, status string) error {
 	// Пробуждение — сигнал PrepareForSleep(false).
-	if err := conn.AddMatchSignal(dbus.WithMatchInterface(ifLogin1), dbus.WithMatchObjectPath(login1Path),
-		dbus.WithMatchMember("PrepareForSleep")); err != nil {
-		return err
+	for _, member := range []string{"PrepareForSleep", "SessionNew", "SessionRemoved"} {
+		if err := conn.AddMatchSignal(dbus.WithMatchInterface(ifLogin1), dbus.WithMatchObjectPath(login1Path),
+			dbus.WithMatchMember(member)); err != nil {
+			return err
+		}
 	}
 	sig := make(chan *dbus.Signal, 16)
 	conn.Signal(sig)
 
 	w := power.IdleWatch{Once: once, After: power.AutosleepAfter}
 	warned := false // ошибку записи отсчёта — один раз
-	tick := time.NewTicker(checkEvery)
-	defer tick.Stop()
+	check := func() power.Verdict {
+		n, err := people(conn)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "power-conf: sessions:", err)
+			return power.Wait // logind перезапускается — проверим в следующий раз
+		}
+		now, held := time.Now(), inhibited(conn)
+		v := w.Check(now, n, held)
+		// Отсчёт для экрана входа; не вышло — автосон всё равно работает.
+		if err := power.WriteAutosleepStatus(status, power.NewAutosleepStatus(now, &w, held)); err != nil && !warned {
+			fmt.Fprintln(os.Stderr, "power-conf: status:", err)
+			warned = true
+		}
+		return v
+	}
+	next := time.NewTimer(0)
+	defer next.Stop()
 	for {
 		v := power.Wait
 		select {
-		case s := <-sig:
-			if len(s.Body) == 1 {
-				if before, _ := s.Body[0].(bool); !before {
-					v = w.Resumed(time.Now())
-				}
+		case s, ok := <-sig:
+			if !ok {
+				return errNoBus
 			}
-		case <-tick.C:
-			n, err := people(conn)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "power-conf: sessions:", err)
-				continue // logind перезапускается — проверим в следующий раз
+			if s.Name != ifLogin1+".PrepareForSleep" {
+				v = check()
+			} else if len(s.Body) == 1 && s.Body[0] == false {
+				v = w.Resumed(time.Now())
 			}
-			now, held := time.Now(), inhibited(conn)
-			v = w.Check(now, n, held)
-			// Отсчёт для экрана входа; не вышло — автосон всё равно работает.
-			if err := power.WriteAutosleepStatus(power.AutosleepStatusPath, power.NewAutosleepStatus(now, &w, held)); err != nil && !warned {
-				fmt.Fprintln(os.Stderr, "power-conf: status:", err)
-				warned = true
-			}
+		case <-next.C:
+			v = check()
 		}
 		switch v {
 		case power.SleepNow:
@@ -75,6 +107,7 @@ func watch(once bool) error {
 		case power.WatchDone:
 			return nil
 		}
+		next.Reset(pause(&w, time.Now()))
 	}
 }
 
@@ -105,7 +138,7 @@ func blocksSleep(what string) bool {
 	return false
 }
 
-// people — сколько открыто сессий людей: класс user, не закрывающихся.
+// people — сколько открыто сессий людей, не закрывающихся.
 func people(conn *dbus.Conn) (int, error) {
 	var list []struct {
 		ID   string
@@ -119,14 +152,23 @@ func people(conn *dbus.Conn) (int, error) {
 	}
 	n := 0
 	for _, s := range list {
-		if ok, err := person(conn, s.Path); err == nil && ok {
+		ok, err := person(conn, s.Path)
+		var de dbus.Error
+		if errors.As(err, &de) && de.Name == "org.freedesktop.DBus.Error.UnknownObject" {
+			continue // сессия успела закрыться
+		}
+		if err != nil {
+			return 0, err // не знаем — не усыпляем
+		}
+		if ok {
 			n++
 		}
 	}
 	return n, nil
 }
 
-// person — сессия человека: класс user и не в состоянии closing.
+// person — сессия человека: класс user или его разновидность (у root —
+// user-early, бывают user-light и user-incomplete), не в состоянии closing.
 func person(conn *dbus.Conn, path dbus.ObjectPath) (bool, error) {
 	obj := conn.Object(login1Name, path)
 	class, err := obj.GetProperty(ifSession + ".Class")
@@ -137,5 +179,6 @@ func person(conn *dbus.Conn, path dbus.ObjectPath) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return class.Value() == "user" && state.Value() != "closing", nil
+	c, _ := class.Value().(string)
+	return (c == "user" || strings.HasPrefix(c, "user-")) && state.Value() != "closing", nil
 }

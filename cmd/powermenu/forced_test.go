@@ -100,11 +100,22 @@ func TestForcedPoweroff(t *testing.T) {
 	}
 }
 
+// С --locked и от перезагрузки после обновления не отказаться.
+func TestForcedLockedUpdate(t *testing.T) {
+	f := &fake{}
+	m := newForcedModel(f)
+	m.locked = true
+	press(t, m, "r", "up", "enter")
+	if len(f.scheduled) != 1 || !f.scheduled[0].Locked {
+		t.Fatalf("scheduled %+v", f.scheduled)
+	}
+}
+
 // Закрыли — выход через ForcedLogoutIn и отметка для sleep-saver.
 func TestForcedClose(t *testing.T) {
 	f := &fake{autosleep: power.AutosleepOnce}
 	m := closeForced(t, newForcedModel(f))
-	want := power.Request{Action: power.Logout, Delay: power.Delay{Mode: power.In, In: ForcedLogoutIn}, Autosleep: power.AutosleepOnce}
+	want := power.Request{Action: power.Logout, Delay: power.Delay{Mode: power.In, In: ForcedLogoutIn}, Autosleep: power.AutosleepKeep}
 	if len(f.scheduled) != 1 || f.scheduled[0] != want {
 		t.Fatalf("scheduled %+v", f.scheduled)
 	}

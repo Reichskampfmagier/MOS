@@ -9,11 +9,13 @@ import (
 	"magicos/internal/power"
 )
 
+// Прежняя служба останавливается до запуска новой и до конца (без
+// --no-block): каталог отсчёта у них общий.
 func TestUnitCommands(t *testing.T) {
 	cases := map[power.Autosleep][][]string{
-		power.AutosleepAlways: {{"enable", "--now", power.AutosleepUnit}, {"stop", "--no-block", power.AutosleepOnceUnit}},
+		power.AutosleepAlways: {{"stop", power.AutosleepOnceUnit}, {"enable", "--now", power.AutosleepUnit}},
 		power.AutosleepOnce:   {{"disable", "--now", power.AutosleepUnit}, {"start", "--no-block", power.AutosleepOnceUnit}},
-		power.AutosleepOff:    {{"disable", "--now", power.AutosleepUnit}, {"stop", "--no-block", power.AutosleepOnceUnit}},
+		power.AutosleepOff:    {{"disable", "--now", power.AutosleepUnit}, {"stop", power.AutosleepOnceUnit}},
 	}
 	for s, want := range cases {
 		if got := unitCommands(s); !reflect.DeepEqual(got, want) {

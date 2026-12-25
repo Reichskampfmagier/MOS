@@ -25,7 +25,8 @@ import (
 // Отменить таймер выхода можно (X, как любое назначенное действие), если
 // в intrusive не выбрано иное: тогда sleep-saver запускает меню с
 // --locked, и таймер ставится неотменяемым (power.Request.Locked) — его не
-// отменить ни здесь, ни в обычном powermenu, ни systemctl stop.
+// отменить ни здесь, ни в обычном powermenu, ни systemctl stop. Обновление,
+// выбранное в таком меню, тоже: остаться после него включённым не попросить.
 
 // ForcedLogoutIn — через сколько выход, если принудительное меню закрыли.
 const ForcedLogoutIn = 5 * time.Minute
@@ -49,7 +50,7 @@ func forcedClose(b backend, now time.Time, locked bool) error {
 		}
 	}
 	if !sooner {
-		r := power.Request{Action: power.Logout, Delay: power.Delay{Mode: power.In, In: ForcedLogoutIn}, Autosleep: b.Autosleep(), Locked: locked}
+		r := power.Request{Action: power.Logout, Delay: power.Delay{Mode: power.In, In: ForcedLogoutIn}, Autosleep: power.AutosleepKeep, Locked: locked}
 		if err := b.Schedule(r); err != nil {
 			return err
 		}

@@ -212,7 +212,7 @@ func (o options) chain(autosleep power.Autosleep) []stage {
 		s = append(s, stage{label: "update", at: ahead, edits: []field{fUpdate, fOnError}})
 	}
 	s = append(s, stage{label: o.action.Name(), at: ahead})
-	sleeps := o.action == power.Logout && o.autosleep != power.AutosleepOff ||
+	sleeps := o.action == power.Logout && o.autosleep.On() ||
 		o.action == power.Reboot && autosleep == power.AutosleepAlways
 	return append(s, ending(o.action, sleeps)...)
 }
@@ -242,9 +242,12 @@ func pendingChain(p power.Pending, now time.Time, autosleep power.Autosleep) []s
 			u.at, u.failed = current, true
 		}
 		s = append(s, u)
+		if p.Stay {
+			return append(s, stage{label: "stay on", at: result})
+		}
 	}
 	s = append(s, stage{label: p.Action.Name(), at: act})
-	sleeps := p.Action == power.Logout && autosleep != power.AutosleepOff ||
+	sleeps := p.Action == power.Logout && autosleep.On() ||
 		p.Action == power.Reboot && autosleep == power.AutosleepAlways
 	return append(s, ending(p.Action, sleeps)...)
 }
@@ -396,13 +399,16 @@ func longSpan(d time.Duration) string {
 func (m model) updatesLine(st theme.Styles) string {
 	u, uerr := m.updates, m.updatesErr
 	if p := m.shown(); m.executing() && p.Update && p.Status != power.Waiting {
-		if pr := power.ParseProgress(m.log); pr.Packages > 0 {
-			pu := pr.Updates(m.kernels)
+		if m.progress.Packages > 0 {
+			pu := m.progress.Updates(m.kernels)
 			u, uerr = &pu, ""
 		}
 	}
 	var v string
 	switch {
+	case m.pacman && !(m.executing() && m.shown().Update && m.shown().Status == power.Running):
+		// Чужое обновление: выключать компьютер сейчас нельзя.
+		v = lipgloss.NewStyle().Foreground(st.Color(theme.Busy)).Render(theme.GlyphBusy + " pacman is running")
 	case uerr != "":
 		v = lipgloss.NewStyle().Foreground(st.Color(theme.Error)).Render(theme.GlyphError + " " + uerr)
 	case u == nil:

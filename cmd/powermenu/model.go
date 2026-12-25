@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"time"
@@ -23,7 +24,8 @@ type (
 	listMsg  struct {
 		ps        []power.Pending
 		autosleep power.Autosleep
-		log       []string // вывод службы показанного действия (обновление)
+		log       []string // вывод службы показанного действия
+		pacman    bool     // pacman сейчас работает
 		err       error
 	}
 	doneMsg struct {
@@ -36,8 +38,12 @@ type (
 		err error
 	}
 	authRequestMsg struct{ req polkit.Request }
-	authResultMsg  struct{ err error }
-	closedMsg      struct{ err error } // принудительное меню закрыто (forcedClose)
+	authResultMsg  struct {
+		req polkit.Request
+		err error
+	}
+	authGoneMsg struct{ req polkit.Request } // запрос кончился: принят, отменён или polkitd передумал
+	closedMsg   struct{ err error }          // принудительное меню закрыто (forcedClose)
 )
 
 type model struct {
@@ -71,7 +77,10 @@ type model struct {
 	updates    *power.Updates // что ждёт обновления; nil — ещё проверяем
 	updatesErr string         // проверить не вышло
 	kernels    []string       // пакеты установленных ядер (для «incl.» во время обновления)
-	log        []string       // вывод идущего или упавшего обновления: ход pacman
+	listing    bool           // назначенное перечитывается: следующий раз — после ответа
+	pacman     bool           // pacman сейчас работает
+	progress   power.Progress // ход идущего или упавшего обновления
+	reason     string         // последнее, что сказала служба: у упавшей — причина
 	moved      time.Time      // когда курсор встал на строку списка: её шаг в цепочке коротко гаснет
 
 	graphics bool   // терминал умеет картинки (kitty): наконечник стрелки — картинкой
@@ -81,7 +90,8 @@ type model struct {
 func newModel(b backend) model {
 	now := time.Now()
 	host, _ := os.Hostname()
-	return model{b: b, st: theme.New(), now: now, host: host, boot: power.Boot(now), kernels: power.Kernels()}
+	return model{b: b, st: theme.New(), now: now, host: host, boot: power.Boot(now), kernels: power.Kernels(),
+		autosleep: power.AutosleepKeep} // пока не прочитали
 }
 
 func (m model) Init() tea.Cmd {
@@ -116,10 +126,10 @@ func (m model) list() tea.Cmd {
 	return func() tea.Msg {
 		ps, err := b.List()
 		var log []string
-		if len(ps) > 0 && ps[0].Update && ps[0].Status != power.Waiting {
+		if len(ps) > 0 && ps[0].Status != power.Waiting {
 			log, _ = b.Log(ps[0]) // не прочли — шкалы не будет, только подпись
 		}
-		return listMsg{ps, b.Autosleep(), log, err}
+		return listMsg{ps, b.Autosleep(), log, b.PacmanBusy(), err}
 	}
 }
 
@@ -149,14 +159,25 @@ func (m model) pendingFor(a power.Action) *power.Pending {
 }
 
 // cancelable — показанное назначенное действие, которое можно отменить
-// (или убрать упавшее); nil — нечего или нельзя: идущее обновление
-// прерывать нельзя.
+// (или убрать упавшее); nil — нечего или нельзя. Идущее обновление не
+// прерывается: отменяется действие после него.
 func (m model) cancelable() *power.Pending {
 	p := m.shown()
-	if p == nil || (p.Status == power.Running && p.System()) || (p.Status == power.Waiting && p.Locked) {
+	if p == nil || p.Stay || p.Locked && p.Status != power.Failed {
 		return nil
 	}
 	return p
+}
+
+// cancelWord — что сделает X с p: слово вопроса и подсказки.
+func cancelWord(p *power.Pending) string {
+	switch {
+	case p.Status == power.Failed:
+		return "dismiss"
+	case p.Status == power.Running && p.System():
+		return "stay on"
+	}
+	return "cancel"
 }
 
 // Update — шаг модели; если после него что-то мигает, а частых кадров
@@ -198,27 +219,43 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.ticking {
 			m.now = time.Time(msg)
 		}
+		if m.listing {
+			return m, tick() // система отвечает медленно: запросы не копим
+		}
+		m.listing = true
 		return m, tea.Batch(m.list(), tick())
 
 	case listMsg:
+		m.listing = false
 		if msg.err != nil {
 			m.status, m.statusS = describe(msg.err), theme.Error
 			break
 		}
-		m.pending, m.autosleep, m.log = msg.ps, msg.autosleep, msg.log
-		if m.asking && m.cancelable() == nil {
-			m.asking = false // пока спрашивали, таймер сработал
+		asked := ""
+		if p := m.cancelable(); p != nil {
+			asked = cancelWord(p)
+		}
+		m.pending, m.autosleep, m.pacman = msg.ps, msg.autosleep, msg.pacman
+		m.progress, m.reason = power.ParseProgress(msg.log), power.Reason(msg.log)
+		if o := m.opts; o != nil && o.autosleep == power.AutosleepKeep {
+			o.autosleep = msg.autosleep // действие выбрали раньше, чем узнали
+		}
+		if p := m.cancelable(); m.asking && (p == nil || cancelWord(p) != asked) {
+			m.asking = false // пока спрашивали, таймер сработал: вопрос был о другом
 		}
 
 	case doneMsg:
 		m.busy = false
-		m.auth = nil
+		m.clearAuth()
 		dropped := m.dropped
 		m.dropped = false
 		if msg.err != nil {
 			m.status, m.statusS = describe(msg.err), theme.Error
 			if dropped {
 				m.status = "canceled" // отказались сами — systemd отвечает «нет доступа»
+			}
+			if errors.Is(msg.err, power.ErrFailed) {
+				m.status, m.opts = "", nil // причину покажет экран выполнения
 			}
 			return m, m.list()
 		}
@@ -240,11 +277,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case authRequestMsg:
 		if m.busy && m.auth == nil {
-			m.auth = &authField{req: msg.req, picked: time.Now()}
-		} else {
-			go func() { msg.req.Reply <- nil }() // пароль сейчас никто не ждёт — отказ
+			m.auth = newAuth(msg.req)
+			return m, tea.Batch(m.waitAuth(), m.auth.watch())
 		}
+		go msg.req.Cancel() // пароль сейчас никто не ждёт — отказ
 		return m, m.waitAuth()
+
+	case authGoneMsg:
+		if m.auth.of(msg.req) {
+			m.clearAuth() // дальше ответит systemd
+		}
+
+	case tea.PasteMsg:
+		if a := m.auth; a != nil && !a.checking {
+			a.paste(msg.Content)
+		}
 
 	case closedMsg:
 		m.busy = false
@@ -255,13 +302,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.exit()
 
 	case authResultMsg:
-		if a := m.auth; a != nil {
-			a.checking = false
-			if msg.err != nil {
-				a.err, a.picked = msg.err.Error(), time.Now()
-			} else {
-				m.auth = nil // принят — дальше ответит systemd
-			}
+		if a := m.auth; a.of(msg.req) {
+			a.checking, a.picked = false, time.Now()
+			if msg.err != nil && !errors.Is(msg.err, polkit.ErrCanceled) {
+				a.err = msg.err.Error()
+			} // принят или отменён — поле уберёт authGoneMsg
 		}
 
 	case tea.KeyReleaseMsg:
@@ -372,8 +417,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // execKey — клавиша на экране выполнения: X — «cancel?» (у упавшего —
-// «dismiss?»), Esc и Q — закрыть окно: назначенное живёт в systemd. Пока
-// идёт обновление, отменить нельзя. Выбрать другое — после отмены.
+// «dismiss?», у идущего обновления — «stay on?»: оно закончится, а
+// компьютер не выключится), Esc и Q — закрыть окно: назначенное живёт в
+// systemd. Выбрать другое — после отмены.
 func (m model) execKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "q", "esc":
@@ -390,9 +436,9 @@ func (m model) execKey(k string) (tea.Model, tea.Cmd) {
 // (when, а в принудительном меню — следующую за action). Срок и
 // обновление прежнего выбора сохраняются, если у a они есть.
 func (m *model) choose(a power.Action) {
-	o := newOptions(a, m.now, m.b.Autosleep())
+	o := newOptions(a, m.now, m.autosleep)
 	if m.forced {
-		o = newForced(a, m.b.Autosleep())
+		o = newForced(a, m.autosleep)
 	}
 	if p := m.opts; p != nil {
 		o.when, o.in, o.at = p.when, p.in, p.at
@@ -455,6 +501,7 @@ func (m model) optionsKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil // Enter подтверждает только на строке подтверждения
 		}
 		r := o.request()
+		r.Locked = m.locked && r.Update // --locked: и от выключения после обновления не отказаться
 		if _, err := r.Delay.Deadline(m.now); err != nil {
 			m.status, m.statusS = "set a time", theme.Error
 			return m, nil
@@ -473,16 +520,18 @@ func (m model) optionsKey(k string) (tea.Model, tea.Cmd) {
 }
 
 // authKey — клавиша в поле пароля системы: буквы — в поле, Enter —
-// проверить, Esc или Backspace на пустом поле — отказаться.
+// проверить, Esc (и во время проверки) или Backspace на пустом поле —
+// отказаться.
 func (m model) authKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	a := m.auth
+	if k == "esc" {
+		m.dropAuth()
+		return m, nil
+	}
 	if a.checking {
 		return m, nil // ждём ответ помощника polkit
 	}
 	switch k {
-	case "esc":
-		m.dropAuth()
-		return m, nil
 	case "backspace":
 		if len(a.text) == 0 {
 			m.dropAuth()
@@ -492,28 +541,32 @@ func (m model) authKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 		if len(a.text) == 0 {
 			return m, nil
 		}
-		pass := []byte(string(a.text))
+		pass := a.bytes()
 		a.wipe()
 		a.checking, a.err = true, ""
 		req := a.req
-		return m, func() tea.Msg {
-			req.Reply <- pass
-			return authResultMsg{<-req.Result}
-		}
+		return m, func() tea.Msg { return authResultMsg{req, req.Answer(pass)} }
 	}
-	if text, ok := theme.EditText(msg, a.text, 256); ok {
+	if text, ok := theme.EditText(msg, a.text, passLimit); ok {
 		a.text = text
 	}
 	return m, nil
 }
 
+// clearAuth убирает поле пароля; набранное затирается.
+func (m *model) clearAuth() {
+	if m.auth != nil {
+		m.auth.wipe()
+		m.auth = nil
+	}
+}
+
 // dropAuth — отказаться от пароля: polkit ответит systemd отказом, и
 // назначение вернётся с ошибкой «canceled».
 func (m *model) dropAuth() {
-	a := m.auth
-	a.wipe()
-	m.auth, m.dropped = nil, true
-	go func() { a.req.Reply <- nil }()
+	go m.auth.req.Cancel()
+	m.clearAuth()
+	m.dropped = true
 }
 
 // close — закрыть меню по просьбе человека (q, Esc). Принудительное меню

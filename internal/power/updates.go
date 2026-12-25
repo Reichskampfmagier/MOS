@@ -3,13 +3,18 @@ package power
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"magicos/internal/safefile"
 )
 
 // Updates — что ждёт обновления: сколько пакетов и какие из них — ядра
@@ -28,10 +33,61 @@ const checkupdates = "/usr/bin/checkupdates"
 // pkgbase с именем его пакета. Так ядра узнаются без списка имён.
 const modulesDir = "/usr/lib/modules"
 
+// Ответ checkupdates годится UpdatesFresh, если с тех пор пакеты не
+// менялись: меню открывают часто, а каждая проверка качает базы. Дольше
+// updatesWait проверку не ждём.
+const (
+	UpdatesFresh = 15 * time.Minute
+	updatesWait  = 2 * time.Minute
+	installedDir = "/var/lib/pacman/local" // установленные пакеты: меняется с каждым из них
+)
+
 // CheckUpdates — что ждёт обновления. Может идти несколько секунд: качает
 // базу пакетов.
 func CheckUpdates() (Updates, error) {
-	out, err := exec.Command(checkupdates).Output()
+	run := os.Getenv("XDG_RUNTIME_DIR")
+	if run == "" {
+		return askUpdates()
+	}
+	return cachedUpdates(filepath.Join(run, "magicos-updates.json"), installedDir, time.Now(), askUpdates)
+}
+
+// savedUpdates — ответ checkupdates в файле; At — когда спросили, мс от эпохи.
+type savedUpdates struct {
+	At int64 `json:"at"`
+	Updates
+}
+
+// cachedUpdates — ответ из файла path, а если он устарел или пакеты в
+// installed с тех пор менялись — от ask.
+func cachedUpdates(path, installed string, now time.Time, ask func() (Updates, error)) (Updates, error) {
+	var s savedUpdates
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &s) == nil {
+		at := time.UnixMilli(s.At)
+		fi, err := os.Stat(installed)
+		if age := now.Sub(at); err == nil && age >= 0 && age < UpdatesFresh && fi.ModTime().Before(at) {
+			return s.Updates, nil
+		}
+	}
+	u, err := ask()
+	if err != nil {
+		return u, err
+	}
+	if b, err := json.Marshal(savedUpdates{now.UnixMilli(), u}); err == nil {
+		_ = safefile.Write(path, b, 0o600) // не записали — спросим снова
+	}
+	return u, nil
+}
+
+func askUpdates() (Updates, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), updatesWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, checkupdates)
+	// Это скрипт: остановить нужно и pacman, который он запустил.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() == 2 {
 		return Updates{}, nil

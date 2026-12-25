@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"magicos/internal/polkit"
 	"magicos/internal/power"
+	"magicos/internal/theme"
 )
 
 type fake struct {
@@ -19,16 +21,27 @@ type fake struct {
 	autosleep power.Autosleep
 	log       []string
 	closed    int // сколько раз оставили отметку ForcedMark
+	pacman    bool
+	err       error // чем кончается Schedule
 }
 
 func (f *fake) List() ([]power.Pending, error)      { return f.pending, nil }
-func (f *fake) Schedule(r power.Request) error      { f.scheduled = append(f.scheduled, r); return nil }
+func (f *fake) Schedule(r power.Request) error      { f.scheduled = append(f.scheduled, r); return f.err }
 func (f *fake) Cancel(p power.Pending) error        { f.canceled = append(f.canceled, p); return nil }
 func (f *fake) Autosleep() power.Autosleep          { return f.autosleep }
+func (f *fake) PacmanBusy() bool                    { return f.pacman }
 func (f *fake) NextAuth() polkit.Request            { select {} }
 func (f *fake) Updates() (power.Updates, error)     { return power.Updates{}, nil }
 func (f *fake) Log(power.Pending) ([]string, error) { return f.log, nil }
 func (f *fake) Closed(time.Time) error              { f.closed++; return nil }
+
+// loaded — меню, которое уже прочитало состояние системы.
+func loaded(t *testing.T, f *fake) model {
+	t.Helper()
+	m := newModel(f)
+	mm, _ := m.Update(m.list()())
+	return mm.(model)
+}
 
 // press — клавиша; если модель вернула команду с результатом действия,
 // выполняет её и отдаёт результат модели.
@@ -199,7 +212,7 @@ func TestUpdateRows(t *testing.T) {
 
 func TestLogoutAutosleep(t *testing.T) {
 	f := &fake{autosleep: power.AutosleepAlways}
-	m := newModel(f)
+	m := loaded(t, f)
 	m, _ = press(t, m, "l", "down")
 	if m.opts.current() != fAutosleep || m.opts.autosleep != power.AutosleepAlways {
 		t.Fatalf("%+v", m.opts)
@@ -260,24 +273,183 @@ func TestExecUpdating(t *testing.T) {
 	}
 }
 
-func TestRunningUpdateNotCancelable(t *testing.T) {
-	f := &fake{pending: []power.Pending{{Request: power.Request{Action: power.Logout, Update: false}, Status: power.Running},
-		{Request: power.Request{Action: power.Suspend}}}}
-	f.pending[0].Request = power.Request{Action: power.Reboot, Update: true}
-	m := newModel(f)
-	mm, _ := m.Update(listMsg{ps: f.pending})
-	m = mm.(model)
-	m.cursor = int(power.Reboot)
+// Идущее обновление не прерывается, но от действия после него можно
+// отказаться; уже отказались или меню было с --locked — нельзя.
+func TestStayOn(t *testing.T) {
+	run := power.Pending{Request: power.Request{Action: power.Reboot, Update: true}, Status: power.Running}
+	f := &fake{pending: []power.Pending{run}}
+	m, _ := press(t, loaded(t, f), "x")
+	if v := ansi.Strip(m.View().Content); !m.asking || !strings.Contains(v, "stay on?") {
+		t.Fatalf("no question:\n%s", v)
+	}
 	m, _ = press(t, m, "x")
-	if m.asking {
-		t.Fatal("running update must not be cancelable")
+	if len(f.canceled) != 0 {
+		t.Fatal("x twice must only ask")
+	}
+	if m, _ = press(t, m, "enter"); len(f.canceled) != 1 {
+		t.Fatalf("canceled %+v", f.canceled)
+	}
+	f.pending[0].Stay = true
+	m, _ = press(t, loaded(t, f), "x")
+	if m.asking || !strings.HasSuffix(chainText(m), "update ──→ stay on") {
+		t.Fatalf("already staying: %q", chainText(m))
+	}
+	f.pending[0].Stay, f.pending[0].Locked = false, true
+	if m, _ = press(t, loaded(t, f), "x"); m.asking {
+		t.Fatal("locked update must not be cancelable")
+	}
+}
+
+// Пока спрашивали «cancel?», началось обновление: Enter не должен ответить
+// на другой вопрос.
+func TestQuestionDropsOnChange(t *testing.T) {
+	f := &fake{pending: []power.Pending{{Request: power.Request{Action: power.Reboot, Update: true}, When: time.Now().Add(time.Second)}}}
+	m, _ := press(t, loaded(t, f), "x")
+	f.pending = []power.Pending{{Request: power.Request{Action: power.Reboot, Update: true}, Status: power.Running}}
+	mm, _ := m.Update(m.list()())
+	if mm.(model).asking {
+		t.Fatal("the question was about the timer")
+	}
+}
+
+// Не узнали автосон — меню не считает его выключенным и не меняет.
+func TestAutosleepUnknown(t *testing.T) {
+	f := &fake{autosleep: power.AutosleepKeep}
+	m, _ := press(t, loaded(t, f), "l", "up", "enter")
+	if len(f.scheduled) != 1 || f.scheduled[0].Autosleep != power.AutosleepKeep {
+		t.Fatalf("%+v", f.scheduled)
+	}
+	// Выбрали действие раньше, чем система ответила.
+	f = &fake{autosleep: power.AutosleepAlways}
+	m, _ = press(t, newModel(f), "l")
+	mm, _ := m.Update(m.list()())
+	if m = mm.(model); m.opts.autosleep != power.AutosleepAlways {
+		t.Fatalf("%+v", m.opts)
+	}
+}
+
+// Сон запрещён: окно остаётся, видны причина и вопрос.
+func TestFailedShowsReason(t *testing.T) {
+	f := &fake{err: fmt.Errorf("%w: x", power.ErrFailed), log: []string{"Call to Suspend failed: Operation inhibited\x1b[2J"},
+		pending: []power.Pending{{Request: power.Request{Action: power.Suspend}, Status: power.Failed}}}
+	m, _ := press(t, newModel(f), "s", "up", "enter")
+	if m.quit || m.opts != nil {
+		t.Fatal("the window must stay and show the failure")
+	}
+	mm, _ := m.Update(m.list()())
+	m, _ = press(t, mm.(model), "x")
+	v := m.View().Content
+	if s := ansi.Strip(v); !strings.Contains(s, "Operation inhibited") || !strings.Contains(s, "dismiss?") || strings.Contains(s, "suspending") {
+		t.Fatalf("%s", s)
+	}
+	if strings.Contains(v, "\x1b[2J") {
+		t.Fatal("foreign escape sequence on the screen")
+	}
+	// Обновилось, а выключиться не вышло.
+	f.pending = []power.Pending{{Request: power.Request{Action: power.Poweroff, Update: true}, Status: power.Failed}}
+	f.log = []string{":: Running post-transaction hooks...", "(1/1) X", power.LineUpdated, "error: another pacman is still running"}
+	if s := ansi.Strip(loaded(t, f).View().Content); !strings.Contains(s, "! poweroff   another pacman is still running") {
+		t.Fatalf("%s", s)
+	}
+}
+
+// Вопрос виден при любой ширине, а меню — целиком в терминале 24 строки.
+func TestSmallTerminal(t *testing.T) {
+	now := time.Now()
+	for _, p := range []power.Pending{
+		{Request: power.Request{Action: power.Poweroff, Update: true}, Since: now, When: now.Add(time.Hour)},
+		{Request: power.Request{Action: power.Suspend}, Status: power.Failed},
+		{Request: power.Request{Action: power.Poweroff, Update: true}, Status: power.Running},
+	} {
+		m := loaded(t, &fake{pending: []power.Pending{p}, log: []string{"error: " + strings.Repeat("long ", 20)}})
+		m, _ = press(t, m, "x")
+		for w := 14; w < 90; w++ {
+			m.width, m.height = w, 24
+			v := ansi.Strip(m.View().Content)
+			if !strings.Contains(v, cancelWord(&p)+"?") {
+				t.Fatalf("width %d, no question:\n%s", w, v)
+			}
+			if n := theme.FrameLines(v); n > 24 {
+				t.Fatalf("width %d: %d lines", w, n)
+			}
+		}
+	}
+	m := loaded(t, &fake{})
+	m, _ = press(t, m, "p", "down", "right")
+	m.width, m.height = 80, 24
+	if n := theme.FrameLines(m.View().Content); n > 24 {
+		t.Fatalf("%d lines", n)
+	}
+}
+
+// Работает чужой pacman — это видно до выбора.
+func TestPacmanRunning(t *testing.T) {
+	if v := ansi.Strip(loaded(t, &fake{pacman: true}).View().Content); !strings.Contains(v, "◉ pacman is running") {
+		t.Fatalf("%s", v)
+	}
+}
+
+// Система не успела ответить — второй запрос не отправляется.
+func TestNoPileUp(t *testing.T) {
+	m := newModel(&fake{})
+	mm, _ := m.Update(tickMsg(time.Now()))
+	if m = mm.(model); !m.listing {
+		t.Fatal("tick must read the state")
+	}
+	_, cmd := m.Update(tickMsg(time.Now()))
+	if _, many := cmd().(tea.BatchMsg); many {
+		t.Fatal("second request before the first answer")
+	}
+}
+
+func newRequest() polkit.Request {
+	return polkit.Request{User: "me", Reply: make(chan []byte, 1), Result: make(chan error, 1), Done: make(chan struct{})}
+}
+
+// polkitd закрыл запрос: Enter не зависает, поле уходит, набранное затёрто.
+func TestAuthGone(t *testing.T) {
+	m := newModel(&fake{})
+	m.busy = true
+	req := newRequest()
+	req.Reply = make(chan []byte) // никто не читает
+	mm, _ := m.Update(authRequestMsg{req})
+	mm, _ = mm.(model).Update(tea.PasteMsg{Content: "sécret\n"})
+	m = mm.(model)
+	text := m.auth.text
+	if string(m.auth.bytes()) != "sécret" {
+		t.Fatalf("pasted %q", m.auth.bytes())
+	}
+	mm, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = mm.(model)
+	if !m.auth.checking || text[0] != 0 {
+		t.Fatal("password must be sent and wiped")
+	}
+	close(req.Done)
+	res := make(chan tea.Msg, 1)
+	go func() { res <- cmd() }()
+	select {
+	case msg := <-res:
+		mm, _ = m.Update(msg)
+	case <-time.After(5 * time.Second):
+		t.Fatal("enter hangs on a closed request")
+	}
+	mm, _ = mm.(model).Update(authGoneMsg{req})
+	if m = mm.(model); m.auth != nil {
+		t.Fatal("the field must go with the request")
+	}
+	// Esc работает и во время проверки.
+	m.auth = newAuth(newRequest())
+	m.auth.checking = true
+	mm, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m = mm.(model); m.auth != nil || !m.dropped {
+		t.Fatal("esc must drop the field while checking")
 	}
 }
 
 func TestAuthField(t *testing.T) {
 	m := newModel(&fake{})
 	m.busy = true
-	req := polkit.Request{User: "me", Reply: make(chan []byte, 1), Result: make(chan error, 1)}
+	req := newRequest()
 	mm, _ := m.Update(authRequestMsg{req})
 	m = mm.(model)
 	if m.auth == nil {

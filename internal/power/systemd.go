@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -33,6 +35,10 @@ var (
 	ErrBusy = errors.New("update in progress")
 	// ErrNoSession — не нашлось графической сессии, из которой выходить.
 	ErrNoSession = errors.New("no session to log out of")
+	// ErrPassed — пока вводили пароль, срок прошёл.
+	ErrPassed = errors.New("the time has passed")
+	// ErrFailed — действие «сразу» не удалось; причина — в тексте ошибки.
+	ErrFailed = errors.New("failed")
 )
 
 // Manager — назначенные действия у systemd пользователя и системного.
@@ -41,6 +47,13 @@ var (
 type Manager struct {
 	user   *dbus.Conn // systemd пользователя
 	system *dbus.Conn // системный systemd и logind
+
+	log struct { // прочитанное из журнала: дальше — только новое
+		sync.Mutex
+		id     string // запуск службы, чей это вывод
+		cursor string // место последней строки
+		lines  []string
+	}
 }
 
 // NewManager — над готовыми подключениями к шинам пользователя и системы.
@@ -155,20 +168,56 @@ func (m *Manager) Log(p Pending) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, ok := v.Value().([]byte)
-	if !ok || len(id) == 0 {
+	raw, ok := v.Value().([]byte)
+	if !ok || len(raw) == 0 {
 		return nil, nil
 	}
-	out, err := exec.Command(journalctl, "--no-pager", "-q", "-o", "cat", "-n", "500",
-		fmt.Sprintf("_SYSTEMD_INVOCATION_ID=%x", id)).Output()
+	id := fmt.Sprintf("%x", raw)
+	m.log.Lock()
+	defer m.log.Unlock()
+	if m.log.id != id {
+		m.log.id, m.log.cursor, m.log.lines = id, "", nil
+	}
+	out, err := readJournal(logArgs(id, m.log.cursor))
 	if err != nil {
 		return nil, err
 	}
-	return strings.Split(strings.TrimRight(string(out), "\n"), "\n"), nil
+	lines, cursor := splitLog(out)
+	if m.log.lines = append(m.log.lines, lines...); cursor != "" {
+		m.log.cursor = cursor
+	}
+	return slices.Clone(m.log.lines), nil
+}
+
+// readJournal запускает journalctl (тесты подменяют).
+var readJournal = func(args []string) ([]byte, error) { return exec.Command(journalctl, args...).Output() }
+
+// logArgs — вывод запуска id: весь или только после места cursor.
+func logArgs(id, cursor string) []string {
+	args := []string{"--no-pager", "-q", "-o", "cat", "--show-cursor"}
+	if cursor != "" {
+		args = append(args, "--after-cursor="+cursor)
+	}
+	return append(args, "_SYSTEMD_INVOCATION_ID="+id)
+}
+
+// splitLog — строки вывода и место последней: его journalctl
+// (--show-cursor) пишет отдельной строкой в конце.
+func splitLog(out []byte) (lines []string, cursor string) {
+	s := strings.TrimSuffix(string(out), "\n")
+	if s == "" {
+		return nil, ""
+	}
+	lines = strings.Split(s, "\n")
+	last := len(lines) - 1
+	if c, ok := strings.CutPrefix(lines[last], "-- cursor: "); ok {
+		return lines[:last], c
+	}
+	return lines, ""
 }
 
 // List — назначенные действия: сначала у systemd пользователя, потом у
-// системного. Обычно одно: новое заменяет старое.
+// системного, упавшие — в конце. Обычно одно: новое заменяет старое.
 func (m *Manager) List() ([]Pending, error) {
 	var res []Pending
 	for _, conn := range []*dbus.Conn{m.user, m.system} {
@@ -180,8 +229,14 @@ func (m *Manager) List() ([]Pending, error) {
 		if err != nil {
 			return nil, err
 		}
+		if conn == m.system && slices.ContainsFunc(us, func(u unitStatus) bool { return u.Name == StayUnit && u.ActiveState == "active" }) {
+			for i := range ps {
+				ps[i].Stay = ps[i].Status == Running
+			}
+		}
 		res = append(res, ps...)
 	}
+	sort.SliceStable(res, func(i, j int) bool { return res[i].Status != Failed && res[j].Status == Failed })
 	return res, nil
 }
 
@@ -223,24 +278,21 @@ func interactiveCall(conn *dbus.Conn, dest string, path dbus.ObjectPath, method 
 	if len(args) > 0 {
 		msg.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(args...))
 	}
-	call := conn.Send(msg, nil)
-	if call.Err != nil {
-		return call.Err
-	}
-	return (<-call.Done).Err
+	return (<-conn.Send(msg, nil).Done).Err // и когда отправить не вышло
 }
 
 // Cancel — отменить назначенное действие или убрать упавшее. Идущее
-// обновление не прерывается: ErrBusy.
+// обновление не прерывается: отменяется только действие после него
+// (StayUnit, с паролем).
 func (m *Manager) Cancel(p Pending) error {
-	if p.Locked && p.Status == Waiting {
+	if p.Locked && (p.Status == Waiting || p.Status == Running && p.System()) {
 		return ErrLocked // systemd и сам откажет (RefuseManualStop)
 	}
 	name := p.UnitName()
 	switch p.Status {
 	case Running:
 		if p.System() {
-			return ErrBusy
+			return m.stay(p.Request)
 		}
 		return m.call(p.Request, "StopUnit", name+".service", "replace")
 	case Failed:
@@ -249,10 +301,51 @@ func (m *Manager) Cancel(p Pending) error {
 	return m.call(p.Request, "StopUnit", name+".timer", "replace")
 }
 
+// stay — после идущего обновления r ничего не делать.
+func (m *Manager) stay(r Request) error {
+	err := m.call(r, "StartTransientUnit", StayUnit, "fail", []property{
+		prop("Description", "MagicOS powermenu: stay on after update"),
+		prop("Type", "oneshot"),
+		prop("RemainAfterExit", true),
+		prop("ExecStart", []execCommand{{Path: doNothing, Argv: []string{doNothing}}}),
+	}, []auxUnit{})
+	if exists(err) {
+		return nil // уже отметили
+	}
+	return err
+}
+
+// exists — юнит с таким именем уже есть.
+func exists(err error) bool {
+	var de dbus.Error
+	return errors.As(err, &de) && de.Name == systemdName+".UnitExists"
+}
+
+// Watch запускает наблюдателя (powermenu --watch) службой пользователя: он
+// сообщит, если назначенное не удастся, когда окна уже нет. Уже работает —
+// увидит и новое.
+func (m *Manager) Watch() error {
+	argv := []string{"/usr/bin/powermenu", "--watch"}
+	err := m.user.Object(systemdName, systemdPath).Call(ifManager+".StartTransientUnit", 0, WatchUnit, "fail", []property{
+		prop("Description", "MagicOS powermenu: report failed actions"),
+		prop("CollectMode", "inactive-or-failed"),
+		prop("ExecStart", []execCommand{{Path: argv[0], Argv: argv}}),
+	}, []auxUnit{}).Err
+	if exists(err) {
+		return nil
+	}
+	return err
+}
+
+// WatchUnit — служба наблюдателя.
+const WatchUnit = "magicos-powermenu-watch.service"
+
 // Schedule — назначить действие: сразу или к сроку. Прежние назначенные
 // действия отменяются, кроме неотменяемых (Locked): при них действие
 // «сразу» выполняется, а их таймер остаётся, отложенное же назначить
-// нельзя (ErrLocked). now — момент выбора (от него считается срок).
+// нельзя (ErrLocked). Упавшее остаётся: о сбое человек должен узнать.
+// now — момент выбора (от него считается срок). Действие «сразу» без
+// обновления дожидается, что оно началось; не вышло — ErrFailed.
 func (m *Manager) Schedule(r Request, now time.Time) error {
 	if err := r.Check(); err != nil {
 		return err
@@ -281,7 +374,7 @@ func (m *Manager) Schedule(r Request, now time.Time) error {
 	}
 	// Автосон — до выхода: после него окна уже не будет. Пока сессия
 	// открыта, сторож не усыпляет, так что отложенному выходу он не мешает.
-	if r.Action == Logout {
+	if r.Action == Logout && r.Autosleep != AutosleepKeep {
 		cur, err := m.Autosleep()
 		if err != nil {
 			return err
@@ -293,7 +386,7 @@ func (m *Manager) Schedule(r Request, now time.Time) error {
 		}
 	}
 	for _, p := range old {
-		if p.Status == Waiting && p.Locked {
+		if p.Status == Waiting && p.Locked || p.Status == Failed && p.UnitName() != r.UnitName() {
 			continue
 		}
 		if err := m.Cancel(p); err != nil {
@@ -301,44 +394,74 @@ func (m *Manager) Schedule(r Request, now time.Time) error {
 		}
 	}
 	name := r.UnitName()
-	svc := serviceProps(r, session)
+	svc := serviceProps(r, session, when)
 	if when.IsZero() {
-		// Служба «сразу» работает, пока идёт действие (обновление может
-		// идти долго), поэтому её не ждём: окно увидит её как Running.
-		return m.call(r, "StartTransientUnit", name+".service", "fail", svc, []auxUnit{})
+		err := m.call(r, "StartTransientUnit", name+".service", "fail", svc, []auxUnit{})
+		if err != nil || r.Update {
+			return err // обновление идёт долго: окно увидит его как Running
+		}
+		return m.waitDone(r)
 	}
 	err = m.call(r, "StartTransientUnit", name+".timer", "fail", timerProps(r, when),
 		[]auxUnit{{Name: name + ".service", Props: svc}})
 	if err != nil {
 		return err
 	}
-	return m.waitActive(m.conn(r), name+".timer")
+	if err = m.waitActive(m.conn(r), name); err != nil && !time.Now().Before(when) {
+		return ErrPassed // таймер с прошедшим сроком systemd не запускает
+	}
+	return err
 }
 
-// Сколько ждать, пока systemd запустит только что созданный таймер.
+// Сколько ждать, пока systemd запустит только что созданный таймер и пока
+// начнётся действие «сразу».
 const (
 	startWait  = 2 * time.Second
+	doneWait   = 5 * time.Second
 	startCheck = 20 * time.Millisecond
 )
 
-// waitActive ждёт, пока юнит станет active: systemd создаёт таймер сразу,
-// а запускает чуть позже, и до этого List его не видит.
-func (m *Manager) waitActive(conn *dbus.Conn, unit string) error {
+// waitActive ждёт, пока таймер name станет active: systemd создаёт его
+// сразу, а запускает чуть позже, и до этого List его не видит. Срок мог
+// уже наступить — тогда вместо таймера есть его служба.
+func (m *Manager) waitActive(conn *dbus.Conn, name string) error {
 	for deadline := time.Now().Add(startWait); ; {
 		us, err := units(conn)
 		if err != nil {
 			return err
 		}
 		for _, u := range us {
-			if u.Name == unit && u.ActiveState == "active" {
+			if u.Name == name+".timer" && u.ActiveState == "active" ||
+				u.Name == name+".service" && (u.ActiveState == "activating" || u.ActiveState == "failed") {
 				return nil
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s did not start", unit)
+			return fmt.Errorf("%s.timer did not start", name)
 		}
 		time.Sleep(startCheck)
 	}
+}
+
+// waitDone ждёт, пока служба действия «сразу» кончится: действие началось
+// или не удалось. Не дождались — значит, идёт.
+func (m *Manager) waitDone(r Request) error {
+	unit := r.UnitName() + ".service"
+	for deadline := time.Now().Add(doneWait); time.Now().Before(deadline); time.Sleep(startCheck) {
+		us, err := units(m.conn(r), unit)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(us, func(u unitStatus) bool { return u.Name == unit })
+		switch {
+		case i < 0 || us[i].ActiveState == "inactive" && us[i].JobID == 0:
+			return nil // служба кончилась, и systemd её забыл
+		case us[i].ActiveState == "failed":
+			log, _ := m.Log(Pending{Request: r})
+			return fmt.Errorf("%w: %s", ErrFailed, Reason(log))
+		}
+	}
+	return nil
 }
 
 // property и auxUnit — свойства переходной службы и таймера для
@@ -362,22 +485,32 @@ type execCommand struct {
 
 func prop(name string, v any) property { return property{name, dbus.MakeVariant(v)} }
 
-// serviceProps — служба, которая выполняет действие.
-func serviceProps(r Request, session string) []property {
+// execCommands — команды службы, как их ждёт systemd.
+func execCommands(cmds []Command) []execCommand {
 	var exec []execCommand
-	for _, c := range r.Commands(session) {
+	for _, c := range cmds {
 		exec = append(exec, execCommand{Path: c.Argv[0], Argv: c.Argv, Ignore: c.IgnoreFailure})
 	}
+	return exec
+}
+
+// serviceProps — служба, которая выполняет действие; when — срок (нулевой —
+// сразу).
+func serviceProps(r Request, session string, when time.Time) []property {
 	ps := []property{
 		prop("Description", r.Description()),
 		prop("Type", "oneshot"),
-		prop("ExecStart", exec),
+		prop("ExecStart", execCommands(r.Commands(session))),
+	}
+	if checks := r.Checks(when); len(checks) > 0 {
+		ps = append(ps, prop("ExecStartPre", execCommands(checks)))
 	}
 	if r.System() {
 		// Обновление идёт от root, а у системных служб нет HOME: хуки pacman,
 		// которым он нужен (например, ранжирование зеркал через parallel),
-		// иначе ругаются в журнал.
-		ps = append(ps, prop("Environment", []string{"HOME=/root"}))
+		// иначе ругаются в журнал. Язык — английский: ход обновления и ошибки
+		// читает ParseProgress.
+		ps = append(ps, prop("Environment", []string{"HOME=/root", "LC_ALL=C.UTF-8"}))
 	}
 	return ps
 }

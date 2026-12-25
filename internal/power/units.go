@@ -1,6 +1,7 @@
 package power
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,16 +14,26 @@ import (
 // таймера спрашивает пароль (polkit, org.freedesktop.systemd1.manage-units).
 // «Сразу» — та же служба без таймера: всё действие живёт в systemd и не
 // зависит от окна.
+//
+// Обновлением и проверками в службе занят помощник power-conf (update.go):
+// у пользователя он работает с правами пользователя, у системного systemd —
+// от root. Обновление может заменить его новой версией между двумя
+// командами службы, поэтому их вид менять нельзя.
 
 // UnitPrefix — начало имён таймеров и служб powermenu.
 const UnitPrefix = "magicos-power-"
+
+// StayUnit — отметка «после обновления не выключаться»: системная служба,
+// которая ничего не делает, а только есть. Запустить её — с паролем, как и
+// само обновление. Её ищет power-conf finish.
+const StayUnit = UnitPrefix + "stay.service"
 
 // Программы, которые запускают службы.
 const (
 	systemctl = "/usr/bin/systemctl"
 	loginctl  = "/usr/bin/loginctl"
 	inhibit   = "/usr/bin/systemd-inhibit"
-	pacman    = "/usr/bin/pacman"
+	doNothing = "/usr/bin/true"
 
 	journalctl = "/usr/bin/journalctl"
 )
@@ -52,6 +63,21 @@ type Command struct {
 	IgnoreFailure bool
 }
 
+// Checks — проверки отложенного действия перед Commands; не прошла любая —
+// служба не удалась, и действия не будет. when — срок; у «сразу» проверок нет.
+func (r Request) Checks(when time.Time) []Command {
+	if when.IsZero() {
+		return nil
+	}
+	cmds := []Command{{Argv: []string{ConfHelper, "on-time", strconv.FormatInt(when.Unix(), 10)}}}
+	if !r.Update && (r.Action == Reboot || r.Action == Poweroff) {
+		// Человека у компьютера может не быть: чужой pacman — дождаться. С
+		// обновлением это делают сами update и finish.
+		cmds = append(cmds, Command{Argv: []string{ConfHelper, "pacman-idle"}})
+	}
+	return cmds
+}
+
 // Commands — что выполнит служба, по порядку. session — сессия, из
 // которой выходим (только для Logout).
 func (r Request) Commands(session string) []Command {
@@ -64,9 +90,12 @@ func (r Request) Commands(session string) []Command {
 				"--what=shutdown:sleep:idle:handle-lid-switch",
 				"--who=MagicOS powermenu",
 				"--why=Updating before " + r.Action.Name(),
-				pacman, "-Syu", "--noconfirm"},
+				ConfHelper, "update"},
 			IgnoreFailure: r.OnError == GoOnError,
 		})
+		// Последнее слово — за finish, и его сбой не прощается даже при
+		// GoOnError: пока работает чужой pacman, выключаться нельзя.
+		return append(cmds, Command{Argv: []string{ConfHelper, "finish", r.Action.Name()}})
 	}
 	switch r.Action {
 	case Logout:
@@ -98,7 +127,7 @@ type Status int
 const (
 	Waiting Status = iota // таймер ждёт своего времени
 	Running               // служба работает: идёт обновление
-	Failed                // служба не удалась: обновление упало, действие не выполнено
+	Failed                // служба не удалась: обновление упало или действие не выполнено
 )
 
 // Pending — назначенное действие, как его видно в systemd.
@@ -107,6 +136,7 @@ type Pending struct {
 	When    time.Time // когда сработает; для Running и Failed — нулевое
 	Since   time.Time // когда таймер запустили (для Waiting); нулевое — не узнали
 	Status  Status
+	Stay    bool // обновление идёт, но действия после него не будет (StayUnit)
 }
 
 // parseUnit — запрос по имени таймера или службы (с суффиксом или без);

@@ -92,7 +92,7 @@ func windowModels() []model {
 							m := base(sys)
 							m.pending = []power.Pending{{Request: power.Request{Action: a, Update: upd},
 								Status: st, Since: now.Add(-time.Minute), When: now.Add(23*time.Hour + 58*time.Minute)}}
-							m.log, m.asking = log[:cut], asking
+							m.progress, m.reason, m.asking = power.ParseProgress(log[:cut]), "short", asking
 							ms = append(ms, m)
 						}
 					}

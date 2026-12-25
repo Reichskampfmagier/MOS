@@ -6,7 +6,9 @@
 //	powermenu --window  — то же в своём плавающем окне (его запускает
 //	                      служба magicos-powermenu, sway ставит его в центр);
 //	powermenu --toggle  — win+o: окна нет — открыть, есть — закрыть;
-//	powermenu --logout  — shift+alt+o: выйти из системы сразу, без меню;
+//	powermenu --logout  — выйти из системы сразу, без меню; с --notify
+//	                      (shift+alt+o) ошибка — ещё и уведомлением;
+//	powermenu --watch   — служба: сообщить, если назначенное не удалось;
 //	powermenu --forced  — принудительное меню sleep-saver (см. forced.go);
 //	                      с --locked таймер выхода после закрытия не отменить.
 package main
@@ -18,9 +20,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/godbus/dbus/v5"
 
+	"magicos/internal/notify"
 	"magicos/internal/power"
 	"magicos/internal/theme"
+	"magicos/internal/userbus"
 )
 
 // WindowUnit — служба systemd пользователя с окном powermenu: через неё
@@ -39,16 +44,26 @@ func main() {
 		window, forced, locked = true, true, true
 	case len(os.Args) == 2 && os.Args[1] == "--toggle":
 		if err := toggle(); err != nil {
+			notify.Error("powermenu", "window did not open: "+err.Error()) // это клавиша: терминала нет
 			fail(err)
 		}
 		return
-	case len(os.Args) == 2 && os.Args[1] == "--logout":
+	case len(os.Args) == 2 && os.Args[1] == "--logout",
+		len(os.Args) == 3 && os.Args[1] == "--logout" && os.Args[2] == "--notify":
 		if err := logout(); err != nil {
+			if len(os.Args) == 3 {
+				notify.Error("powermenu", "logout failed: "+describe(err))
+			}
+			fail(err)
+		}
+		return
+	case len(os.Args) == 2 && os.Args[1] == "--watch":
+		if err := watchPending(); err != nil {
 			fail(err)
 		}
 		return
 	default:
-		fmt.Fprintln(os.Stderr, "usage: powermenu [--window | --toggle | --logout | --forced [--locked]]")
+		fmt.Fprintln(os.Stderr, "usage: powermenu [--window | --toggle | --logout [--notify] | --forced [--locked]]")
 		os.Exit(2)
 	}
 	sys, err := connect()
@@ -73,6 +88,21 @@ func toggle() error {
 	return exec.Command("systemctl", "--user", "start", WindowUnit).Run()
 }
 
+// watchPending — наблюдатель (watch.go) на настоящих шинах.
+func watchPending() error {
+	user, err := userbus.Connect()
+	if err != nil {
+		return err
+	}
+	defer user.Close()
+	sys, err := dbus.ConnectSystemBus()
+	if err != nil {
+		return err
+	}
+	defer sys.Close()
+	return watch(power.NewManager(user, sys))
+}
+
 // logout — быстрый выход: сразу, автосон — как сейчас настроен. Как и
 // выход из меню, отменяет назначенные действия.
 func logout() error {
@@ -80,12 +110,8 @@ func logout() error {
 	if err != nil {
 		return err
 	}
-	a, err := sys.mgr.Autosleep()
-	if err != nil {
-		return err
-	}
 	return sys.agent.With(func() error {
-		return sys.mgr.Schedule(power.Request{Action: power.Logout, Autosleep: a}, time.Now())
+		return sys.mgr.Schedule(power.Request{Action: power.Logout, Autosleep: power.AutosleepKeep}, time.Now())
 	})
 }
 

@@ -143,6 +143,7 @@ func (o *options) choose(d int) {
 			o.onErr = power.OnError(step(int(o.onErr), int(power.GoOnError)))
 		}
 	case fAutosleep:
+		// Не узнали нынешнее (AutosleepKeep) — любая стрелка начинает с off.
 		o.autosleep = power.Autosleep(step(int(o.autosleep), int(power.AutosleepAlways)))
 	}
 }

@@ -147,7 +147,13 @@ func (w *IdleWatch) Check(now time.Time, people int, inhibited bool) Verdict {
 	if w.away.IsZero() {
 		w.away, w.wasAway = now, true
 	}
-	if inhibited || now.Sub(w.away) < w.After || (w.Once && w.slept) {
+	if inhibited {
+		// Отсчёт — заново, когда запрет снимут: иначе компьютер уснул бы сразу
+		// после обновления, раньше, чем успеет выключиться.
+		w.away = now
+		return Wait
+	}
+	if now.Sub(w.away) < w.After || (w.Once && w.slept) {
 		return Wait
 	}
 	w.away = now // если сон не случится, следующая попытка — снова через After

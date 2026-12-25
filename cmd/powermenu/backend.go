@@ -16,7 +16,8 @@ type backend interface {
 	List() ([]power.Pending, error)        // назначенные действия
 	Schedule(r power.Request) error        // назначить (пароль спросит polkit)
 	Cancel(p power.Pending) error          // отменить назначенное или убрать упавшее
-	Autosleep() power.Autosleep            // текущее положение автосна
+	Autosleep() power.Autosleep            // текущее положение автосна; AutosleepKeep — не узнали
+	PacmanBusy() bool                      // pacman сейчас работает
 	NextAuth() polkit.Request              // ждать запрос пароля системы
 	Updates() (power.Updates, error)       // что ждёт обновления
 	Log(p power.Pending) ([]string, error) // вывод службы назначенного действия
@@ -58,18 +59,26 @@ func connect() (*system, error) {
 func (s *system) List() ([]power.Pending, error) { return s.mgr.List() }
 
 func (s *system) Schedule(r power.Request) error {
-	return s.agent.With(func() error { return s.mgr.Schedule(r, time.Now()) })
+	err := s.agent.With(func() error { return s.mgr.Schedule(r, time.Now()) })
+	if err == nil && (r.Update || r.Delay.Mode != power.Now) {
+		_ = s.mgr.Watch() // не запустился — сбой всё равно покажет само меню
+	}
+	return err
 }
 
 func (s *system) Cancel(p power.Pending) error {
 	return s.agent.With(func() error { return s.mgr.Cancel(p) })
 }
 
-// Autosleep — текущее положение автосна; не узнали — off.
 func (s *system) Autosleep() power.Autosleep {
-	a, _ := s.mgr.Autosleep()
+	a, err := s.mgr.Autosleep()
+	if err != nil {
+		return power.AutosleepKeep // не «off»: выход выключил бы автосон
+	}
 	return a
 }
+
+func (s *system) PacmanBusy() bool { return power.PacmanBusy() }
 
 func (s *system) NextAuth() polkit.Request { return s.agent.Next() }
 

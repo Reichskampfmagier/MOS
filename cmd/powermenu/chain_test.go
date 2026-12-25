@@ -41,7 +41,7 @@ func TestChainFollowsOptions(t *testing.T) {
 }
 
 func TestChainAutosleep(t *testing.T) {
-	m := newModel(&fake{autosleep: power.AutosleepOnce})
+	m := loaded(t, &fake{autosleep: power.AutosleepOnce})
 	m, _ = press(t, m, "l")
 	if got, want := chainText(m), "session ──→ logout ┄┄┄ idle 30s ──→ sleep"; got != want {
 		t.Fatalf("logout: %q, want %q", got, want)
