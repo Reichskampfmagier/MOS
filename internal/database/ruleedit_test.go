@@ -124,7 +124,4 @@ func TestSetSource(t *testing.T) {
 	if err := db.SetSource("a", Root); err != nil || db.Sources[0].Folder != Root || db.NewFiles != Root || len(db.Sources[0].Rules) != 1 {
 		t.Fatal(err, db)
 	}
-	if err := db.MoveSource(Root, 1); err != nil || db.Sources[1].Folder != Root || db.check() != nil {
-		t.Fatal(err, db)
-	}
 }

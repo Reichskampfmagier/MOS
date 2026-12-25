@@ -227,15 +227,15 @@ func (k Kind) Compare(a, b Value) int {
 			return x.compare(y)
 		}
 	}
-	return compareText(a.String(), b.String())
+	return CompareText(a.String(), b.String())
 }
 
 // fold — для сравнения без учёта регистра; ё — как е.
 func fold(s string) string { return strings.ReplaceAll(strings.ToLower(s), "ё", "е") }
 
-// compareText — как сортируют люди: без регистра, числа внутри — по величине
+// CompareText — как сортируют люди: без регистра, числа внутри — по величине
 // («том 2» раньше «том 10»).
-func compareText(a, b string) int {
+func CompareText(a, b string) int {
 	x, y := []rune(fold(a)), []rune(fold(b))
 	for len(x) > 0 && len(y) > 0 {
 		if digit(x[0]) && digit(y[0]) {

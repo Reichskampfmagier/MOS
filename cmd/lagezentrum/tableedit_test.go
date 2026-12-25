@@ -359,7 +359,7 @@ func TestTableNames(t *testing.T) {
 func TestTablePick(t *testing.T) {
 	m := shelf(t, 130, 20)
 	for _, row := range []string{"Аэлита", "Дюна"} {
-		m = tkeys(t, on(t, m, row, "статус"), "enter down enter")
+		m = tkeys(t, on(t, m, row, "статус"), "enter down down enter")
 		if val(t, m, row, "статус") != "читаю" || m.editing() != nil {
 			t.Fatal(row, val(t, m, row, "статус"))
 		}
@@ -492,7 +492,7 @@ func TestTableLeaveCell(t *testing.T) {
 	m = tkeys(t, on(t, m, "Мы", "статус"), "enter")
 	_, bx, by, _ := m.pickBox(m.st, m.shownTable(), m.layout())
 	m = drive(t, m, tea.MouseClickMsg{X: x + bx + 3, Y: 1 + by + 3, Button: tea.MouseLeft})
-	if val(t, m, "Мы", "статус") != "готово" {
+	if val(t, m, "Мы", "статус") != "читаю" {
 		t.Fatal(val(t, m, "Мы", "статус"))
 	}
 	// Двойной клик по значению — править.

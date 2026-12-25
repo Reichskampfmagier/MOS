@@ -166,6 +166,7 @@ func (m model) treeTitle(st theme.Styles, w int) string {
 
 // Стрелка сортировки — картинкой kitty на одну клетку, как в ex
 // (theme.SortArrow): знаки стрелок из шрифта мелкие или пустые внутри.
+// Вместе с ними — стыки линий (tableview.go).
 // Картинки обеих стрелок передаются терминалу один раз на размер клетки;
 // пока картинки нет или терминал не kitty — знак GlyphDesc/GlyphAsc.
 
@@ -192,12 +193,18 @@ func (m model) syncSortPics() tea.Cmd {
 		specs = append(specs, theme.PicSpec{Key: m.sortPicKey(down), Cols: 1, Rows: 1,
 			Draw: func() []byte { return theme.SortArrow(cw, ch, c, down) }})
 	}
-	if t := m.shownTable(); t != nil { // стрелки у столбца таблицы и стыки её линий (tableview.go)
+	if t := m.shownTable(); t != nil { // стрелки у столбца таблицы (tableview.go)
 		specs = append(specs, theme.PicSpec{Key: m.sortPairKey(), Cols: sortMarkW, Rows: 1,
 			Draw: func() []byte { return theme.SortPair(cw, ch, c) }})
-		line, bar := m.st.Line, m.st.Shade(m.st.Line)
+	}
+	line := m.st.Line
+	for _, lit := range []bool{true, false} { // яркие — заранее: линию или границу начнут тянуть, и ждать их некогда
+		if !lit && m.shownTable() == nil {
+			break
+		}
+		bar := tableSep(m.st, lit).GetForeground()
 		for _, j := range tableJoints {
-			specs = append(specs, theme.PicSpec{Key: m.jointKey(j), Cols: 1, Rows: 1,
+			specs = append(specs, theme.PicSpec{Key: m.jointKey(j, lit), Cols: 1, Rows: 1,
 				Draw: func() []byte { return theme.LineCross(cw, ch, line, bar, j != "┬", j != "┴") }})
 		}
 	}

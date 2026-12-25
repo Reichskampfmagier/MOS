@@ -226,12 +226,12 @@ func TestSource(t *testing.T) {
 		t.Fatal(section(m, "source"))
 	}
 	// new files; источник сменил папку, потом удалён.
-	m = tkeys(t, row(t, m, "new"), "enter down down enter")
+	m = tkeys(t, row(t, m, "new"), "enter down enter")
 	if disk(t, m).NewFiles != "Архив/Статьи" {
 		t.Fatal(disk(t, m).NewFiles)
 	}
 	m = tkeys(t, row(t, m, sourceKey("Архив/Статьи")), "alt+up ctrl+n ctrl+backspace 'архив enter")
-	if d := disk(t, m); d.Sources[0].Folder != "Архив" || d.NewFiles != "Архив" || len(d.Sources[0].Rules) != 1 || m.shownTable().side.cur != sourceKey("Архив") {
+	if d := disk(t, m); d.Sources[1].Folder != "Архив" || d.NewFiles != "Архив" || len(d.Sources[1].Rules) != 1 || m.shownTable().side.cur != sourceKey("Архив") {
 		t.Fatal(d.Sources, d.NewFiles, m.err)
 	}
 	m = tkeys(t, m, "x enter")

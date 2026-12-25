@@ -476,17 +476,6 @@ func (db *Database) RemoveOption(column, option string) error {
 	return nil
 }
 
-// MoveOption — передвинуть вариант.
-func (db *Database) MoveOption(column, option string, d int) error {
-	i := db.column(column)
-	if i < 0 {
-		return fmt.Errorf("no column %q", column)
-	}
-	db.Columns = slices.Clone(db.Columns)
-	db.Columns[i].Options = slices.Clone(db.Columns[i].Options)
-	return move(db.Columns[i].Options, func(s string) bool { return s == option }, d)
-}
-
 // SetKind — другой вид столбца. Записанное не меняется, даже если новому виду
 // не подходит.
 func (db *Database) SetKind(column string, k Kind) error {
@@ -554,7 +543,7 @@ func (db Database) Loose(notes []Note) ([]string, map[string]Kind) {
 		}
 		out = append(out, name)
 	}
-	slices.SortFunc(out, compareText)
+	slices.SortFunc(out, CompareText)
 	return out, kinds
 }
 
@@ -571,12 +560,13 @@ func guess(v Value) Kind {
 	return Text
 }
 
-// Choices — из чего выбирать в столбце: его варианты по порядку, за ними — что
-// уже стоит у записей и заметок.
+// Choices — из чего выбирать в столбце: его варианты, за ними — что уже стоит у
+// записей и заметок; те и другие — по алфавиту.
 func (db Database) Choices(column string, notes []Note) []string {
 	var out, used []string
 	if i := db.column(column); i >= 0 {
 		out = slices.Clone(db.Columns[i].Options)
+		slices.SortStableFunc(out, CompareText)
 	}
 	seen := map[string]bool{"": true}
 	for _, s := range out {
@@ -598,7 +588,7 @@ func (db Database) Choices(column string, notes []Note) []string {
 			add(n.field(column))
 		}
 	}
-	slices.SortFunc(used, compareText)
+	slices.SortFunc(used, CompareText)
 	return append(out, used...)
 }
 

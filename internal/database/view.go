@@ -10,7 +10,7 @@ import (
 // View — вид базы: свой набор столбцов, фильтр и сортировка.
 type View struct {
 	Name   string  `json:"name"`
-	Fields []Field `json:"fields,omitempty"` // столбцы по порядку; кого нет — спрятан, в конце (Database.Fields)
+	Fields []Field `json:"fields,omitempty"` // столбцы по порядку, и спрятанные: место помнится; кого нет — ещё не показывали (Database.Fields)
 	Sort   []Level `json:"sort,omitempty"`
 	Filter []Rule  `json:"filter,omitempty"` // условия, все сразу
 
@@ -121,12 +121,16 @@ func (db *Database) SetWidth(i int, field string, w int) error {
 }
 
 // setField — изменить столбец field вида i. Вид, который о столбце ещё не знал,
-// теперь знает: список записывается целиком.
+// теперь знает, и стоит он последним; о других незнакомых вид не узнаёт — их
+// место тоже будет в конце, когда их покажут.
 func (db *Database) setField(i int, field string, change func(*Field)) error {
-	list := db.Fields(i)
+	if !slices.ContainsFunc(db.Fields(i), func(f Field) bool { return f.Name == field }) {
+		return fmt.Errorf("no column %q", field)
+	}
+	list := slices.Clone(db.Views[i].Fields)
 	j := slices.IndexFunc(list, func(f Field) bool { return f.Name == field })
 	if j < 0 {
-		return fmt.Errorf("no column %q", field)
+		j, list = len(list), append(list, Field{Name: field, Hidden: true})
 	}
 	change(&list[j])
 	db.Views = slices.Clone(db.Views)
@@ -134,19 +138,39 @@ func (db *Database) setField(i int, field string, change func(*Field)) error {
 	return nil
 }
 
-// ShowField — показать столбец в виде i или спрятать.
+// ShowField — показать столбец в виде i или спрятать. Показанный впервые —
+// последний, а тот, что уже был виден, — на своём прежнем месте.
 func (db *Database) ShowField(i int, field string, show bool) error {
 	return db.setField(i, field, func(f *Field) { f.Hidden = !show })
 }
 
-// MoveField — передвинуть столбец в виде i на d мест; край — на месте.
+// MoveField — передвинуть столбец в виде i на d мест среди показанных; край — на
+// месте. Спрятанные не в счёт, сам спрятанный не двигается.
 func (db *Database) MoveField(i int, field string, d int) error {
 	list := db.Fields(i)
-	if err := move(list, func(f Field) bool { return f.Name == field }, d); err != nil {
+	var shown []int
+	at := -1
+	for j, f := range list {
+		if f.Name == field {
+			at = len(shown)
+			if f.Hidden {
+				return nil
+			}
+		}
+		if !f.Hidden {
+			shown = append(shown, j)
+		}
+	}
+	if at < 0 {
+		return errGone
+	}
+	to := min(max(at+d, 0), len(shown)-1)
+	if err := move(list, func(f Field) bool { return f.Name == field }, shown[to]-shown[at]); err != nil {
 		return err
 	}
+	known := len(db.Views[i].Fields) // остальные — в конце и спрятаны
 	db.Views = slices.Clone(db.Views)
-	db.Views[i].Fields = list
+	db.Views[i].Fields = list[:known]
 	return nil
 }
 
@@ -214,12 +238,6 @@ func (db Database) FindView(name string) (int, error) {
 		return i, nil
 	}
 	return 0, fmt.Errorf("no view %q", name)
-}
-
-// MoveView — передвинуть вид.
-func (db *Database) MoveView(name string, d int) error {
-	db.Views = slices.Clone(db.Views)
-	return move(db.Views, func(v View) bool { return v.Name == name }, d)
 }
 
 // AddView — новый вид в конце, копия вида from; возвращает его номер.

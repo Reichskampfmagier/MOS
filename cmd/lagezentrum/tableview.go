@@ -97,28 +97,41 @@ func tableSep(st theme.Styles, dragged bool) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(st.Shade(st.Line))
 }
 
+// lit — линию между столбцами a и b тянут или она у столбца, который двигают.
+func (t *table) lit(a, b int) bool {
+	p := t.pulled()
+	return t.drag-1 == a || p > 0 && (p == a || p == b)
+}
+
 // tableJoints — стыки линий между столбцами с линиями рамки: сверху, под
 // заголовком, снизу.
 var tableJoints = []string{"┬", "┼", "┴"}
 
-// jointKey — ключ картинки стыка: размер клетки и цвет.
-func (m model) jointKey(j string) string { return fmt.Sprint("joint", m.cw, m.ch, m.st.Line, j) }
+// jointKey — ключ картинки стыка: размер клетки и цвет; lit — линия столбца яркая.
+func (m model) jointKey(j string, lit bool) string {
+	return fmt.Sprint("joint", m.cw, m.ch, m.st.Line, j, lit)
+}
 
 // tableJoint — стык j: линия рамки своего цвета, линия столбца — тусклее.
-// Картинкой, если она уже у терминала, иначе знаком цвета рамки.
-func (m model) tableJoint(st theme.Styles, j string) string {
-	if m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(m.jointKey(j)) {
-		return theme.PlaceholderRow(m.sortPics.ID(m.jointKey(j)), 0, 1)
+// Картинкой, если она уже у терминала, иначе знаком цвета рамки, а если линию
+// столбца тянут (lit) — её цвета.
+func (m model) tableJoint(st theme.Styles, j string, lit bool) string {
+	if k := m.jointKey(j, lit); m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(k) {
+		return theme.PlaceholderRow(m.sortPics.ID(k), 0, 1)
+	}
+	if lit {
+		return tableSep(st, true).Render(j)
 	}
 	return joint(st, j)
 }
 
 // tableCross — линия s, где в столбцах at её пересекают линии таблицы. Там
 // подпись — линия столбца под неё просто уходит.
-func (m model) tableCross(st theme.Styles, s, j string, at []int) string {
-	for _, x := range at {
+func (m model) tableCross(st theme.Styles, s, j string, at []sepAt) string {
+	for _, a := range at {
+		x := a.x
 		if ansi.Strip(ansi.Cut(s, x, x+1)) == "─" {
-			s = ansi.Truncate(s, x, "") + m.tableJoint(st, j) + ansi.TruncateLeft(s, x+1, "")
+			s = ansi.Truncate(s, x, "") + m.tableJoint(st, j, a.lit) + ansi.TruncateLeft(s, x+1, "")
 		}
 	}
 	return s
@@ -133,12 +146,19 @@ func (m model) drawnTable() *table {
 }
 
 // seps — где линии между столбцами, от начала таблицы шириной w.
-func (t *table) seps(w int) []int {
-	var out []int
-	for _, s := range t.spans(w)[1:] {
-		out = append(out, s.x-1)
+func (t *table) seps(w int) []sepAt {
+	var out []sepAt
+	spans := t.spans(w)
+	for i, s := range spans[1:] {
+		out = append(out, sepAt{s.x - 1, t.lit(spans[i].col, s.col)})
 	}
 	return out
+}
+
+// sepAt — линия между столбцами: где она и яркая ли.
+type sepAt struct {
+	x   int
+	lit bool
 }
 
 // sortMark — две маленькие стрелки у столбца, по которому идёт сортировка.
@@ -164,7 +184,7 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 	used := 0
 	for i, s := range spans {
 		if i > 0 {
-			b.WriteString(tableSep(st, t.drag-1 == spans[i-1].col).Render("│"))
+			b.WriteString(tableSep(st, t.lit(spans[i-1].col, s.col)).Render("│"))
 			used++
 		}
 		title := nameTitle
@@ -180,13 +200,17 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		if s.w < sortMarkW+4 { // столбец виден краешком
 			arrow = ""
 		}
+		head := st.Header
+		if s.col > 0 && s.col == t.pulled() { // его двигают
+			head = st.Selected.Background(st.MarkBg[theme.Inactive])
+		}
 		if arrow == "" {
-			b.WriteString(st.Header.Render(t.place(title, s)))
+			b.WriteString(head.Render(t.place(title, s)))
 		} else { // стрелки — у правого края столбца
 			at := s
 			at.w -= sortMarkW + 1
 			cell := t.place(title, at)
-			b.WriteString(st.Header.Render(cell) + arrow + " ")
+			b.WriteString(head.Render(cell) + arrow + head.Render(" "))
 		}
 		used += s.w
 	}
@@ -231,7 +255,7 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under
 	}
 	for j, s := range spans {
 		if j > 0 {
-			sep := tableSep(st, t.drag-1 == spans[j-1].col)
+			sep := tableSep(st, t.lit(spans[j-1].col, s.col))
 			if cursor {
 				sep = sep.Background(st.Tint[theme.Inactive])
 			}

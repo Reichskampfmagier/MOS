@@ -78,7 +78,7 @@ func (t *table) ruleRows(add func(sideRow), in ruleAt, list []database.Rule, dep
 
 // sourceRows — раздел source.
 func (t *table) sourceRows(add func(sideRow), write bool) {
-	for _, s := range t.db.Sources {
+	for _, s := range byTitle(t.db.Sources, func(s database.Source) string { return s.Folder }, nil) {
 		key := sourceKey(s.Folder)
 		open, value := t.side.open[key], ""
 		switch {
@@ -523,11 +523,13 @@ func (m model) addSource(t *table) (model, tea.Cmd) {
 	})
 }
 
+// sources — папки-источники по алфавиту.
 func (t *table) sources() []string {
 	var out []string
 	for _, s := range t.db.Sources {
 		out = append(out, s.Folder)
 	}
+	slices.SortStableFunc(out, database.CompareText)
 	return out
 }
 

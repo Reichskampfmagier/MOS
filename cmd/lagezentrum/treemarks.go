@@ -251,7 +251,8 @@ func (m model) flick(t time.Time) (model, tea.Cmd) {
 // стоит у неё самой; над файлом и ниже строк — между строками: «>>»
 // в поле слева и белая линия до края дерева, с отступом папки, куда
 // ляжет файл. Линия — картинка поверх кадра, серединой на границе строк; без
-// картинок — подчёркнутая строка над границей.
+// картинок — подчёркнутая строка над границей. Так же тянут столбец в боковом
+// меню таблицы (sidePlace).
 
 type dropKind int
 
@@ -344,6 +345,13 @@ func (m model) graphics() bool {
 // dropSpot — где сейчас быть линии.
 func (m model) dropSpot() dropSpot {
 	d, l := m.dropTo(), m.layout()
+	if t := m.shownTable(); t != nil && t.pull != nil { // столбец в боковом меню (tablepull.go)
+		_, gap, ok := m.sidePlace(t)
+		if !ok || !m.graphics() || !l.open || m.menu || m.help {
+			return dropSpot{}
+		}
+		return dropSpot{row: max(min(gap-t.side.top, l.h), 0), col: l.sideX, cells: l.sideW, from: sideColumnPad, cw: m.cw, ch: m.ch}
+	}
 	if d.kind != dropGap || !m.graphics() || !l.tree || m.menu || m.help {
 		return dropSpot{}
 	}

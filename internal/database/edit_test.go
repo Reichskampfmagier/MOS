@@ -22,7 +22,7 @@ func TestEdit(t *testing.T) {
 	must(t, db.AddOption("статус", "хочу"))
 	must(t, db.AddOption("статус", "хочу"))
 	notes := []Note{note("Книги/а.md", "статус: архив\nоценка: 9"), note("Другое/б.md", "статус: чужое\nоценка: 9")}
-	if got := strings.Join(db.Choices("статус", notes), " "); got != "читаю прочитал хочу архив бросил" {
+	if got := strings.Join(db.Choices("статус", notes), " "); got != "прочитал хочу читаю архив бросил" {
 		t.Error("варианты:", got)
 	}
 	if db.AddOption("нет", "x") == nil {
@@ -108,7 +108,11 @@ func TestMenuEdits(t *testing.T) {
 	want(fields(0), "автор (оценка) file.folder статус жанр (file.created) (file.changed)")
 	must(t, db.MoveField(0, "автор", 100))
 	must(t, db.MoveField(0, "автор", -1))
-	want(fields(0), "(оценка) file.folder статус жанр (file.created) автор (file.changed)")
+	want(fields(0), "(оценка) file.folder статус автор жанр (file.created) (file.changed)")
+	must(t, db.MoveField(0, FileFolder, 1)) // через спрятанный — за один раз
+	must(t, db.MoveField(0, "оценка", 2))   // а сам он стоит
+	must(t, db.MoveField(0, FileFolder, -1))
+	want(fields(0), "(оценка) file.folder статус автор жанр (file.created) (file.changed)")
 	must(t, db.SetWidth(0, FileChanged, 9)) // спрятанному — тоже
 	if db.MoveField(0, "нет", 1) == nil || db.ShowField(0, "нет", true) == nil {
 		t.Error("несуществующий столбец")
@@ -136,15 +140,13 @@ func TestMenuEdits(t *testing.T) {
 	_, err := db.AddView("второй", 0)
 	must(t, err)
 	must(t, db.ShowField(1, "жанр", false))
-	must(t, db.MoveView("второй", -5))
-	if db.Views[0].Name != "второй" || strings.Contains(fields(1), "(жанр)") {
-		t.Error("виды не свои:", fields(1))
+	if db.Views[1].Name != "второй" || strings.Contains(fields(0), "(жанр)") {
+		t.Error("виды не свои:", fields(0))
 	}
 
 	must(t, db.SetKind("оценка", Choice))
 	must(t, db.AddOption("оценка", "8"))
 	must(t, db.AddOption("оценка", "9"))
-	must(t, db.MoveOption("оценка", "9", -1))
 	must(t, db.RemoveOption("оценка", "8"))
 	want(strings.Join(db.Columns[1].Options, " "), "9")
 	want(db.Records[0].Values["оценка"].String(), "8.5")

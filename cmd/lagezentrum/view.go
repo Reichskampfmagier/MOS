@@ -104,7 +104,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 		rule = tableHead - 1
 		at := t.seps(l.editW)
 		for i := range at {
-			at[i] += l.editX - 1
+			at[i].x += l.editX - 1
 		}
 		top = m.tableCross(st, top, "┬", at)
 		if m.scr == nil || !m.scr.cmdLineOn() {
@@ -120,7 +120,9 @@ func (m model) frame(st theme.Styles, l layout) string {
 		if l.tree {
 			left += l.treeW + 1
 		}
-		cut := func(s, j, line string) string { return ansi.Truncate(s, left, "") + joint(st, j) + line }
+		cut := func(s, j, line string) string {
+			return ansi.Truncate(s, left, "") + m.barJoint(st, j, m.dragSide) + line
+		}
 		top = cut(top, "┬", title(st, "table", m.focus == focusSide, l.sideW))
 		bottom = cut(bottom, "┴", st.FrameLine(l.sideW))
 		for i := range edit {
@@ -128,9 +130,9 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 	}
 	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")
-	bar := func(i int, s, cross string) string {
+	bar := func(i int, s, cross string, lit bool) string {
 		if i == rule {
-			return joint(st, cross)
+			return m.barJoint(st, cross, lit)
 		}
 		return s
 	}
@@ -138,16 +140,16 @@ func (m model) frame(st theme.Styles, l layout) string {
 		if l.tree {
 			b.WriteString(joint(st, "│"))
 		} else {
-			b.WriteString(bar(i, joint(st, "│"), "├"))
+			b.WriteString(bar(i, joint(st, "│"), "├", false))
 		}
 		if l.tree {
-			b.WriteString(tree[i] + bar(i, m.borderBar(st), "├"))
+			b.WriteString(tree[i] + bar(i, m.borderBar(st), "├", m.drag))
 		}
 		if l.open {
-			b.WriteString(edit[i] + bar(i, m.sideBar(st), "┤") + side[i] + joint(st, "│") + "\n")
+			b.WriteString(edit[i] + bar(i, m.sideBar(st), "┤", m.dragSide) + side[i] + joint(st, "│") + "\n")
 			continue
 		}
-		b.WriteString(edit[i] + bar(i, joint(st, "│"), "┤") + "\n")
+		b.WriteString(edit[i] + bar(i, joint(st, "│"), "┤", false) + "\n")
 	}
 	b.WriteString(joint(st, "└") + bottom + joint(st, "┘"))
 	return b.String()
@@ -161,6 +163,15 @@ func (m model) borderBar(st theme.Styles) string {
 	return joint(st, "│")
 }
 
+// barJoint — стык границы между панелями с линией рамки; lit — границу тянут, и
+// он такой же яркий, как она.
+func (m model) barJoint(st theme.Styles, j string, lit bool) string {
+	if lit {
+		return m.tableJoint(st, j, true)
+	}
+	return joint(st, j)
+}
+
 // topLine — нутро верхней линии: над деревом — его подпись (у дерева с
 // фокусом — тёмным по светлому, как в map), над редактором — вкладки.
 func (m model) topLine(st theme.Styles, l layout) string {
@@ -168,7 +179,7 @@ func (m model) topLine(st theme.Styles, l layout) string {
 	if !l.tree {
 		return tabs
 	}
-	return m.treeTitle(st, l.treeW) + joint(st, "┬") + tabs
+	return m.treeTitle(st, l.treeW) + m.barJoint(st, "┬", m.drag) + tabs
 }
 
 // bottomLine — нутро нижней линии: под деревом — линия, под редактором —
@@ -178,7 +189,7 @@ func (m model) topLine(st theme.Styles, l layout) string {
 func (m model) bottomLine(st theme.Styles, l layout) string {
 	var tree string
 	if l.tree {
-		tree = items(st, nil, m.treeCounts(st), l.treeW) + joint(st, "┴")
+		tree = items(st, nil, m.treeCounts(st), l.treeW) + m.barJoint(st, "┴", m.drag)
 	}
 	if m.scr != nil {
 		if c, ok := m.scr.cmdActive(); ok {

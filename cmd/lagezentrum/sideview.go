@@ -30,9 +30,17 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 	if m.focus == focusSide && t.side.input == nil {
 		cur = t.side.index(rows)
 	}
+	_, gap, ok := m.sidePlace(t)
+	if !ok {
+		gap = -1
+	}
 	var out []string
 	for i := t.side.top; i < len(rows) && len(out) < l.h; i++ {
-		out = append(out, m.sideLine(st, t, rows[i], l.sideW, i == cur))
+		line := m.sideLine(st, t, rows[i], l.sideW, i == cur)
+		if gap == i+1 && !m.graphics() {
+			line = underlined(line) // куда ляжет столбец — без картинок (treemarks.go)
+		}
+		out = append(out, line)
 	}
 	return fitRows(out, l.sideW, l.h)
 }

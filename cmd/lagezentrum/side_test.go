@@ -104,17 +104,17 @@ func TestSideView(t *testing.T) {
        width             auto
    ▸ ● куплено
    ▸ ● прочитано
+   ▸ ● жанр
+   ▸ ● folder
+   ▸ ○ changed
+   ▸ ○ created
    ▾ ○ статус
        kind            choice
        width             auto
+       готово
        хочу
        читаю
-       готово
        + option
-   ▸ ● жанр
-   ▸ ● folder
-   ▸ ○ created
-   ▸ ○ changed
      + add
  ▸ source               Книги`, "\n")
 	if got := menuText(m); got != want {
@@ -166,10 +166,10 @@ func TestSideViews(t *testing.T) {
 		t.Fatal(m.shownTable().name, shownFields(m), m.err)
 	}
 	m = tkeys(t, row(t, m, "v:хочу"), "ctrl+n ctrl+backspace 'потом enter alt+up")
-	if d := disk(t, m); d.Views[0].Name != "потом" || m.shownTable().name != "потом" || m.shownTable().side.cur != "v:потом" {
+	if d := disk(t, m); d.Views[1].Name != "потом" || m.shownTable().name != "потом" || m.shownTable().side.cur != "v:потом" {
 		t.Fatal(d.Views, m.err)
 	}
-	m = tkeys(t, m, "ctrl+z ctrl+z ctrl+shift+z")
+	m = tkeys(t, m, "ctrl+z ctrl+shift+z")
 	if m.shownTable().name != "потом" {
 		t.Fatal("имя вида после отмены и возврата:", m.shownTable().name)
 	}
@@ -266,10 +266,10 @@ func TestSideColumns(t *testing.T) {
 	}
 	m = tkeys(t, row(t, m, "c:статус"), "right")
 	m = tkeys(t, row(t, m, "o:статус\x00хочу"), "ctrl+a 'бросил enter")
-	m = tkeys(t, row(t, m, "o:статус\x00бросил"), "alt+up")
+	m = tkeys(t, row(t, m, "o:статус\x00бросил"), "alt+down") // порядок — по алфавиту
 	m = tkeys(t, row(t, m, "o:статус\x00хочу"), "x enter")
 	for _, c := range disk(t, m).Columns {
-		if c.Name == "статус" && strings.Join(c.Options, " ") != "читаю бросил готово" {
+		if c.Name == "статус" && strings.Join(c.Options, " ") != "читаю готово бросил" {
 			t.Fatal(c.Options)
 		}
 	}
@@ -291,6 +291,81 @@ func TestSideColumns(t *testing.T) {
 	}
 	if get(t, m.base, "Полка.database") != shelfText {
 		t.Fatal(get(t, m.base, "Полка.database"))
+	}
+}
+
+// Списки, которые растут, — по алфавиту, включённые сверху; показанные столбцы —
+// как в таблице.
+func TestSideOrder(t *testing.T) {
+	keys := func(m model, pre string) string {
+		var out []string
+		for _, r := range m.shownTable().sideRows(true) {
+			if s, ok := strings.CutPrefix(r.key, pre); ok {
+				out = append(out, s)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	is := func(got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("%s\nнужно\n%s", got, want)
+		}
+	}
+	m := withMenu(t, 130, 60)
+	for _, v := range []string{"том10", "Архив", "том2"} {
+		m = tkeys(t, row(t, m, "+views"), "enter '"+v+" enter")
+	}
+	is(keys(m, "v:"), "том2, all, Архив, том10")
+	m = tkeys(t, row(t, m, "v:Архив"), "enter")
+	is(keys(m, "v:"), "Архив, all, том2, том10")
+	is(m.shownTable().side.cur, "v:Архив")
+
+	// Спрятанный уходит вниз, показанный снова — на своё место в таблице.
+	m = tkeys(t, row(t, m, "columns"), "enter")
+	is(keys(m, "c:"), "file.name, автор, оценка, куплено, прочитано, статус, жанр, file.folder, file.changed, file.created")
+	m = tkeys(t, row(t, m, "c:оценка"), "enter")
+	m = tkeys(t, row(t, m, "c:жанр"), "enter")
+	is(keys(m, "c:"), "file.name, автор, куплено, прочитано, статус, file.folder, file.changed, file.created, жанр, оценка")
+	is(m.shownTable().side.cur, "c:жанр")
+	n := len(m.shownTable().log.undo)
+	m = tkeys(t, m, "alt+up") // стоит по алфавиту
+	if len(m.shownTable().log.undo) != n {
+		t.Fatal("спрятанный столбец подвинулся")
+	}
+	m = tkeys(t, row(t, m, "c:куплено"), "alt+up") // мимо спрятанной «оценки» — за один раз
+	is(shownFields(m), "куплено автор прочитано статус folder")
+	m = tkeys(t, row(t, m, "c:оценка"), "enter")
+	is(shownFields(m), "куплено автор оценка прочитано статус folder")
+
+	for _, f := range []string{"Книги/Б", "Архив/Статьи"} {
+		if err := os.MkdirAll(filepath.Join(m.base, f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		m = tkeys(t, row(t, m, "source"), "ctrl+a '"+f+" enter")
+	}
+	is(keys(m, "src:"), "Архив/Статьи, Книги, Книги/Б")
+	if d := disk(t, m); d.Sources[0].Folder != "Книги" {
+		t.Fatal("порядок в файле сменился", d.Sources)
+	}
+}
+
+// Показанный впервые встаёт последним, показанный снова — на прежнее место.
+func TestSideColumnPlace(t *testing.T) {
+	m := withMenu(t, 130, 60)
+	m = tkeys(t, row(t, m, "columns"), "enter")
+	for _, c := range []string{"c:file.changed", "c:file.created", "c:автор", "c:file.changed"} {
+		m = tkeys(t, row(t, m, c), "enter")
+	}
+	if got := shownFields(m); got != "оценка куплено прочитано статус жанр folder created" {
+		t.Fatal(got)
+	}
+	m = tkeys(t, row(t, m, "+columns"), "enter 'год enter enter")
+	m = tkeys(t, row(t, m, "c:file.changed"), "enter alt+up")
+	m = tkeys(t, row(t, m, "c:автор"), "enter")
+	m = tkeys(t, row(t, m, "c:file.changed"), "enter enter")
+	if got := shownFields(m); got != "автор оценка куплено прочитано статус жанр changed folder created год" {
+		t.Fatal(got)
 	}
 }
 

@@ -25,6 +25,10 @@ import (
 //
 // Разделы filter и source — siderules.go.
 //
+// Списки, которые растут, — по алфавиту, включённые сверху: виды, спрятанные
+// столбцы, варианты, источники. Свой порядок там, где он что-то значит: уровни
+// сортировки, условия и показанные столбцы (в нём они стоят в таблице).
+//
 // Каждое изменение сразу видно в таблице, история отмены у них общая. Выбирают
 // из списка под своей строкой, вводят — прямо в ней: это sideInput. Вид —
 // sideview.go, место на экране — layout.go.
@@ -110,6 +114,9 @@ const (
 	rowLine     // линия: курсор её перешагивает
 )
 
+// sideColumnPad — отступ строки столбца.
+const sideColumnPad = 3
+
 // sideRow — строка меню.
 type sideRow struct {
 	kind  sideKind
@@ -171,8 +178,8 @@ func (t *table) sideRows(write bool) []sideRow {
 	}
 	v := t.db.Views[t.view]
 	if section(sideViews, v.Name) {
-		for i, x := range t.db.Views {
-			add(sideRow{kind: rowView, key: "v:" + x.Name, name: x.Name, depth: 1, pad: 5, dots: true, dot: onOff(i == t.view), text: x.Name})
+		for _, x := range byTitle(t.db.Views, func(x database.View) string { return x.Name }, func(x database.View) bool { return x.Name == v.Name }) {
+			add(sideRow{kind: rowView, key: "v:" + x.Name, name: x.Name, depth: 1, pad: 5, dots: true, dot: onOff(x.Name == v.Name), text: x.Name})
 		}
 		plus(sideViews, "", 1, 5)
 	}
@@ -192,11 +199,11 @@ func (t *table) sideRows(write bool) []sideRow {
 		}
 		plus(sideSort, "", 1, 5)
 	}
-	fields := t.db.Fields(t.view)
+	fields := t.menuFields()
 	column := func(name string, shown bool, width int) {
 		key := "c:" + name
 		open := t.side.open[key]
-		add(sideRow{kind: rowColumn, key: key, name: name, depth: 1, pad: 3, fold: true, open: open, dots: true, dot: onOff(shown), text: fieldTitle(name)})
+		add(sideRow{kind: rowColumn, key: key, name: name, depth: 1, pad: sideColumnPad, fold: true, open: open, dots: true, dot: onOff(shown), text: fieldTitle(name)})
 		if !open {
 			return
 		}
@@ -212,7 +219,7 @@ func (t *table) sideRows(write bool) []sideRow {
 		if own && (kind == database.Choice || kind == database.Multi) {
 			for _, c := range t.db.Columns {
 				if c.Name == name {
-					for _, o := range c.Options {
+					for _, o := range byTitle(c.Options, func(o string) string { return o }, nil) {
 						add(sideRow{kind: rowOption, key: "o:" + name + "\x00" + o, name: o, col: name, depth: 2, pad: 7, text: o})
 					}
 				}
@@ -231,6 +238,31 @@ func (t *table) sideRows(write bool) []sideRow {
 		t.sourceRows(add, write)
 	}
 	return rows
+}
+
+// byTitle — список по алфавиту, как его читают люди; сверху — те, что on (nil —
+// таких нет).
+func byTitle[T any](list []T, title func(T) string, on func(T) bool) []T {
+	out := slices.Clone(list)
+	slices.SortStableFunc(out, func(a, b T) int {
+		if on != nil && on(a) != on(b) {
+			return btoi(on(b)) - btoi(on(a))
+		}
+		return database.CompareText(title(a), title(b))
+	})
+	return out
+}
+
+// menuFields — столбцы вида на экране, как в меню: показанные — как стоят в
+// таблице, за ними спрятанные — по алфавиту.
+func (t *table) menuFields() []database.Field {
+	var hidden []database.Field
+	for _, f := range t.db.Fields(t.view) {
+		if f.Hidden {
+			hidden = append(hidden, f)
+		}
+	}
+	return append(slices.Clone(t.fields), byTitle(hidden, func(f database.Field) string { return fieldTitle(f.Name) }, nil)...)
 }
 
 func onOff(on bool) theme.State {
@@ -290,9 +322,14 @@ func (s *sideState) moveTo(rows []sideRow, i int) {
 }
 
 // fit — курсор на своей строке и виден в меню высотой h; пока вводят — видна
-// строка ввода, а в списке — выбранный пункт.
-func (s *sideState) fit(rows []sideRow, h int) {
+// строка ввода, а в списке — выбранный пункт. Строку тянут (pulled) — меню
+// прокручивают мимо неё.
+func (s *sideState) fit(rows []sideRow, h int, pulled bool) {
 	s.moveTo(rows, s.index(rows))
+	if pulled {
+		s.top = max(min(s.top, len(rows)-h), 0)
+		return
+	}
 	from, to := s.at, s.at
 	if in := s.input; in != nil {
 		from = max(slices.IndexFunc(rows, func(r sideRow) bool { return r.key == in.at }), 0)
@@ -496,25 +533,29 @@ func (m *model) try(t *table, change func(db *database.Database) error) bool {
 	return true
 }
 
+// moves — у строки свой порядок, её двигает Alt+↑/↓. Остальные стоят по алфавиту.
+func (r sideRow) moves() bool {
+	switch r.kind {
+	case rowLevel, rowRule, rowGroup:
+		return true
+	case rowColumn: // имя всегда первое
+		return r.dot == theme.Active && r.name != database.FileName
+	}
+	return false
+}
+
 // sideMove — передвинуть строку среди соседних.
 func (m model) sideMove(t *table, r sideRow, d int) (model, tea.Cmd) {
+	if !r.moves() {
+		return m, nil
+	}
 	switch r.kind {
-	case rowView:
-		return m.baseDo(t, func(db *database.Database) error { return db.MoveView(r.name, d) })
 	case rowLevel:
 		return m.viewDo(t, func(db *database.Database, i int) error { return db.MoveLevel(i, r.name, d) })
 	case rowColumn:
-		if r.name != database.FileName { // имя всегда первое
-			return m.viewDo(t, func(db *database.Database, i int) error { return db.MoveField(i, r.name, d) })
-		}
-	case rowRule, rowGroup:
-		return m.moveRule(t, r, d)
-	case rowSource:
-		return m.baseDo(t, func(db *database.Database) error { return db.MoveSource(r.name, d) })
-	case rowOption:
-		return m.baseDo(t, func(db *database.Database) error { return db.MoveOption(r.col, r.name, d) })
+		return m.viewDo(t, func(db *database.Database, i int) error { return db.MoveField(i, r.name, d) })
 	}
-	return m, nil
+	return m.moveRule(t, r, d)
 }
 
 // sideAsk — X: вопрос у строки. Столбец, у которого есть свойства в заметках,
@@ -944,7 +985,7 @@ func (m model) sideAdd(t *table, r sideRow) (model, tea.Cmd) {
 			return m, tea.Batch(cmd, saved), true
 		}
 	case sideSort:
-		fields := append([]database.Field{{Name: database.FileName}}, t.db.Fields(t.view)...)
+		fields := append([]database.Field{{Name: database.FileName}}, t.menuFields()...)
 		for _, f := range fields {
 			if !slices.ContainsFunc(t.db.Views[t.view].Sort, func(l database.Level) bool { return l.Field == f.Name }) {
 				in.list = append(in.list, sideItem{name: f.Name, label: fieldTitle(f.Name)})
@@ -1046,6 +1087,11 @@ func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 	if x := ms.X - m.layout().sideX - r.pad; (r.kind == rowColumn || r.kind == rowGroup) && x >= 0 && x < 2 {
 		return m.sideFold(t, r.key, !r.open)
 	}
+	if m.set.Write && r.kind == rowColumn && r.moves() { // может, его потянут (tablepull.go)
+		t.pullColumn(t.column(r.name))
+		t.pull.side, t.pull.x, t.pull.y = true, ms.X, ms.Y
+		return m, nil
+	}
 	return m.sideEnter(t, r)
 }
 
@@ -1090,6 +1136,9 @@ func (m model) sideWheel(t *table, up bool) {
 		s.top -= 6
 	}
 	s.top = max(min(s.top, len(rows)-h), 0)
+	if t.pull != nil {
+		return // курсор — на столбце, который тянут
+	}
 	s.moveTo(rows, max(min(s.index(rows), s.top+h-1), s.top))
 }
 
@@ -1099,6 +1148,8 @@ func (m model) sideWheel(t *table, up bool) {
 func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 	s := &t.side
 	switch in := s.input; {
+	case t.pull != nil:
+		return []theme.KeyHint{{Key: "esc", Do: "cancel"}}, true
 	case in != nil && in.ask != "" && in.list[0].letter != "":
 		for _, it := range in.list {
 			h = append(h, theme.KeyHint{Key: it.letter, Do: it.name})
@@ -1138,6 +1189,8 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 			if own || r.kind == rowLevel {
 				h = append(h, theme.KeyHint{Key: "x", Do: "delete"})
 			}
+		}
+		if r.moves() {
 			h = append(h, theme.KeyHint{Key: "alt+↑↓", Do: "reorder"})
 		}
 		h = append(h, theme.KeyHint{Key: "ctrl+z", Do: "undo"})

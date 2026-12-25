@@ -436,6 +436,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if t := m.shownTable(); t != nil && t.pull != nil { // клавиша, пока тянут столбец, — он вернулся на место
+		if t.stopPull(); k == "esc" {
+			return m, nil
+		}
+	}
 	switch k {
 	case "ctrl+h":
 		// Подсказки видны, пока Ctrl+H зажата. Если терминал не сообщает

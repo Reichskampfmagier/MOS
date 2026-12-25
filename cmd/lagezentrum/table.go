@@ -49,6 +49,7 @@ type table struct {
 	drag   int        // тянут правую границу столбца drag-1; 0 — нет
 	dragW  int        // её ширина сейчас и до того
 	was    int
+	pull   *colPull // столбец тянут за заголовок (tablepull.go)
 
 	side sideState // боковое меню (side.go)
 
@@ -93,7 +94,7 @@ func (m model) shownTable() *table { return m.tables[m.table()] }
 func (t *table) fail(err error) {
 	t.ready, t.err, t.text, t.dirty = true, safeName(err.Error()), "", false
 	t.rows, t.total, t.fields, t.widths = nil, 0, nil, nil
-	t.field, t.ask, t.drag = nil, "", 0
+	t.field, t.ask, t.drag, t.pull = nil, "", 0, nil
 	t.side.close()
 }
 
@@ -147,6 +148,7 @@ func (t *table) build() {
 	} else if t.drag > 0 {
 		t.widths[t.drag-1] = t.dragW
 	}
+	t.keepPull()
 	t.checkField()
 	t.checkSide()
 	switch {
@@ -253,23 +255,28 @@ func (t *table) spans(w int) []tableSpan {
 	return out
 }
 
-// fit — прокрутка такая, чтобы курсор, если он есть, был виден в таблице w×h.
+// fit — прокрутка такая, чтобы курсор, если он есть, был виден в таблице w×h;
+// столбец тянут — чтобы был виден он.
 func (t *table) fit(w, h int) {
+	col := t.col
+	if p := t.pulled(); p > 0 {
+		col = p
+	}
 	h = max(h-tableHead, 1)
 	t.top = max(min(t.top, t.count()-h), 0)
 	if t.picked {
 		t.top = max(min(t.top, t.row), t.row-h+1)
 	}
 	t.left = max(min(t.left, len(t.fields)-1), 0)
-	if t.col > 0 {
-		t.left = min(t.left, t.col-1)
+	if col > 0 {
+		t.left = min(t.left, col-1)
 	}
 	whole := func() bool {
 		s := t.spans(w)
 		last := s[len(s)-1]
-		return last.col > t.col || last.col == t.col && last.w == t.widths[t.col]+2
+		return last.col > col || last.col == col && last.w == t.widths[col]+2
 	}
-	for len(t.widths) > 0 && t.col > 0 && t.left < t.col-1 && !whole() {
+	for len(t.widths) > 0 && col > 0 && t.left < col-1 && !whole() {
 		t.left++
 	}
 	for t.left > 0 { // справа пусто — показать больше
@@ -509,6 +516,8 @@ func (m model) tableWheel(ms tea.Mouse) model {
 func (m model) tableHints() (h []theme.KeyHint, own bool) {
 	t := m.shownTable()
 	switch {
+	case t != nil && t.pull != nil:
+		return []theme.KeyHint{{Key: "esc", Do: "cancel"}}, true
 	case t != nil && t.field != nil:
 		return t.field.hints(), true
 	case t != nil && t.ask != "":

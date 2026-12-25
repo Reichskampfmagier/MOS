@@ -191,9 +191,3 @@ func (db *Database) SetSource(from, to string) error {
 	}
 	return nil
 }
-
-// MoveSource — передвинуть источник.
-func (db *Database) MoveSource(folder string, d int) error {
-	db.Sources = slices.Clone(db.Sources)
-	return move(db.Sources, func(s Source) bool { return s.Folder == folder }, d)
-}

@@ -118,6 +118,10 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		t.drag, t.dragW, t.was = col+1, w, w
 		return m, nil
 	}
+	if col := m.pullAt(ms.X, ms.Y); col > 0 { // tablepull.go
+		m.shownTable().pullColumn(col)
+		return m, nil
+	}
 	if row, col, ok := m.tableAt(ms.X, ms.Y); ok {
 		return m.tableClick(row, col) // table.go
 	}
@@ -230,6 +234,17 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.dragEdge(t, ms.X) // table.go
 		return m, nil
 	}
+	if t := m.shownTable(); t != nil && t.pull != nil {
+		switch { // tablepull.go
+		case ms.Button != tea.MouseLeft: // отпустили за окном
+			return m.pullUp(t)
+		case t.pull.side:
+			m.sidePullTo(t, ms)
+		default:
+			m.pullTo(t, ms.X)
+		}
+		return m, nil
+	}
 	if t := m.sideInput(); t != nil {
 		m.sideInputHover(t, ms)
 		return m, nil
@@ -300,6 +315,9 @@ func (p pressPlace) left(ms tea.Mouse) bool {
 func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	if t := m.shownTable(); t != nil && t.drag > 0 {
 		return m.dropEdge(t) // table.go
+	}
+	if t := m.shownTable(); t != nil && t.pull != nil {
+		return m.pullUp(t) // tablepull.go
 	}
 	if m.tree.press != "" {
 		return m.treeDrop(ms.Mod.Contains(tea.ModAlt)) // tree.go; Alt — вложить слоем

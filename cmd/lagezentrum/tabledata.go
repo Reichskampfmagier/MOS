@@ -243,7 +243,8 @@ func (m model) syncTable() (model, tea.Cmd) {
 	}
 	l := m.layout()
 	m.tables[p].fit(l.editW, l.h)
-	m.tables[p].side.fit(m.tables[p].sideRows(m.set.Write), l.h)
+	pull := m.tables[p].pull
+	m.tables[p].side.fit(m.tables[p].sideRows(m.set.Write), l.h, pull != nil && pull.side)
 	return m, cmd
 }
 
