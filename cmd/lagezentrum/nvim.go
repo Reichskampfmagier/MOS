@@ -61,6 +61,7 @@ type editor struct {
 	send  func(tea.Msg) // сообщение программе (tea.Program.Send)
 	reqs  chan func(*nvim.Nvim) error
 	batch [][]any // события с прошлого flush (только горутина событий)
+	cuts  [][]any // то же — знаки под «<<<» (topcut.go)
 
 	big     bool // Neovim оставляет место под крупные заголовки (heads.go)
 	once    sync.Once
@@ -126,6 +127,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(textLua, nil) },
 			func() error { return v.ExecLua(formatLua, nil) },
 			func() error { return v.ExecLua(linksLua, nil) },
+			func() error { return v.ExecLua(topcutLua, nil) },
 			func() error { return v.ExecLua(splitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error {
@@ -174,11 +176,13 @@ func (e *editor) stop() {
 // отдаёт программе пачкой: рисуется только целый кадр.
 func (e *editor) redraw(updates ...[]any) {
 	for _, u := range updates {
-		e.batch = append(e.batch, u)
 		if len(u) > 0 && u[0] == "flush" {
+			e.batch = append(append(e.batch, e.cuts...), u)
 			e.send(redrawMsg{e.batch})
-			e.batch = nil
+			e.batch, e.cuts = nil, nil
+			continue
 		}
+		e.batch = append(e.batch, u)
 	}
 }
 
@@ -189,6 +193,9 @@ func (e *editor) notify(args ...any) {
 	}
 	if len(args) == 4 && args[0] == "file" {
 		e.send(nvimFileMsg{toStr(args[1]), toInt(args[2]), toInt(args[3])})
+	}
+	if len(args) == 4 && args[0] == "topcut" {
+		e.cuts = append(e.cuts, []any{topcutEvent, args[1:]})
 	}
 	if len(args) == 2 && args[0] == "split" {
 		b, _ := args[1].(bool)

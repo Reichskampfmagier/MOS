@@ -156,7 +156,7 @@ func (s *screen) heads(w, h int, busy map[int]bool) []bigHead {
 			continue
 		}
 		b := bigHead{row: r, level: level}
-		ok := true
+		ok := s.cells[r][0].hl >= 0 // начало за верхним краем окна (topcut.go) — обычным
 		for ; headLevel(first(r)) == level; r++ {
 			line := s.cells[r]
 			end := 0

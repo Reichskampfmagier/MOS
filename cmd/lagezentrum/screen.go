@@ -151,6 +151,12 @@ func (s *screen) event(name string, args []any) error {
 		if !strings.HasPrefix(s.mode, "visual") {
 			s.selecting = false
 		}
+	case topcutEvent: // row, col, cells
+		if len(args) < 3 {
+			return errArgs
+		}
+		cells, _ := args[2].([]any)
+		s.topcut(toInt(args[0]), toInt(args[1]), cells)
 	case "busy_start":
 		s.busy = true
 	case "busy_stop":

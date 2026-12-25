@@ -124,6 +124,13 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		t.cut = t.targets(i)
 	case "ctrl+v":
 		if len(t.cut) == 0 {
+			// В дереве ничего не вырезано — вставляют текст, а мышь просто
+			// осталась над деревом.
+			if m.note() && m.set.Write && !m.inConflict() {
+				m.focus = focusEditor
+				mm, cmd := m.textKey(msg, k)
+				return mm, cmd, true
+			}
 			return m, nil, true
 		}
 		from := t.cut

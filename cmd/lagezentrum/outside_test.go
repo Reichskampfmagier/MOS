@@ -158,7 +158,7 @@ func TestNothingOutside(t *testing.T) {
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || d.IsDir() || info.ModTime().Before(start) || info.Size() > 1<<20 {
+		if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(start) || info.Size() > 1<<20 {
 			return nil
 		}
 		if strings.Contains(path, secretName) || strings.Contains(path, secretDir) {

@@ -17,6 +17,7 @@ o.shortmess = o.shortmess .. 'I'
 o.wrap = true
 o.linebreak = true
 o.breakindent = true
+o.smoothscroll = true   -- колесо листает по строкам экрана, а не целыми абзацами
 o.signcolumn = 'auto'   -- поле для меток (marks.go) — только когда они есть
 o.mouse = 'a'           -- мышь передаёт Lagezentrum (mouse.go)
 o.mousemodel = 'extend' -- правая кнопка — без меню Neovim

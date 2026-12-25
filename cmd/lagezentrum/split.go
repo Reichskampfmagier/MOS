@@ -201,10 +201,22 @@ func (m model) hoverTo(x int, entered bool) model {
 		return m
 	}
 	m.hoverHalf = k
-	if m.scr != nil {
-		if w := m.scr.word(); w == "visual" || w == "select" {
-			return m
-		}
+	if m.selected() {
+		return m
 	}
 	return m.toHalf(k == 1)
+}
+
+// selected — в тексте заметки есть выделение.
+func (m model) selected() bool {
+	if m.scr == nil || !m.note() {
+		return false
+	}
+	w := m.scr.word()
+	return w == "visual" || w == "select"
+}
+
+// note — во вкладке текст, а не таблица и не граф.
+func (m model) note() bool {
+	return m.file != "" && m.ed != nil && !m.nvimDown && m.shownTable() == nil && m.table() == "" && !m.graphOn()
 }

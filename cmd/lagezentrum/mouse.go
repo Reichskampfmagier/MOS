@@ -277,7 +277,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if ms.Button != tea.MouseNone || m.format.open {
 		return m, nil
 	}
-	if f, ok := m.panelAt(ms.X, ms.Y); ok && f != m.hover {
+	if f, ok := m.panelAt(ms.X, ms.Y); ok && f != focusEditor && m.focus == focusEditor && m.selected() {
+		m.hover = f // выделенное копируют, куда бы ни ушла мышь: фокус уводит только щелчок
+	} else if ok && f != m.hover {
 		m.focus, m.hover = f, f
 		m = m.hoverTo(ms.X, true) // split.go
 	} else if ok && f == focusEditor {
