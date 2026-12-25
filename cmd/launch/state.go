@@ -3,17 +3,21 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"time"
+
+	"magicos/internal/safefile"
 )
 
 // Состояние лаунчера переживает перезапуск: JSON в
 // ~/.config/magicos/launch.json, как у других утилит (map, intrusive).
-// Файл пишется целиком: сначала временный рядом, потом переименование —
-// оборванная запись не оставит полфайла.
+// Окон лаунчера бывает два (win+d и терминал), поэтому файл перечитывается
+// при каждом показе, а меняется только по свежему содержимому
+// (safefile.Update).
 
 // ConfFile — файл состояния, от домашней папки.
 const ConfFile = ".config/magicos/launch.json"
@@ -105,56 +109,53 @@ func statePath() (string, error) {
 	return filepath.Join(home, ConfFile), nil
 }
 
-// loadState читает состояние. Файла нет — пустое: слоты пустые.
-func loadState() (state, error) {
+// parseState разбирает файл состояния.
+func parseState(data []byte) (state, error) {
 	var s state
+	if err := json.Unmarshal(data, &s); err != nil {
+		return state{}, fmt.Errorf("%s: %w", filepath.Base(ConfFile), err)
+	}
+	return s, nil
+}
+
+// loadState читает состояние. Файла нет — пустое: слоты пустые; ссылка в
+// никуда — ошибка: состояние есть, но диск с ним не открыт.
+func loadState() (state, error) {
 	path, err := statePath()
 	if err != nil {
-		return s, err
+		return state{}, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
+		if _, lerr := os.Lstat(path); lerr == nil {
+			return state{}, safefile.ErrDangling
+		}
+		return state{}, nil
 	}
 	if err != nil {
-		return s, err
+		return state{}, err
 	}
-	return s, json.Unmarshal(data, &s)
+	return parseState(data)
 }
 
-// save записывает состояние атомарно.
-func (s state) save() error {
+// updateState меняет состояние в файле: fn получает свежее. Возвращает то,
+// что записано. Испорченный файл остаётся как есть.
+func updateState(fn func(*state)) (state, error) {
 	path, err := statePath()
 	if err != nil {
-		return err
+		return state{}, err
 	}
-	return writeAtomic(path, s)
-}
-
-func writeAtomic(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "\t")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".launch-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	var s state
+	err = safefile.Update(path, 0o644, func(old []byte) ([]byte, error) {
+		if old != nil {
+			var err error
+			if s, err = parseState(old); err != nil {
+				return nil, err
+			}
+		}
+		fn(&s)
+		data, err := json.MarshalIndent(s, "", "\t")
+		return append(data, '\n'), err
+	})
+	return s, err
 }

@@ -105,7 +105,7 @@ func (m model) hints() []theme.KeyHint {
 // searchLine — нутро верхней линии рамки шириной w: поле поиска.
 func (m model) searchLine(st theme.Styles, w int) string {
 	caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
-	field := " " + st.Header.Render("/ ") + st.Selected.Render(string(m.query)) + caret
+	field := " " + st.Header.Render("/ ") + st.Selected.Render(theme.Safe(string(m.query))) + caret
 	if len(m.query) == 0 {
 		field += st.Dim.Render("search")
 	}
@@ -153,7 +153,7 @@ func (m model) slotCell(st theme.Styles, i, w int, cur bool) string {
 	a, ok := m.slotApp(i)
 	name := "—"
 	if ok {
-		name = a.Name
+		name = a.label()
 	}
 	name = ansi.Truncate(name, max(w-7, 1), "…")
 	pad := strings.Repeat(" ", max(w-6-lipgloss.Width(name), 0))
@@ -191,7 +191,7 @@ func (m model) listRows(st theme.Styles, w, h int) []string {
 func (m model) appLine(st theme.Styles, a app, cur bool, w int) string {
 	label := kind(a)
 	nameW := max(w-4-lipgloss.Width(label)-2, 1)
-	name := ansi.Truncate(a.Name, nameW, "…")
+	name := ansi.Truncate(a.label(), nameW, "…")
 	pad := strings.Repeat(" ", max(w-4-lipgloss.Width(name)-lipgloss.Width(label)-1, 1))
 	state := m.state(a)
 	if cur {
@@ -209,7 +209,7 @@ func (m model) menuRows(st theme.Styles, w int) []string {
 		a, ok := m.slotApp(i)
 		name := "—"
 		if ok {
-			name = a.Name
+			name = a.label()
 		}
 		name = ansi.Truncate(name, max(w-16, 1), "…")
 		line := slotKey(i) + " " + theme.Glyph(theme.Inactive) + " " + name
@@ -236,13 +236,26 @@ func (m model) countLabel() string {
 	return fmt.Sprintf(" %d apps ", len(m.found))
 }
 
+// errText — что показать об ошибках, одной строкой: последняя и, пока файл
+// состояния не читается, — о нём.
+func (m model) errText() string {
+	s := m.err
+	if m.stateErr != "" {
+		if s != "" {
+			s += " · "
+		}
+		s += m.stateErr
+	}
+	return theme.Safe(strings.Join(strings.Fields(s), " "))
+}
+
 // bottomLine — нутро нижней линии рамки шириной w: слева — сколько
 // найдено, по центру — подсказки клавиш (bar) или ошибка.
 func (m model) bottomLine(st theme.Styles, w int, bar string) string {
 	left := st.FrameLine(1) + st.Hint.Render(m.countLabel())
 	label := " " + st.Hint.Render(bar) + " "
-	if m.err != "" {
-		label = " " + st.Error.Render(theme.GlyphError+" failed · "+m.err) + " "
+	if e := m.errText(); e != "" {
+		label = " " + st.Error.Render(theme.GlyphError+" failed · "+e) + " "
 	}
 	return left + st.FrameLabel(w-lipgloss.Width(left), label)
 }

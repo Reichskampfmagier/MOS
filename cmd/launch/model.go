@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"magicos/internal/menuwin"
+	"magicos/internal/notify"
 	"magicos/internal/theme"
 )
 
@@ -20,7 +21,11 @@ const SlotRows = NSlots / 2
 type (
 	appsMsg  []app // свежий список приложений
 	pulseMsg time.Time
-	savedMsg struct{ err error }
+	stateMsg struct { // состояние из файла: прочитано или вместе с правками записано
+		st    state
+		err   error
+		saved bool // это была запись
+	}
 	watchMsg struct{ conn net.Conn } // подписка на события окон sway
 )
 
@@ -46,12 +51,16 @@ type model struct {
 	inSlots bool
 	slot    int
 
-	wins  []window // окна sway: что уже запущено
-	watch net.Conn // подписка на события окон sway; nil — sway недоступен
+	wins    []window // окна sway: что уже запущено
+	watch   net.Conn // подписка на события окон sway; nil — sway недоступен
+	opening bool     // Enter уже выполняется: второй ничего не добавит
 
-	st      state // слоты и частота запусков (launch.json)
-	stateOK bool  // состояние прочиталось: только тогда его можно записывать
-	menu    slotMenu
+	st       state          // слоты и частота запусков (launch.json)
+	stateErr string         // файл не читается: видно всё время, пока его не поправят, и менять нечего
+	syncing  bool           // файл сейчас читается или пишется
+	changes  []func(*state) // правки, которые ждут своей записи: пишутся по очереди
+	touched  bool           // после показа уже что-то нажали: выбор больше не прыгает
+	menu     slotMenu
 
 	width, height int
 	sty           theme.Styles
@@ -66,12 +75,10 @@ type model struct {
 }
 
 func newModel(apps []app, st state, stateErr error) model {
-	m := model{st: st, stateOK: stateErr == nil, sty: theme.New(), now: time.Now()}
+	m := model{st: st, sty: theme.New(), now: time.Now()}
+	m.setStateErr(stateErr)
 	m.setApps(apps)
 	m.reset()
-	if stateErr != nil {
-		m.err = "state · " + stateErr.Error() // файл не трогаем, пока его не поправят
-	}
 	return m
 }
 
@@ -85,16 +92,6 @@ func (m model) Init() tea.Cmd {
 // running — окна приложения a (пусто — не запущено).
 func (m model) running(a app) []window { return windowsOf(a, m.wins) }
 
-// open — главное действие (Enter, alt+цифра): запущенное — переключиться
-// на его окно (повторно — на следующее), иначе запустить.
-func (m model) open(a app) (tea.Model, tea.Cmd) {
-	m.err = ""
-	if ws := m.running(a); len(ws) > 0 {
-		return m, focusWindow(nextWindow(ws).ID)
-	}
-	return m, launch(a)
-}
-
 // reload перечитывает приложения в фоне: их могли поставить или удалить,
 // пока лаунчер был спрятан.
 func reload() tea.Cmd {
@@ -105,22 +102,82 @@ func pulse() tea.Cmd {
 	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) })
 }
 
-// save записывает состояние в фоне.
-func (m model) save() tea.Cmd {
-	if !m.stateOK {
-		return nil
+func (m *model) setStateErr(err error) {
+	m.stateErr = ""
+	if err != nil {
+		m.stateErr = "state · " + err.Error()
 	}
-	st := m.st
-	st.Launches = cloneLaunches(st.Launches)
-	return func() tea.Msg { return savedMsg{st.save()} }
 }
 
-func cloneLaunches(l map[string]launches) map[string]launches {
-	out := make(map[string]launches, len(l))
-	for k, v := range l {
-		out[k] = v
+// change меняет состояние: на экране сразу, в файле — по его свежему
+// содержимому. Файл не читается — ничего не меняется: сохранить нельзя.
+func (m *model) change(fn func(*state)) tea.Cmd {
+	if m.stateErr != "" {
+		return nil
 	}
-	return out
+	fn(&m.st)
+	m.changes = append(m.changes, fn)
+	return m.sync()
+}
+
+// sync записывает правки, которые ждут, а если их нет — перечитывает файл:
+// его могло поменять другое окно лаунчера. Одновременно идёт только что-то
+// одно.
+func (m *model) sync() tea.Cmd {
+	if m.syncing {
+		return nil
+	}
+	m.syncing = true
+	fns := m.changes
+	m.changes = nil
+	return func() tea.Msg {
+		if len(fns) == 0 {
+			st, err := loadState()
+			return stateMsg{st: st, err: err}
+		}
+		st, err := updateState(func(s *state) {
+			for _, fn := range fns {
+				fn(s)
+			}
+		})
+		return stateMsg{st: st, err: err, saved: true}
+	}
+}
+
+// synced принимает состояние из файла. Не записалось — на экран
+// возвращается то, что в файле на самом деле.
+func (m model) synced(msg stateMsg) (tea.Model, tea.Cmd) {
+	m.syncing = false
+	if msg.saved && msg.err != nil {
+		m, cmd := m.failed("save · " + msg.err.Error())
+		reread := m.sync()
+		return m, tea.Batch(cmd, reread)
+	}
+	m.setStateErr(msg.err)
+	if msg.err != nil {
+		m.changes = nil
+		return m, nil // на экране — то, что прочиталось в прошлый раз
+	}
+	m.st = msg.st
+	for _, fn := range m.changes {
+		fn(&m.st) // нажатое, пока файл читался
+	}
+	m.place()
+	var cmd tea.Cmd
+	if len(m.changes) > 0 {
+		cmd = m.sync()
+	}
+	return m, cmd
+}
+
+// failed — действие не вышло: ошибка в окне, а если его уже спрятали —
+// уведомлением.
+func (m model) failed(err string) (model, tea.Cmd) {
+	m.err = err
+	if m.shown {
+		return m, nil
+	}
+	return m, func() tea.Msg { notify.Error("launch", err); return nil }
 }
 
 func (m *model) setApps(apps []app) {
@@ -144,14 +201,23 @@ func (m model) slotApp(i int) (app, bool) {
 	return m.apps[k], true
 }
 
-// reset — как при каждом показе: пустой запрос; выбор — на слоте 1, если
-// хоть один слот занят, иначе в начале списка.
+// reset — как при каждом показе: пустой запрос, выбор в начале.
 func (m *model) reset() {
 	m.query = m.query[:0]
 	m.err = ""
 	m.menu = slotMenu{}
 	m.help = false
+	m.touched = false
 	m.refilter()
+	m.place()
+}
+
+// place ставит выбор туда, где он при показе: на слот 1, если хоть один слот
+// занят, иначе в начало списка. Уже что-то нажали — выбор не трогается.
+func (m *model) place() {
+	if m.touched {
+		return
+	}
 	m.inSlots, m.slot = false, 0
 	for i := range NSlots {
 		if _, ok := m.slotApp(i); ok {
@@ -190,12 +256,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.scroll()
 
 	case tea.FocusMsg:
-		// Окно показали (win+d): запрос — заново, список и окна — свежие.
+		// Окно показали (win+d): запрос — заново, список, окна и слоты — свежие.
 		m.shown = true
 		m.now = time.Now()
 		m.reset()
 		m.picked = m.now
-		cmds := []tea.Cmd{reload(), loadWindows()}
+		cmds := []tea.Cmd{reload(), loadWindows(), m.sync()}
 		if !m.ticking {
 			m.ticking = true
 			cmds = append(cmds, pulse())
@@ -224,12 +290,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.scroll()
+		m.place()
+
+	case stateMsg:
+		return m.synced(msg)
 
 	case watchMsg:
 		m.watch = msg.conn
 		return m, nextWindowEvent(m.watch)
 
 	case windowEventMsg:
+		if !m.shown { // спрятано: окна перечитаются при показе
+			return m, nextWindowEvent(m.watch)
+		}
 		return m, tea.Batch(loadWindows(), nextWindowEvent(m.watch))
 
 	case windowsMsg:
@@ -238,27 +311,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case focusedMsg:
+		m.opening = false
 		if msg.err != nil {
-			m.err = "focus · " + msg.err.Error()
-			return m, nil
+			return m.failed("focus · " + msg.err.Error())
 		}
 		m.reset()
 		return m, menu.Hide()
 
 	case launchedMsg:
+		m.opening = false
 		if msg.err != nil {
-			m.err = msg.err.Error()
-			return m, nil // окно остаётся: видно, что не вышло
+			return m.failed(msg.err.Error()) // окно остаётся: видно, что не вышло
 		}
-		m.st.launched(msg.id, time.Now())
-		save := m.save()
+		now := time.Now()
+		save := m.change(func(s *state) { s.launched(msg.id, now) })
 		m.reset()
 		return m, tea.Batch(save, menu.Hide())
-
-	case savedMsg:
-		if msg.err != nil {
-			m.err = "save · " + msg.err.Error()
-		}
 
 	case menuwin.HideMsg:
 		if msg.Err != nil {
@@ -271,7 +339,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.help = false
 		}
 
+	case tea.PasteMsg:
+		if !m.menu.open {
+			m.paste(msg.Content)
+		}
+
 	case tea.KeyPressMsg:
+		m.touched = true
 		if m.menu.open {
 			return m.menuKey(msg)
 		}
@@ -280,12 +354,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// paste вставляет скопированное в поиск.
+func (m *model) paste(text string) {
+	m.touched = true
+	q, _, ok := theme.PasteText(text, m.query, len(m.query), QueryLimit)
+	if !ok {
+		m.err = "paste · too long"
+		return
+	}
+	m.query = q
+	m.err = ""
+	m.picked = m.now
+	m.refilter()
+}
+
 // key — нажатая клавиша. Буквы и цифры — текст поиска; команды — с Alt.
 func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := theme.Key(msg)
 	if i, ok := altSlot(k); ok { // alt+1 … alt+0 — приложение из слота
 		if a, ok := m.slotApp(i); ok {
-			return m.open(a)
+			return m.start(a, open)
 		}
 		return m, nil
 	}
@@ -295,21 +383,20 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, menu.Hide()
 	case "enter":
 		if a, ok := m.selected(); ok {
-			return m.open(a)
+			return m.start(a, open)
 		}
 		return m, nil
 	case "shift+enter": // новый экземпляр, даже если уже запущено
 		if a, ok := m.selected(); ok {
-			m.err = ""
-			return m, launch(a)
+			return m.start(a, launch)
 		}
 		return m, nil
 	case "alt+h":
 		m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
 		return m, nil
 	case "alt+a", "alt+f": // положить в слот или переложить
-		if a, ok := m.selected(); ok {
-			m.menu = slotMenu{open: true, id: a.ID, name: a.Name, ask: -1}
+		if a, ok := m.selected(); ok && m.stateErr == "" {
+			m.menu = slotMenu{open: true, id: a.ID, name: a.label(), ask: -1}
 			if j := m.st.slotOf(a.ID); j >= 0 {
 				m.menu.sel = j
 			} else {
@@ -319,8 +406,8 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "alt+x": // убрать из слота — сразу: это легко вернуть
 		if a, ok := m.selected(); ok && m.st.slotOf(a.ID) >= 0 {
-			m.st.unpin(a.ID)
-			return m, m.save()
+			cmd := m.change(func(s *state) { s.unpin(a.ID) })
+			return m, cmd
 		}
 		return m, nil
 	case "up":
@@ -352,6 +439,16 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.refilter()
 	}
 	return m, nil
+}
+
+// start выполняет действие над приложением: open или launch.
+func (m model) start(a app, do func(app) tea.Cmd) (tea.Model, tea.Cmd) {
+	if m.opening {
+		return m, nil
+	}
+	m.opening = true
+	m.err = ""
+	return m, do(a)
 }
 
 // altSlot — номер слота для alt+1 … alt+0.
@@ -430,12 +527,13 @@ func (m model) chooseSlot(i int) (tea.Model, tea.Cmd) {
 
 // pinTo кладёт приложение меню в слот i и закрывает меню. Выбор — на нём.
 func (m model) pinTo(i int) (tea.Model, tea.Cmd) {
-	m.st.pin(m.menu.id, i)
+	id := m.menu.id
+	cmd := m.change(func(s *state) { s.pin(id, i) })
 	m.menu = slotMenu{}
 	if m.inSlots {
 		m.slot = i
 	}
-	return m, m.save()
+	return m, cmd
 }
 
 // move сдвигает выбор на d строк. При пустом запросе сетка слотов и

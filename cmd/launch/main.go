@@ -21,7 +21,7 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--list" { // что видит лаунчер: проверка списка
 		for _, a := range loadApps(systemEnv()) {
-			fmt.Printf("%-40s %-30s %q\n", a.ID, a.Name, a.Exec)
+			fmt.Printf("%-40s %-30s %q\n", theme.Safe(a.ID), a.label(), a.Exec)
 		}
 		return
 	}

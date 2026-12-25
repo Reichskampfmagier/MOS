@@ -54,10 +54,11 @@ func TestFrecency(t *testing.T) {
 
 func TestStateSaveLoad(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	var s state
-	s.pin("firefox.desktop", 0)
-	s.launched("firefox.desktop", time.Now())
-	if err := s.save(); err != nil {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if _, err := updateState(func(s *state) {
+		s.pin("firefox.desktop", 0)
+		s.launched("firefox.desktop", time.Now())
+	}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadState()

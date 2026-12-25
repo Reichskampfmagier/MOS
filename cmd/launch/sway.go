@@ -17,8 +17,9 @@ import (
 )
 
 // Что уже запущено — по окнам sway (IPC: get_tree), а не по своему
-// списку: состояние живёт в системе. Пока лаунчер работает, он слушает
-// события окон и обновляет отметки.
+// списку: состояние живёт в системе. Пока окно лаунчера показано, отметки
+// обновляются по событиям sway; при показе и перед действием окна
+// перечитываются.
 
 // Типы сообщений IPC sway (i3-ipc).
 const (
@@ -31,11 +32,10 @@ var ipcMagic = []byte("i3-ipc")
 
 // window — окно sway.
 type window struct {
-	ID      int64  // con_id
-	AppID   string // app_id (Wayland)
-	Class   string // класс окна X11 (XWayland)
-	Focused bool
-	Output  string // имя выхода (монитора), на котором окно
+	ID        int64  // con_id
+	AppID     string // app_id (Wayland)
+	Class     string // класс окна X11 (XWayland)
+	Workspace int64  // рабочий стол, на котором окно
 }
 
 // windowsMsg — окна sway сейчас (err — sway недоступен).
@@ -44,7 +44,7 @@ type windowsMsg struct {
 	err  error
 }
 
-// windowEventMsg — окна изменились (открылось, закрылось, фокус).
+// windowEventMsg — окна изменились: открылось или закрылось.
 type windowEventMsg struct{}
 
 // focusedMsg — переключились на окно приложения (или не вышло).
@@ -95,62 +95,72 @@ func dialSway() (net.Conn, error) {
 // loadWindows — окна sway в фоне.
 func loadWindows() tea.Cmd {
 	return func() tea.Msg {
-		conn, err := dialSway()
-		if err != nil {
-			return windowsMsg{err: err}
-		}
-		defer conn.Close()
-		data, err := ipc(conn, ipcTree, nil)
-		if err != nil {
-			return windowsMsg{err: err}
-		}
-		wins, err := parseTree(data)
+		wins, err := readWindows()
 		return windowsMsg{wins, err}
 	}
 }
 
-// parseTree — окна из ответа get_tree.
+// readWindows — окна sway сейчас, недавние первыми.
+func readWindows() ([]window, error) {
+	conn, err := dialSway()
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	data, err := ipc(conn, ipcTree, nil)
+	if err != nil {
+		return nil, err
+	}
+	return parseTree(data)
+}
+
+// parseTree — окна из ответа get_tree. Порядок — по фокусу: у каждого узла
+// sway перечисляет вложенные от недавних к давним (focus), поэтому первым
+// идёт окно, где фокус сейчас, вторым — где он был до того на этом столе.
 func parseTree(data []byte) ([]window, error) {
 	type node struct {
 		ID       int64  `json:"id"`
 		Type     string `json:"type"`
-		Name     string `json:"name"`
 		AppID    string `json:"app_id"`
-		PID      int    `json:"pid"`
-		Focused  bool   `json:"focused"`
 		WinProps struct {
 			Class string `json:"class"`
 		} `json:"window_properties"`
-		Nodes    []node `json:"nodes"`
-		Floating []node `json:"floating_nodes"`
+		Focus    []int64 `json:"focus"`
+		Nodes    []node  `json:"nodes"`
+		Floating []node  `json:"floating_nodes"`
 	}
 	var root node
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
 	var out []window
-	var walk func(n node, output string)
-	walk = func(n node, output string) {
-		if n.Type == "output" {
-			output = n.Name
+	var walk func(n node, ws int64)
+	walk = func(n node, ws int64) {
+		if n.Type == "workspace" {
+			ws = n.ID
 		}
 		if (n.Type == "con" || n.Type == "floating_con") && (n.AppID != "" || n.WinProps.Class != "") {
-			out = append(out, window{ID: n.ID, AppID: n.AppID, Class: n.WinProps.Class, Focused: n.Focused, Output: output})
+			out = append(out, window{ID: n.ID, AppID: n.AppID, Class: n.WinProps.Class, Workspace: ws})
 		}
-		for _, c := range n.Nodes {
-			walk(c, output)
+		// Кого в focus нет (спрятанное в scratchpad), тот — в конце.
+		place := func(c node) int {
+			if i := slices.Index(n.Focus, c.ID); i >= 0 {
+				return i
+			}
+			return len(n.Focus)
 		}
-		for _, c := range n.Floating {
-			walk(c, output)
+		kids := slices.Concat(n.Nodes, n.Floating)
+		slices.SortStableFunc(kids, func(a, b node) int { return place(a) - place(b) })
+		for _, c := range kids {
+			walk(c, ws)
 		}
 	}
-	walk(root, "")
+	walk(root, 0)
 	return out, nil
 }
 
-// watchWindows подписывается на события окон sway. Подписка — на всё
-// время работы лаунчера: событий мало, а перечитывать окна нужно, пока он
-// открыт. nil — sway недоступен.
+// watchWindows подписывается на события окон sway — на всё время работы
+// лаунчера. nil — sway недоступен.
 func watchWindows() (net.Conn, error) {
 	conn, err := dialSway()
 	if err != nil {
@@ -163,83 +173,158 @@ func watchWindows() (net.Conn, error) {
 	return conn, nil
 }
 
-// nextWindowEvent ждёт следующего события окон. Соединение закрылось —
-// команда больше не повторяется.
+// nextWindowEvent ждёт, пока окно откроется или закроется. Остальные события
+// (фокус, а заголовки терминалы и браузеры меняют постоянно) отметок не
+// меняют и пропускаются. Соединение закрылось — команда больше не
+// повторяется.
 func nextWindowEvent(conn net.Conn) tea.Cmd {
 	if conn == nil {
 		return nil
 	}
 	return func() tea.Msg {
-		if _, _, err := ipcRead(conn); err != nil {
-			return nil
+		for {
+			_, data, err := ipcRead(conn)
+			if err != nil {
+				return nil
+			}
+			var ev struct {
+				Change string `json:"change"`
+			}
+			if json.Unmarshal(data, &ev) == nil && (ev.Change == "new" || ev.Change == "close") {
+				return windowEventMsg{}
+			}
 		}
-		return windowEventMsg{}
+	}
+}
+
+// open — главное действие: приложение запущено — переключиться на его окно,
+// иначе запустить. Окна читаются заново: отметки на экране могли отстать.
+func open(a app) tea.Cmd {
+	return func() tea.Msg {
+		if wins, err := readWindows(); err == nil {
+			if w, ok := nextWindow(a, wins); ok {
+				return focusedMsg{focusWindow(w.ID)}
+			}
+		}
+		return launchedMsg{a.ID, start(a)}
 	}
 }
 
 // focusWindow переключает sway на окно id (рабочий стол — как обычно).
-func focusWindow(id int64) tea.Cmd {
-	return func() tea.Msg {
-		conn, err := dialSway()
-		if err != nil {
-			return focusedMsg{err}
-		}
-		defer conn.Close()
-		data, err := ipc(conn, ipcCommand, []byte("[con_id="+strconv.FormatInt(id, 10)+"] focus"))
-		if err != nil {
-			return focusedMsg{err}
-		}
-		var res []struct {
-			Success bool   `json:"success"`
-			Error   string `json:"error"`
-		}
-		if json.Unmarshal(data, &res) == nil && len(res) > 0 && !res[0].Success {
-			return focusedMsg{errors.New(res[0].Error)}
-		}
-		return focusedMsg{}
+func focusWindow(id int64) error {
+	conn, err := dialSway()
+	if err != nil {
+		return err
 	}
+	defer conn.Close()
+	data, err := ipc(conn, ipcCommand, []byte("[con_id="+strconv.FormatInt(id, 10)+"] focus"))
+	if err != nil {
+		return err
+	}
+	var res []struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if json.Unmarshal(data, &res) == nil && len(res) > 0 && !res[0].Success {
+		return errors.New(res[0].Error)
+	}
+	return nil
 }
 
-// windowsOf — окна приложения a. Сопоставление честное: только точное
-// совпадение (без учёта регистра) app_id или класса окна с одним из имён
-// приложения — StartupWMClass, id .desktop-файла, имя исполняемого файла.
-// Не уверен — не отмечаем.
+// windowsOf — окна приложения a, в том же порядке. Сопоставление честное:
+// только точное совпадение (без учёта регистра) app_id или класса окна с
+// одним из имён приложения (matchNames). Не уверен — не отмечаем.
 func windowsOf(a app, wins []window) []window {
 	names := matchNames(a)
 	var out []window
 	for _, w := range wins {
-		for _, n := range names {
-			if strings.EqualFold(w.AppID, n) || strings.EqualFold(w.Class, n) {
-				out = append(out, w)
-				break
-			}
+		if slices.ContainsFunc(names, func(n string) bool {
+			return strings.EqualFold(w.AppID, n) || strings.EqualFold(w.Class, n)
+		}) {
+			out = append(out, w)
 		}
 	}
-	slices.SortFunc(out, func(x, y window) int { return cmp.Compare(x.ID, y.ID) })
 	return out
 }
 
-// matchNames — имена, под которыми окно приложения a видно в sway.
+// matchNames — имена, под которыми окно приложения a видно в sway:
+// StartupWMClass, id .desktop-файла и, только если StartupWMClass нет, имя
+// программы (program).
 func matchNames(a app) []string {
-	var names []string
+	names := []string{strings.TrimSuffix(a.ID, ".desktop")}
 	if a.WMClass != "" {
-		names = append(names, a.WMClass)
+		return append(names, a.WMClass)
 	}
-	names = append(names, strings.TrimSuffix(a.ID, ".desktop"))
-	if !a.Terminal && len(a.Exec) > 0 {
-		// Программа в терминале — окно kitty, а не её имя: не сравниваем.
-		names = append(names, filepath.Base(a.Exec[0]))
+	if p := program(a.Exec); p != "" && !a.Terminal { // в терминале окно — kitty, а не программа
+		names = append(names, p)
 	}
 	return names
 }
 
-// nextWindow — на какое окно переключиться: после окна в фокусе, если
-// оно среди wins (повторный Enter перебирает окна), иначе первое.
-func nextWindow(wins []window) window {
-	for i, w := range wins {
-		if w.Focused {
-			return wins[(i+1)%len(wins)]
+// program — имя программы, если команда запускает только её. С аргументами
+// это уже другое приложение: ярлык игры — «steam steam://rungameid/440»,
+// веб-приложение — «chromium --app-id=…», и окно Steam или браузера не их.
+// Обёртки снимаются: «env ИМЯ=значение … программа» и flatpak run, где имя
+// программы — в --command. "" — по команде окно не узнать.
+func program(argv []string) string {
+	if len(argv) > 0 && filepath.Base(argv[0]) == "env" {
+		argv = argv[1:]
+		for len(argv) > 0 && strings.Contains(argv[0], "=") && argv[0][0] != '-' {
+			argv = argv[1:]
 		}
 	}
-	return wins[0]
+	if len(argv) > 1 && filepath.Base(argv[0]) == "flatpak" && argv[1] == "run" {
+		command := ""
+		argv = argv[2:]
+		for len(argv) > 0 && strings.HasPrefix(argv[0], "-") {
+			if c, ok := strings.CutPrefix(argv[0], "--command="); ok {
+				command = c
+			}
+			argv = argv[1:]
+		}
+		// Осталось имя приложения и его аргументы; @@ и @@u — место для файлов.
+		argv = slices.DeleteFunc(slices.Clone(argv), func(s string) bool { return strings.HasPrefix(s, "@@") })
+		if len(argv) != 1 || command == "" {
+			return ""
+		}
+		return filepath.Base(command)
+	}
+	if len(argv) != 1 {
+		return ""
+	}
+	return filepath.Base(argv[0])
+}
+
+// nextWindow — на какое окно приложения a переключиться; ok = false — окон
+// нет. Обычно — на то, где были последним. Если лаунчер открыли прямо из окна
+// этого приложения — на следующее по кругу, поэтому повторный Enter обходит
+// их все.
+func nextWindow(a app, wins []window) (w window, ok bool) {
+	own := windowsOf(a, wins)
+	if len(own) == 0 {
+		return window{}, false
+	}
+	here := lastWindow(wins)
+	if own[0].ID != here {
+		return own[0], true
+	}
+	// Круг — по номерам: порядок фокуса после каждого перехода меняется, и по
+	// нему ходили бы только между двумя окнами.
+	slices.SortFunc(own, func(x, y window) int { return cmp.Compare(x.ID, y.ID) })
+	i := slices.IndexFunc(own, func(w window) bool { return w.ID == here })
+	return own[(i+1)%len(own)], true
+}
+
+// lastWindow — номер окна, из которого открыли лаунчер: первое по фокусу на
+// этом же рабочем столе, сам лаунчер не в счёт. 0 — стол был пуст.
+func lastWindow(wins []window) int64 {
+	for _, w := range wins {
+		if w.Workspace != wins[0].Workspace {
+			break
+		}
+		if w.AppID != menu.AppID {
+			return w.ID
+		}
+	}
+	return 0
 }

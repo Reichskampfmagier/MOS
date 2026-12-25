@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -71,13 +72,15 @@ func TestFocusResets(t *testing.T) {
 	mm, _ := m.Update(tea.FocusMsg{})
 	if m2 := mm.(model); len(m2.query) != 0 || m2.err != "" || len(m2.found) != 3 {
 		t.Errorf("focus: %q %q %v", string(m2.query), m2.err, m2.found)
+	} else if !m2.syncing {
+		t.Error("focus: the state file must be read again")
 	}
 }
 
 // Ошибка запуска — окно остаётся, подпись в нижней рамке.
 func TestLaunchError(t *testing.T) {
 	m := newModel(testApps(), state{}, nil)
-	m.width, m.height = 60, 10
+	m.width, m.height, m.shown = 60, 10, true
 	mm, cmd := m.Update(launchedMsg{"a.desktop", errString("no alpha")})
 	if cmd != nil || mm.(model).err != "no alpha" {
 		t.Error("launch error must stay on screen")
@@ -116,6 +119,11 @@ func TestUnitName(t *testing.T) {
 	if err != nil || !regexp.MustCompile(`^app-org\.telegram\.desktop-[0-9a-f]{16}\.scope$`).MatchString(u) {
 		t.Errorf("unit %q %v", u, err)
 	}
+	// Длинное русское имя: каждая буква — 8 знаков, а предел systemd — 255.
+	u, err = unitName(strings.Repeat("ж", 40) + ".desktop")
+	if err != nil || len(u) > 255 || !regexp.MustCompile(`^app-(\\x[0-9a-f]{2}){40,}-[0-9a-f]{16}\.scope$`).MatchString(u) {
+		t.Errorf("long unit %d %q %v", len(u), u, err)
+	}
 	if got := escapeUnit("my-app ü"); got != `my\x2dapp\x20\xc3\xbc` {
 		t.Errorf("escape = %q", got)
 	}
@@ -125,7 +133,8 @@ func TestUnitName(t *testing.T) {
 }
 
 func TestCleanEnv(t *testing.T) {
-	got := cleanEnv([]string{"HOME=/h", "KITTY_WINDOW_ID=1", "KITTY_LISTEN_ON=unix:/x", "TERM=xterm-kitty", "PATH=/bin"})
+	got := cleanEnv([]string{"HOME=/h", "INVOCATION_ID=a", "JOURNAL_STREAM=8:1", "SYSTEMD_EXEC_PID=2",
+		"MEMORY_PRESSURE_WATCH=/x", "MEMORY_PRESSURE_WRITE=y", "KITTY_WINDOW_ID=1", "KITTY_LISTEN_ON=unix:/x", "TERM=xterm-kitty", "PATH=/bin"})
 	if !slices.Equal(got, []string{"HOME=/h", "PATH=/bin"}) {
 		t.Errorf("env = %q", got)
 	}
