@@ -27,6 +27,8 @@ import (
 //   - Стрелки выбирают соседнюю точку, Enter открывает; + и − — масштаб, 0 — весь
 //     граф.
 //
+// Под графом — сетка со шкалами (graphgrid.go), группы файлов — секторы
+// (graphsector.go), при открытии точки появляются пачками (graphboot.go).
 // Граф держится на главных связях — ветвях (graphtree.go), остальные линии тусклее.
 // Все точки одного размера, всё серое. Имена — у скольких хватает места, сначала у
 // тех, на кого больше ссылок (graphdraw.go). Где стоит какая точка — graphsim.go.
@@ -63,6 +65,12 @@ type graph struct {
 	sim         *graphSim
 	hot         bool // точку сдвинули или отпустили: равновесие искать заново
 
+	sectors *graphSectors // graphsector.go; считаются, когда точки улеглись
+
+	boot    bool      // граф только открыли: точки появляются пачками (graphboot.go)
+	started time.Time // с какого времени
+	ready   float64   // и сколько раскладки готово
+
 	view  graphView
 	moved bool // место на экране выбрал человек: само не меняется
 	at    int  // точка под мышью или выбранная стрелками; -1 — нет
@@ -86,6 +94,7 @@ type graphData struct {
 	branch []bool    // какие связи — ветви (graphtree.go)
 	group  []int32   // кто с кем держится вместе
 	order  []int32   // чьи имена важнее
+	rank   []int32   // какой по счёту точка появляется при запуске
 }
 
 // graphView — что на экране: zoom — пикселей в единице раскладки, x, y — её точка в
@@ -114,16 +123,18 @@ type graphSimMsg struct {
 	gen int
 	sim *graphSim
 	pos []vec
+
+	sectors *graphSectors // точки улеглись: новые секторы
 }
 
 // graphSoonMsg — пора рисовать следующий кадр.
 type graphSoonMsg struct{ g *graph }
 
-func newGraph() *graph { return &graph{at: -1, stale: true, names: newGraphNames()} }
+func newGraph() *graph { return &graph{at: -1, stale: true, boot: true, names: newGraphNames()} }
 
 // clear — базу закрыли: имён не остаётся. Кадр у терминала убирает syncGraph.
 func (g *graph) clear() {
-	*g = graph{at: -1, stale: true, gen: g.gen + 1, names: newGraphNames(), shown: g.shown, pending: g.pending, next: g.next}
+	*g = graph{at: -1, stale: true, boot: true, gen: g.gen + 1, names: newGraphNames(), shown: g.shown, pending: g.pending, next: g.next}
 }
 
 // run — считать раскладку s дальше.
@@ -137,8 +148,17 @@ func (g *graph) run(s *graphSim, d time.Duration) tea.Cmd {
 		s.heat()
 		g.hot = false
 	}
-	gen := g.gen
-	return func() tea.Msg { return graphSimMsg{gen, s, s.run(d)} }
+	gen, data := g.gen, g.graphData
+	return func() tea.Msg { return graphSteps(gen, data, s, d) }
+}
+
+// graphSteps — считать раскладку s графа data не дольше d.
+func graphSteps(gen int, data graphData, s *graphSim, d time.Duration) graphSimMsg {
+	msg := graphSimMsg{gen: gen, sim: s, pos: s.run(d)}
+	if s.done() {
+		msg.sectors = sectorsOf(data, msg.pos)
+	}
+	return msg
 }
 
 // heat — точку сдвинули или отпустили. Раскладка уже считается — узнает об этом со
@@ -177,6 +197,9 @@ func (m model) graphOn() bool {
 
 // openGraph — Ctrl+Y: граф в своей вкладке, уже открыт — переход к нему.
 func (m model) openGraph() model {
+	if !slices.Contains(m.tabs, graphTab) {
+		m.graph.boot, m.graph.started = true, time.Time{}
+	}
 	m = m.openNew(graphTab)
 	if m.graphOn() {
 		m.focus = focusEditor
@@ -261,6 +284,7 @@ func readGraph(base string, files *baseFiles) tea.Cmd {
 		}
 		slices.SortStableFunc(d.order, func(a, b int32) int { return weight[b] - weight[a] })
 		d.branch, d.group = graphBranches(len(d.paths), d.edges)
+		d.rank = d.queue()
 		return graphDataMsg{base, d.named()}
 	}
 }
@@ -295,7 +319,7 @@ func (m model) graphRead(msg graphDataMsg) (model, tea.Cmd) {
 		at = g.paths[g.at]
 	}
 	same := g.calm && g.sameLinks(msg.data)
-	g.graphData, g.pos = msg.data, nil
+	g.graphData, g.pos, g.sectors = msg.data, nil, nil
 	g.gen++
 	g.at = slices.Index(g.paths, at)
 	if same { // только порядок другой (файл переименовали) — всё на своих местах
@@ -312,7 +336,7 @@ func (m model) graphRead(msg graphDataMsg) (model, tea.Cmd) {
 		if same {
 			sim.alpha = 0
 		}
-		return graphSimMsg{gen, sim, sim.run(GraphFirst)}
+		return graphSteps(gen, data, sim, GraphFirst)
 	}
 }
 
@@ -327,6 +351,10 @@ func (m model) graphMoved(msg graphSimMsg) (model, tea.Cmd) {
 		g.pos[i] = g.press.at // пока считали, её утащили дальше
 	}
 	g.rev++
+	g.ready = msg.sim.progress()
+	if msg.sectors != nil {
+		g.sectors = msg.sectors
+	}
 	if msg.sim.done() && !g.hot {
 		g.calm, g.sim = true, msg.sim
 		return m, nil
@@ -398,9 +426,20 @@ func (m model) syncGraph() (model, tea.Cmd) {
 		read = readGraph(m.base, m.files)
 	}
 	l := m.layout()
+	next := time.Duration(0)
+	if _, ok := m.wantGraph(l); ok && g.boot {
+		next = g.bootStep()
+	}
 	want, ok := m.wantGraph(l)
-	if !ok || g.pending.id != 0 || g.soon || want == g.shown.same() {
+	if !ok || g.pending.id != 0 || g.soon {
 		return m, read
+	}
+	if want == g.shown.same() {
+		if next == 0 {
+			return m, read
+		}
+		g.soon = true
+		return m, tea.Batch(read, tea.Tick(next, func(time.Time) tea.Msg { return graphSoonMsg{g} }))
 	}
 	if wait := GraphFrame - time.Since(g.drawn); wait > 0 {
 		g.soon = true
@@ -431,7 +470,7 @@ func (m model) wantGraph(l layout) (graphFrame, bool) {
 	if m.cw <= 0 || m.ch <= 0 || !m.bgKnown || l.small || len(g.pos) == 0 || len(g.pos) != len(g.paths) {
 		return graphFrame{}, false
 	}
-	f := graphFrame{cols: l.editW, rows: min(l.h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, at: g.at, gen: g.gen, rev: g.rev, here: g.here, bg: m.st.Bg, gray: m.st.Gray}
+	f := graphFrame{cols: l.editW, rows: min(l.h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, at: g.at, gen: g.gen, rev: g.rev, here: g.here, late: len(g.paths) - g.booted(), sectors: g.sectors, bg: m.st.Bg, gray: m.st.Gray}
 	if !g.moved {
 		g.view = f.whole(g.pos)
 	}
@@ -449,6 +488,8 @@ type graphFrame struct {
 	cols, rows, cw, ch int
 	view               graphView
 	at, gen, rev       int
+	late               int // сколько точек ещё не появилось (graphboot.go)
+	sectors            *graphSectors
 	here               string
 	bg                 color.Color
 	gray               [4]color.Color
@@ -553,7 +594,20 @@ func (m model) graphItems(st theme.Styles) []string {
 	g := m.graph
 	item := func(s string) string { return " " + st.Row.Render(s) + " " }
 	if g.at >= 0 {
-		return []string{item(safeName(g.paths[g.at])), item(countOf(len(g.near[g.at]), "link"))}
+		out := []string{item(safeName(g.paths[g.at])), item(countOf(len(g.near[g.at]), "link"))}
+		if s := g.sectors; s != nil && s.of[g.at] >= 0 {
+			out = append(out, item("sector "+sectorNo(s.of[g.at])))
+		}
+		return out
+	}
+	if n := g.booted(); n < len(g.paths) {
+		links := 0
+		for _, e := range g.edges {
+			if max(g.rank[e[0]], g.rank[e[1]]) < int32(n) {
+				links++
+			}
+		}
+		return []string{item("graph"), item(countOf(n, "file")), item(countOf(links, "link"))}
 	}
 	return []string{item("graph"), item(countOf(len(g.paths), "file")), item(countOf(len(g.edges), "link"))}
 }
@@ -569,6 +623,7 @@ func (m model) graphKey(k string) (model, tea.Cmd, bool) {
 	if m.help {
 		return m, nil, false
 	}
+	g.boot = false
 	switch k {
 	case "up", "down", "left", "right":
 		m.graphStep(map[string]vec{"up": {0, -1}, "down": {0, 1}, "left": {-1, 0}, "right": {1, 0}}[k])
@@ -669,13 +724,13 @@ func (m model) graphUnder(x, y int) (at int, ok bool) {
 	at, best := -1, graphHit*float64(f.ch)
 	for i, q := range g.pos {
 		q = f.place(q)
-		if d := math.Hypot(q.x-p.x, q.y-p.y); d < best {
+		if d := math.Hypot(q.x-p.x, q.y-p.y); d < best && !f.hides(g.graphData, int32(i)) {
 			at, best = i, d
 		}
 	}
 	if at < 0 {
 		for _, h := range g.hits {
-			if p.x >= h.x0 && p.x < h.x1 && p.y >= h.y0 && p.y < h.y1 {
+			if h.node >= 0 && p.x >= h.x0 && p.x < h.x1 && p.y >= h.y0 && p.y < h.y1 {
 				return int(h.node), true
 			}
 		}
@@ -687,6 +742,7 @@ func (m model) graphUnder(x, y int) (at int, ok bool) {
 func (m model) graphDown(ms tea.Mouse) bool {
 	at, ok := m.graphUnder(ms.X, ms.Y)
 	if ok {
+		m.graph.boot = false
 		m.graph.at = at
 		m.graph.press = graphPress{on: true, x: ms.X, y: ms.Y, fromX: ms.X, fromY: ms.Y, mod: ms.Mod}
 		if at >= 0 {
@@ -750,6 +806,7 @@ func (m model) graphWheel(ms tea.Mouse) bool {
 	_, ok := m.graphUnder(ms.X, ms.Y)
 	by := map[tea.MouseButton]float64{tea.MouseWheelUp: GraphZoom, tea.MouseWheelDown: 1 / GraphZoom}[ms.Button]
 	if ok && by > 0 {
+		m.graph.boot = false
 		l := m.layout()
 		m.graphZoom(by, vec{(float64(ms.X-l.editX) + 0.5 - float64(l.editW)/2) * float64(m.cw), (float64(ms.Y) - 0.5 - float64(l.h)/2) * float64(m.ch)})
 	}

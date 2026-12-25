@@ -75,6 +75,7 @@ type graphSim struct {
 	held     int32   // точку держат мышью: сама не двигается; -1 — нет
 	at       vec     // где держат
 	live     int     // сколько ещё шагов не остывать
+	long     int     // сколько шагов было отведено
 	paced    bool    // считается не как можно быстрее, а чтобы движение было видно
 	speed    float64 // самая быстрая точка за последний шаг
 	still    int     // сколько шагов подряд ничего не движется
@@ -141,6 +142,7 @@ func newGraphSim(d graphData, old map[string]vec) *graphSim {
 		s.every, s.cool = 2, 2*graphCool
 	}
 	s.alpha, s.live, s.speed = graphStart, min(max(300_000/max(n, 1), 150), 1500), math.Inf(1)
+	s.long = s.live
 	// Соседние точки считаются подряд: так процессору нужная память уже под рукой.
 	slices.SortStableFunc(s.all, func(a, b int32) int { return cmp.Compare(corner(s.pos[a]), corner(s.pos[b])) })
 	known := 0

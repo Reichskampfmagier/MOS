@@ -56,6 +56,8 @@ type graphNames struct {
 	labels   []graphLabel // места имён, пока мышь ни на чём; от самого графа
 	labelKey labelKey
 	grid     dotGrid
+
+	lines, dots inBands
 }
 
 type nameKey struct {
@@ -70,6 +72,7 @@ type labelKey struct {
 	zoom     float64
 	ch       int
 	here     int32
+	sectors  *graphSectors
 }
 
 func newGraphNames() *graphNames { return &graphNames{pics: map[nameKey]*image.Alpha{}} }
@@ -199,7 +202,8 @@ func (k *ink) clip(a, b vec, edge float64) (vec, vec, bool) {
 func (k *ink) dot(at vec, r float64, c uint8) {
 	for y := int(at.y - r - 1); y <= int(at.y+r+1); y++ {
 		for x := int(at.x - r - 1); x <= int(at.x+r+1); x++ {
-			k.blend(x, y, c, r+0.5-math.Hypot(float64(x)+0.5-at.x, float64(y)+0.5-at.y))
+			dx, dy := float64(x)+0.5-at.x, float64(y)+0.5-at.y
+			k.blend(x, y, c, r+0.5-math.Sqrt(dx*dx+dy*dy))
 		}
 	}
 }
@@ -234,11 +238,11 @@ func (k *ink) band(from, to int) *ink {
 
 // bands — нарисовать картинку полосами, на всех ядрах; up — на сколько полоса ниже
 // начала картинки.
-func (k *ink) bands(do func(part *ink, up float64)) {
+func (k *ink) bands(do func(n int, part *ink, up float64)) {
 	inParallel(graphBand, 1, func(from, to int) {
 		for i := from; i < to; i++ {
 			y := k.h * i / graphBand
-			do(k.band(y, k.h*(i+1)/graphBand), float64(y))
+			do(i, k.band(y, k.h*(i+1)/graphBand), float64(y))
 		}
 	})
 }
@@ -258,29 +262,84 @@ func (f graphFrame) inks() graphInks {
 }
 
 // drawBase — точки и линии без имён, как будто мышь ни на чём.
-func (f graphFrame) drawBase(k *ink, d graphData, at []vec) {
+func (f graphFrame) drawBase(k *ink, d graphData, at []vec, names *graphNames) {
 	c := f.inks()
+	stand, lie := f.grid(c.edge) // graphgrid.go
+	land := f.shownSectors()
+	border := uint8(float64(c.edge) * sectorEdge)
 	// Слабые связи издалека сливаются в пятно: чем дальше, тем они тусклее, потом их нет.
 	weak := uint8(float64(c.edge) * graphLink * min(max(f.view.zoom*LinkLen/float64(f.ch)/graphFine-1, 0), 1))
-	k.bands(func(k *ink, up float64) {
-		h := float64(k.h)
-		for i, e := range d.edges {
-			a, b, v := at[e[0]], at[e[1]], c.edge
+	// Что в какой полосе — один раз, а не каждой полосе перебирать всё.
+	lines, dots := &names.lines, &names.dots
+	lines.clear()
+	dots.clear()
+	for i, e := range d.edges {
+		if weak == 0 && !d.branch[i] || f.hides(d, e[0]) || f.hides(d, e[1]) {
+			continue
+		}
+		a, b := at[e[0]], at[e[1]]
+		if max(a.x, b.x) > -c.wide-1 && min(a.x, b.x) < float64(k.w)+c.wide+1 {
+			lines.put(int32(i), min(a.y, b.y)-c.wide-1, max(a.y, b.y)+c.wide+1, k.h)
+		}
+	}
+	for i, p := range at {
+		if p.x > -c.r-2 && p.x < float64(k.w)+c.r+2 && !f.hides(d, int32(i)) {
+			dots.put(int32(i), p.y-c.r-2, p.y+c.r+2, k.h)
+		}
+	}
+	k.bands(func(n int, k *ink, up float64) {
+		k.drawGrid(stand, lie, int(up))
+		for _, x := range land {
+			f.drawBorder(k, x, border, int(up))
+		}
+		for _, i := range lines[n] {
+			a, b, v := at[d.edges[i][0]], at[d.edges[i][1]], c.edge
 			if !d.branch[i] { // ветви — ярче
 				v = weak
 			}
-			a.y, b.y = a.y-up, b.y-up
-			if v == 0 || max(a.y, b.y) < -c.wide-1 || min(a.y, b.y) > h+c.wide+1 {
-				continue
-			}
-			k.line(a, b, v, c.wide)
+			k.line(vec{a.x, a.y - up}, vec{b.x, b.y - up}, v, c.wide)
 		}
-		for _, p := range at {
-			if p.y -= up; p.y > -c.r-2 && p.y < h+c.r+2 && p.x > -c.r-2 && p.x < float64(k.w)+c.r+2 {
-				k.dot(p, c.r, c.dot)
-			}
+		for _, i := range dots[n] {
+			k.dot(vec{at[i].x, at[i].y - up}, c.r, c.dot)
 		}
 	})
+}
+
+// inBands — что попадает в каждую полосу картинки.
+type inBands [graphBand][]int32
+
+func (b *inBands) clear() {
+	for i := range b {
+		b[i] = b[i][:0]
+	}
+}
+
+// put — i занимает строки от lo до hi картинки высотой h.
+func (b *inBands) put(i int32, lo, hi float64, h int) {
+	if hi < 0 || lo > float64(h) {
+		return
+	}
+	from, to := int(max(lo, 0)*graphBand/float64(h)), int((hi+1)*graphBand/float64(h))
+	for n := from; n <= min(to, graphBand-1); n++ {
+		b[n] = append(b[n], i)
+	}
+}
+
+// hides — точка i ещё не появилась (graphboot.go).
+func (f graphFrame) hides(d graphData, i int32) bool {
+	return f.late > 0 && int(d.rank[i]) >= len(d.rank)-f.late
+}
+
+// shownSectors — секторы, все файлы которых уже появились: большие появляются первыми.
+func (f graphFrame) shownSectors() []sectorLot {
+	if f.sectors == nil || len(f.sectors.list) == 0 {
+		return nil
+	}
+	n := 0
+	for n < len(f.sectors.list) && int(f.sectors.list[n].last) < len(f.sectors.of)-f.late {
+		n++
+	}
+	return f.sectorMap().land[:n]
 }
 
 // drawGraph — кадр f (PNG) и где на нём имена. here — открытый файл: он всегда ярче и
@@ -303,7 +362,7 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 			b.pix = make([]uint8, b.w*b.h)
 		}
 		clear(b.pix)
-		f.drawBase(b, d, at)
+		f.drawBase(b, d, at, names)
 		names.baseKey, names.basePos = key, &pos[0]
 	}
 	c := f.inks()
@@ -311,16 +370,25 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 	if k.w, k.h = b.w, b.h; len(k.pix) != len(b.pix) {
 		k.pix = make([]uint8, len(b.pix))
 	}
-	word := c.dot
+	word, plate := c.dot, uint8(float64(c.edge)*sectorTag)
+	stand, lie := f.grid(c.edge)
+	mine := int32(-1) // сектор под мышью
 	lit := map[int32]bool{}
 	if f.at >= 0 {
 		var dim [256]uint8
 		for i := range dim {
 			dim[i] = uint8(float64(i) * graphDim)
 		}
-		word = dim[word]
+		word, plate = dim[word], dim[plate]
 		for i, v := range b.pix {
 			k.pix[i] = dim[v]
+		}
+		k.drawGrid(stand, lie, 0) // а сетка — нет: иначе она мигала бы под мышью
+		if s := f.sectors; s != nil && s.of[f.at] >= 0 && int(s.list[s.of[f.at]].last) < len(s.of)-f.late {
+			mine = s.of[f.at]
+			m := f.sectorMap()
+			f.drawLand(k, m.land[mine], m.cell, uint8(float64(c.edge)*sectorLand))
+			f.drawBorder(k, m.land[mine], c.dot, 0)
 		}
 		lit[int32(f.at)] = true
 		for _, n := range d.near[f.at] {
@@ -333,7 +401,7 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 		}
 	} else {
 		copy(k.pix, b.pix)
-		if here >= 0 {
+		if here >= 0 && !f.hides(d, here) {
 			k.dot(at[here], c.r, c.full)
 		}
 	}
@@ -343,6 +411,19 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 			if l.x1 < 0 || l.y1 < 0 || l.x0 > float64(k.w) || l.y0 > float64(k.h) || lit[l.node] != on {
 				continue
 			}
+			if l.node < 0 { // сектор
+				n, cw := -1-l.node, names.charW(f.nameH())
+				no, title, w := f.sectors.tag(n)
+				if l.x1-l.x0 < (w-0.5)*cw {
+					title = ""
+				}
+				p, digit, v := plate, word, word
+				if n == mine { // его плашка — светлая
+					p, digit, v = c.dot, 0, c.full
+				}
+				k.drawTag(l, no, title, f.nameH(), cw, p, digit, v, names)
+				continue
+			}
 			v := word
 			if on || l.node == here && f.at < 0 {
 				v = c.full
@@ -350,6 +431,7 @@ func drawGraph(f graphFrame, d graphData, pos []vec, here int32, names *graphNam
 			k.name(l, names.pic(names.text[l.node], f.nameH(), int(math.Ceil(names.wide[l.node]*names.charW(f.nameH())))), v)
 		}
 	}
+	f.drawScales(k, stand, lie, c, names)
 	var pal [256]color.RGBA
 	for i := range pal {
 		pal[i] = color.RGBAModel.Convert(theme.Mix(f.bg, f.gray[3], float64(i)/255)).(color.RGBA)
@@ -435,7 +517,7 @@ func (f graphFrame) labels(d graphData, pos []vec, here int32, r float64, names 
 		x, y, gap := pos[n].x*z, pos[n].y*z, r+h*0.15
 		return [2]graphLabel{{n, x - w/2, y + gap, x + w/2, y + gap + h}, {n, x - w/2, y - gap - h, x + w/2, y - gap}}
 	}
-	if key := (labelKey{&pos[0], f.gen, f.rev, z, f.ch, here}); key != names.labelKey {
+	if key := (labelKey{&pos[0], f.gen, f.rev, z, f.ch, here, f.sectors}); key != names.labelKey {
 		g := &names.grid
 		g.fill(pos, z, 4*h)
 		names.labels = nil
@@ -454,21 +536,36 @@ func (f graphFrame) labels(d graphData, pos []vec, here int32, r float64, names 
 				return true
 			})
 		}
+		hold := func(l graphLabel) {
+			g.cells(l.x0-r, l.y0-r, l.x1+r, l.y1+r, func(c int) bool {
+				g.links = append(g.links, [2]int32{int32(len(names.labels)), g.last[c]})
+				g.last[c] = int32(len(g.links) - 1)
+				return true
+			})
+			names.labels = append(names.labels, l)
+		}
 		put := func(n int32, must bool) {
 			for _, l := range spot(n) {
 				if free(l, must) {
-					g.cells(l.x0-r, l.y0-r, l.x1+r, l.y1+r, func(c int) bool {
-						g.links = append(g.links, [2]int32{int32(len(names.labels)), g.last[c]})
-						g.last[c] = int32(len(g.links) - 1)
-						return true
-					})
-					names.labels = append(names.labels, l)
+					hold(l)
 					return
 				}
 			}
 		}
 		if here >= 0 {
 			put(here, true)
+		}
+		if s := f.sectors; s != nil && len(s.list) > 0 { // подписи секторов — на границе, как у рамки; тесно — один номер
+			for n, x := range f.sectorMap().land {
+				no, _, w := s.tag(int32(n))
+				for _, w := range [2]float64{w * cw, float64(len(no)+2) * cw} {
+					l := graphLabel{int32(-1 - n), x.at.x*z - w/2, x.at.y*z - h/2, x.at.x*z + w/2, x.at.y*z + h/2}
+					if x.wide*z > 1.2*w && free(l, true) {
+						hold(l)
+						break
+					}
+				}
+			}
 		}
 		for i, n := range d.order { // самые связанные узлы — и поверх чужих точек: они и есть карта базы
 			if n != here {
@@ -493,6 +590,12 @@ func (f graphFrame) labels(d graphData, pos []vec, here int32, r float64, names 
 		if !slices.ContainsFunc(forced, func(o graphLabel) bool { return o.node == l.node || l.clash(o, cw) }) {
 			out = append(out, l)
 		}
+	}
+	if f.late > 0 { // у тех, кого ещё нет, нет и имён
+		last := int32(len(f.shownSectors()))
+		out = slices.DeleteFunc(out, func(l graphLabel) bool {
+			return l.node < 0 && -1-l.node >= last || l.node >= 0 && f.hides(d, l.node)
+		})
 	}
 	o := f.place(vec{})
 	for i := range out {

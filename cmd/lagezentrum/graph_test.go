@@ -47,6 +47,7 @@ func dataOf(paths []string, edges [][2]int32) graphData {
 		d.order = append(d.order, int32(i))
 	}
 	d.branch, d.group = graphBranches(len(paths), edges)
+	d.rank = d.queue()
 	return d.named()
 }
 
@@ -104,6 +105,7 @@ func newGraphLive(t *testing.T) *live {
 	put(t, lv.m.base, "б.md", "[[в]] [[n]]\n")
 	lv.m.cw, lv.m.ch, lv.m.bgKnown = 10, 20, true
 	lv.press1("ctrl+y")
+	lv.m.graph.boot = false // запуск — graphboot_test.go
 	lv.calm()
 	return lv
 }
@@ -121,7 +123,7 @@ func (lv *live) calm() {
 	lv.t.Helper()
 	ok := func(m model) bool {
 		f, ok := m.wantGraph(m.layout())
-		return ok && m.graph.calm && m.graph.pending.id == 0 && m.graph.shown.same() == f
+		return ok && !m.graph.boot && m.graph.calm && m.graph.pending.id == 0 && m.graph.shown.same() == f
 	}
 	for end := time.Now().Add(7 * time.Second); !ok(lv.m) && time.Now().Before(end); { // граф движется не спеша
 		lv.wait(50 * time.Millisecond)
@@ -560,6 +562,7 @@ func TestGraphReuse(t *testing.T) {
 	s := newGraphSim(d, nil)
 	f := graphFrame{cols: 100, rows: 30, cw: 10, ch: 20, at: -1, bg: st.Bg, gray: st.Gray}
 	f.view = f.whole(s.pos)
+	f.sectors = sectorsOf(d, s.pos)
 	names := newGraphNames()
 	check := func(what string, pos []vec, here int32) {
 		t.Helper()
@@ -576,6 +579,9 @@ func TestGraphReuse(t *testing.T) {
 	check("другая", s.pos, 3)
 	f.at = -1
 	check("открытый файл", s.pos, 3)
+	f.late = 100
+	check("не все появились", s.pos, 3)
+	f.late = 0
 	f.view.x += 40
 	check("окно сдвинули", s.pos, 3)
 	f.view.zoom *= 2
