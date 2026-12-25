@@ -1,16 +1,16 @@
 package main
 
-// dimm.go — кэш помощника: планки памяти и сводка конфигурации читаются
-// автоматически при старте.
+// dimm.go — планки памяти и сводка конфигурации: их читает помощник, а
+// кэш хранит до перезагрузки.
 //
-// SMBIOS (dmidecode -t memory -t processor) без root не читается. При старте
-// утилита запускает помощника /usr/lib/magicos/superfetch-helper через
-// pkexec — без пароля: действие org.magicos.superfetch.memory разрешено в
-// активной сессии (allow_active=yes, как у списка VPN в wifi). Помощник
-// печатает сводку конфигурации первой строкой, ниже — планки. Утилита пишет
-// вывод помощника как есть в файл кэша ~/.cache/superfetch; повторный запуск
-// полностью перезаписывает файл — никакой дельты, только свежий снимок. При
-// запуске кэш читается; нет файла — строка планок «—».
+// SMBIOS (dmidecode -t memory -t processor) без root не читается. Утилита
+// запускает помощника /usr/lib/magicos/superfetch-helper через pkexec — без
+// пароля: действие org.magicos.superfetch.memory разрешено в активной
+// сессии (allow_active=yes, как у списка VPN в wifi). Помощник печатает
+// сводку конфигурации первой строкой, ниже — планки. Ответ идёт прямо в
+// модель, а его копия — в кэш ~/.cache/superfetch, с номером загрузки
+// системы первой строкой: планки без выключения не меняются, поэтому
+// помощник нужен один раз за загрузку. Данных нет — строка планок «—».
 
 import (
 	"errors"
@@ -23,6 +23,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"magicos/internal/safefile"
 )
 
 const (
@@ -32,33 +34,42 @@ const (
 	// dash — неизвестное значение, как в wifi.
 	dash = "—"
 
-	// errFor — сколько секунд показывать ошибку помощника под сводкой.
+	// errFor — сколько секунд показывать ошибку помощника.
 	errFor = 10 * time.Second
+
+	// helperLimit — сколько ждать помощника вместе с проверкой polkit.
+	helperLimit = 15 * time.Second
 
 	// pkexecDenied — не разрешено: например, неактивная сессия (SSH).
 	pkexecDenied = 127
 
-	// summaryKey — первая строка кэша: сводка конфигурации (сокёты, слоты,
-	// планки). Её пропускает dimm() и читает cacheSummary().
-	summaryKey = "summary"
+	// Первые поля служебных строк; остальные строки — планки.
+	bootKey    = "boot"    // номер загрузки, в которую записан кэш
+	summaryKey = "summary" // сводка конфигурации: сокёты, слоты, планки
 )
 
 // errNoHelper — помощник не установлен (пакет старый).
 var errNoHelper = errors.New("helper is not installed")
 
-// fetchDimm — при старте: pkexec запускает помощника (без пароля: действие
-// разрешено в активной сессии). Вывод помощника пишется в кэш; строка
-// планок обновляется сразу (dimmMsg → collect).
+// askHelper — ответ помощника. Переменная — чтобы тесты не звали pkexec.
+var askHelper = func() ([]byte, error) {
+	if _, err := os.Stat(helperPath); err != nil {
+		return nil, errNoHelper // помощника нет — запускать нечего
+	}
+	out, err := run(helperLimit, "pkexec", "--disable-internal-agent", helperPath)
+	return out, helperErr(err)
+}
+
+// fetchDimm спрашивает помощника и запоминает ответ. Кэш не записался — не
+// беда: ответ уже в модели, в следующий раз помощник спросится снова.
 func fetchDimm() tea.Cmd {
 	return func() tea.Msg {
-		if _, err := os.Stat(helperPath); err != nil {
-			return dimmMsg{errNoHelper} // помощника нет — запускать нечего
-		}
-		out, err := exec.Command("pkexec", "--disable-internal-agent", helperPath).Output()
+		out, err := askHelper()
 		if err != nil {
-			return dimmMsg{helperErr(err)}
+			return dimmMsg{err: err}
 		}
-		return dimmMsg{writeCache(out)}
+		safefile.Write(cachePath(), append([]byte(bootKey+"\t"+bootID()+"\n"), out...), 0o644)
+		return dimmMsg{inv: parseInventory(string(out))}
 	}
 }
 
@@ -68,10 +79,14 @@ func helperErr(err error) error {
 	if err == nil || !errors.As(err, &ee) {
 		return err
 	}
-	if ee.ExitCode() == pkexecDenied {
+	switch code := ee.ExitCode(); code {
+	case pkexecDenied:
 		return errors.New("not allowed")
+	case -1:
+		return errors.New("helper does not answer") // убит по пределу времени
+	default:
+		return fmt.Errorf("helper failed (exit %d)", code)
 	}
-	return fmt.Errorf("helper failed (exit %d)", ee.ExitCode())
 }
 
 // cachePath — файл кэша: ~/.cache/superfetch (os.UserCacheDir).
@@ -83,103 +98,84 @@ func cachePath() string {
 	return filepath.Join(dir, "superfetch")
 }
 
-// writeCache пишет вывод помощника как есть: повторный запуск полностью
-// перезаписывает файл — никакой дельты, только свежий снимок.
-func writeCache(data []byte) error {
-	path := cachePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
+// bootID — номер этой загрузки системы.
+func bootID() string { return strings.TrimSpace(readFile("/proc/sys/kernel/random/boot_id")) }
+
+// inventory — что рассказал помощник: сокёты процессоров, гнёзда и планки
+// памяти всего и строка каждой планки.
+type inventory struct {
+	boot                   string // загрузка, в которую записан кэш
+	sockets, slots, sticks int
+	rows                   []string
 }
 
-// dimm — строка планок: читает кэш, пропуская строку-сводку. Нет файла —
-// «—» (строка видна всегда: исключение из правила «пусто — строки нет»).
-func dimm() []string {
-	data, err := os.ReadFile(cachePath())
-	if err != nil {
-		return []string{dash}
-	}
-	var rows []string
-	for _, line := range strings.Split(string(data), "\n") {
+// readCache — сохранённый ответ помощника; нет файла — пусто.
+func readCache() inventory { return parseInventory(readFile(cachePath())) }
+
+// fresh — кэш записан в эту загрузку: помощник не нужен.
+func (inv inventory) fresh() bool { return inv.boot != "" && inv.boot == bootID() }
+
+func parseInventory(data string) inventory {
+	var inv inventory
+	for _, line := range strings.Split(data, "\n") {
 		var parts []string
 		for _, f := range strings.Split(line, "\t") {
 			if f = strings.TrimSpace(f); f != "" {
 				parts = append(parts, f)
 			}
 		}
-		if len(parts) > 0 && parts[0] != summaryKey {
-			rows = append(rows, strings.Join(parts, " · "))
+		switch {
+		case len(parts) == 0:
+		case parts[0] == bootKey && len(parts) == 2:
+			inv.boot = parts[1]
+		case parts[0] == summaryKey && len(parts) >= 4:
+			inv.sockets, _ = strconv.Atoi(parts[1])
+			inv.slots, _ = strconv.Atoi(parts[2])
+			inv.sticks, _ = strconv.Atoi(parts[3])
+		case parts[0] == summaryKey:
+		default:
+			inv.rows = append(inv.rows, strings.Join(parts, " · "))
 		}
 	}
-	if len(rows) == 0 {
-		return []string{dash}
-	}
-	return rows
+	return inv
 }
 
-// cacheStickTypes — тип каждой планки из кэша помощника, по порядку
-// строк (dmidecode перечисляет гнёзда по порядку, сокет за сокетом). Тип —
-// вся строка планки (производитель, объём, тип, частота): строки
-// отличаются — разные типы; номер — по первому появлению, с нуля. Кэша
-// нет — nil.
-func cacheStickTypes() []int {
-	data, err := os.ReadFile(cachePath())
-	if err != nil {
-		return nil
+// dimm — строки планок; их нет — «—» (строка видна всегда: исключение из
+// правила «пусто — строки нет»).
+func (inv inventory) dimm() []string {
+	if len(inv.rows) == 0 {
+		return []string{dash}
 	}
+	return inv.rows
+}
+
+// stickTypes — тип каждой планки, по порядку строк (dmidecode перечисляет
+// гнёзда по порядку, сокет за сокетом). Тип — вся строка планки
+// (производитель, объём, тип, частота): строки отличаются — разные типы;
+// номер — по первому появлению, с нуля.
+func (inv inventory) stickTypes() []int {
 	seen := map[string]int{}
 	var out []int
-	for _, line := range strings.Split(string(data), "\n") {
-		var parts []string
-		for _, f := range strings.Split(line, "\t") {
-			if f = strings.TrimSpace(f); f != "" {
-				parts = append(parts, f)
-			}
+	for _, r := range inv.rows {
+		if _, ok := seen[r]; !ok {
+			seen[r] = len(seen)
 		}
-		if len(parts) == 0 || parts[0] == summaryKey {
-			continue
-		}
-		key := strings.Join(parts, "\t")
-		n, ok := seen[key]
-		if !ok {
-			n = len(seen)
-			seen[key] = n
-		}
-		out = append(out, n)
+		out = append(out, seen[r])
 	}
 	return out
 }
 
-// perSocket — итоги сводки помощника в числа на сокет: миниатюра трактует
-// слоты и планки как «на сокет», и цифры флага -md тоже на сокет. Сводки
-// нет (кэша нет) — дефолт 1-4-0: одна сокёт-зона, четыре гнёзда.
-func perSocket(sockets, slots, sticks int) (int, int, int) {
-	if sockets <= 0 && slots <= 0 && sticks <= 0 {
-		return 1, 4, 0
+// setMemory — сокёты, гнёзда и планки миниатюры: в ней они «на сокет», как
+// цифры флага -md, а остаток от деления — по одному первым сокетам. Сводки
+// нет — дефолт 1-4-0: одна сокёт-зона, четыре гнёзда.
+func (c *MiniConfig) setMemory(inv inventory) {
+	c.RAM = inv.stickTypes()
+	c.ExtraSlots, c.ExtraSticks = 0, 0
+	if inv.sockets <= 0 && inv.slots <= 0 && inv.sticks <= 0 {
+		c.Sockets, c.Slots, c.Sticks = 1, 4, 0
+		return
 	}
-	if sockets <= 0 {
-		sockets = 1
-	}
-	return sockets, slots / sockets, sticks / sockets
-}
-
-// cacheSummary — сводка конфигурации из кэша помощника: сокёты, слоты,
-// планки. Нет файла или строки-сводки — нули.
-func cacheSummary() (sockets, slots, sticks int) {
-	data, err := os.ReadFile(cachePath())
-	if err != nil {
-		return 0, 0, 0
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) < 4 || strings.TrimSpace(fields[0]) != summaryKey {
-			continue
-		}
-		sockets, _ = strconv.Atoi(strings.TrimSpace(fields[1]))
-		slots, _ = strconv.Atoi(strings.TrimSpace(fields[2]))
-		sticks, _ = strconv.Atoi(strings.TrimSpace(fields[3]))
-		break
-	}
-	return sockets, slots, sticks
+	c.Sockets = max(inv.sockets, 1)
+	c.Slots, c.ExtraSlots = inv.slots/c.Sockets, inv.slots%c.Sockets
+	c.Sticks, c.ExtraSticks = inv.sticks/c.Sockets, inv.sticks%c.Sockets
 }

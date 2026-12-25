@@ -11,7 +11,8 @@
 //	superfetch --window  — то же, что строчная, в рамке во весь терминал:
 //	                       форма для окна, которое открывает --open.
 //
-// -md — конфигурация миниатюры (на обеих формах).
+// -md — конфигурация миниатюры (на всех формах): -md 1-4-2 или -md=1-4-2, без
+// значения — случайная сборка.
 package main
 
 import (
@@ -34,8 +35,8 @@ func main() {
 	if err := flag.CommandLine.Parse(args); err != nil {
 		fail(err)
 	}
-	if *open {
-		fail(openWindow()) // возвращается только с ошибкой
+	if flag.NArg() > 0 {
+		fail(fmt.Errorf("unexpected argument: %s", theme.Safe(flag.Arg(0))))
 	}
 	var mini MiniConfig
 	if random {
@@ -43,10 +44,20 @@ func main() {
 	} else if err := parseMD(*md, &mini); err != nil {
 		fail(err)
 	}
+	if *open {
+		var extra []string // окну — та же миниатюра
+		if random {
+			extra = []string{"-md"}
+		} else if *md != "" {
+			extra = []string{"-md=" + *md}
+		}
+		fail(openWindow(extra...)) // возвращается только с ошибкой
+	}
 	// Строчная — без alt-screen: сводка рисуется прямо под командой;
 	// окно — во весь терминал своего kitty (View: AltScreen).
 	m := newModel(mini, *md != "" || random)
 	m.window = *window
+	m = m.relayout()
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fail(err)
 	}

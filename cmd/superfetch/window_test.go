@@ -69,6 +69,10 @@ func TestWindowOpen(t *testing.T) {
 	if got != want {
 		t.Errorf("openArgv:\n%s\nнадо\n%s", got, want)
 	}
+	// Миниатюра из -md доходит до окна.
+	if got := strings.Join(openArgv("/usr/bin/kitty", "/usr/bin/superfetch", "-md=1-4-2"), " "); got != want+" -md=1-4-2" {
+		t.Errorf("openArgv с -md: %s", got)
+	}
 }
 
 // TestWindowFitSize — окно по размеру сводки (fitSize): тело целиком
@@ -83,10 +87,11 @@ func TestWindowFitSize(t *testing.T) {
 	mm, cmd := m.Update(tea.WindowSizeMsg{Width: WindowCols, Height: WindowRows})
 	m = drain(mm.(model), cmd)
 	cols, rows := m.fitSize()
-	bw, bh := m.bodySize()
+	full := m.layoutFor(0, 0)
+	bw, bh := full.cols, full.rows
 	mm, cmd = m.Update(tea.WindowSizeMsg{Width: cols, Height: rows})
 	m = drain(mm.(model), cmd)
-	if gotW, gotH := m.bodySize(); gotW != bw || gotH != bh {
+	if gotW, gotH := m.lay.cols, m.lay.rows; gotW != bw || gotH != bh {
 		t.Errorf("по размеру окна тело стало %dx%d, было %dx%d", gotW, gotH, bw, bh)
 	}
 	view := func(tab int) []string {
@@ -114,7 +119,7 @@ func TestWindowFitSize(t *testing.T) {
 	// нижней сразу тело, пустых строк нет.
 	m.tab = 1
 	tall := 0
-	if len(m.bodyLines(0)) == bh {
+	if len(full.text[1]) == bh {
 		tall = 1
 	}
 	lines := view(tall)
@@ -122,5 +127,44 @@ func TestWindowFitSize(t *testing.T) {
 		if strings.TrimSpace(inner(lines[i])) == "" {
 			t.Errorf("вкладка %d: строка %d пустая — пустота у рамки", tall, i)
 		}
+	}
+}
+
+// TestWindowRefit — окно подгоняется, когда строк данных стало больше, а не
+// один раз за жизнь; от новых значений в тех же строках — нет.
+func TestWindowRefit(t *testing.T) {
+	m := newModel(MiniConfig{Sockets: 1}, true)
+	m.window = true
+	send := func(msg tea.Msg) {
+		mm, _ := m.Update(msg)
+		m = mm.(model)
+	}
+	disk := -1
+	for i, r := range m.rows {
+		if r.key == "disk" {
+			disk = i
+		}
+	}
+	one := entry{key: "disk(/)", val: "1G / 2G", pct: 50}
+	send(tea.WindowSizeMsg{Width: WindowCols, Height: WindowRows})
+	send(dataMsg{vals: map[int][]entry{disk: {one}}})
+	if m.fitted != 0 {
+		t.Error("окно подгоняется раньше первого тика: его ещё может не быть на экране")
+	}
+	m.ticked = true
+	send(dataMsg{})
+	first := m.fitted
+	_, rows := m.fitSize()
+	if first != m.count() {
+		t.Fatalf("после первого тика окно подогнано под %d строк из %d", first, m.count())
+	}
+	one.val = "1.1G / 2G"
+	send(dataMsg{vals: map[int][]entry{disk: {one}}})
+	if m.fitted != first {
+		t.Error("окно подгоняется от нового значения")
+	}
+	send(dataMsg{vals: map[int][]entry{disk: {one, {key: "disk(/mnt)", val: "1G / 9G", pct: 11}}}})
+	if _, now := m.fitSize(); m.fitted != first+1 || now < rows {
+		t.Errorf("новая строка диска: подогнано под %d (было %d), высота %d (была %d)", m.fitted, first, now, rows)
 	}
 }

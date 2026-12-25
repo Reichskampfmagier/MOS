@@ -201,7 +201,9 @@ func TestMiniFillOrder(t *testing.T) {
 		{4, []int{1, 3, 0, 2}},
 		{8, []int{1, 3, 5, 7, 0, 2, 4, 6}},
 		{12, []int{1, 3, 5, 7, 9, 11, 0, 2, 4, 6, 8, 10}},
-		{5, []int{1, 3, 5, 0, 2, 4}}, // нечётных на один больше — как в макете
+		{1, []int{0}},
+		{3, []int{1, 0, 2}},
+		{5, []int{1, 3, 0, 2, 4}},
 	} {
 		got := miniFillOrder(tc.n)
 		if len(got) != len(tc.want) {
@@ -359,7 +361,8 @@ func TestStripBareMD(t *testing.T) {
 		{[]string{"--md"}, []string{}, true},
 		{[]string{"-md="}, []string{}, true},
 		{[]string{"-md=2-8-4"}, []string{"-md=2-8-4"}, false},
-		{[]string{"-tab", "-md", "x"}, []string{"-tab", "x"}, true},
+		{[]string{"-md", "--window"}, []string{"--window"}, true},
+		{[]string{"--open", "-md", "1-4-2"}, []string{"--open", "-md=1-4-2"}, false},
 	} {
 		got, random := stripBareMD(tc.args)
 		if random != tc.random || !reflect.DeepEqual(got, tc.want) {

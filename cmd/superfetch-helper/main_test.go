@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"strings"
 	"testing"
 )
 
@@ -108,5 +110,29 @@ func TestParseCRLF(t *testing.T) {
 	want := "\t4096 MiB\tDDR4\t" // производителя и частоты нет — поля пустые
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("%q, нужно %q", got, want)
+	}
+}
+
+// Пустой сокет процессора на двухсокетной плате в сводку не попадает.
+func TestParseUnpopulated(t *testing.T) {
+	in := "Handle 0x0004, DMI type 4, 48 bytes\nProcessor Information\n\tSocket Designation: CPU0\n\tStatus: Populated, Enabled\n\n" +
+		"Handle 0x0005, DMI type 4, 48 bytes\nProcessor Information\n\tSocket Designation: CPU1\n\tStatus: Unpopulated\n"
+	if s, _ := parse([]byte(in)); s != (summary{sockets: 1}) {
+		t.Errorf("сводка %+v, нужно {1 0 0}", s)
+	}
+}
+
+// dmidecode запускается полным путём и без окружения вызвавшего.
+func TestDmidecodeCommand(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	cmd := dmidecode(context.Background())
+	if cmd.Path != "/usr/bin/dmidecode" || cmd.Err != nil {
+		t.Errorf("путь %q (%v), нужен /usr/bin/dmidecode", cmd.Path, cmd.Err)
+	}
+	if cmd.Env == nil || len(cmd.Env) != 0 {
+		t.Errorf("окружение %q, нужно пустое", cmd.Env)
+	}
+	if got := strings.Join(cmd.Args[1:], " "); got != "-t memory -t processor" {
+		t.Errorf("аргументы %q", got)
 	}
 }

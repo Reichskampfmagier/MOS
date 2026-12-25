@@ -1,19 +1,21 @@
 package main
 
 // info.go — откуда берётся каждая строка сводки. Всё читается из системы:
-// /proc, /sys, D-Bus и штатные утилиты (swaymsg, pactl, lsblk). Своего
-// состояния нет; на диск пишется только кэш планок памяти (см. dimm.go).
+// /proc, /sys, D-Bus, sway и штатные утилиты (lsblk, nvidia-smi). Своего
+// состояния нет; на диск пишется только кэш: планки памяти (dimm.go) и
+// потребление видеокарт (gpuWatts). Собирает значения в фоне sources.go.
 //
 // Коллектор возвращает список значений: обычно одно, но у того, чего
 // несколько (диски, мониторы, сетевые интерфейсы), — по одному на строку.
 // Пустое значение строку отсекает: нет данных — нет строки.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -25,56 +27,57 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"magicos/internal/safefile"
 )
 
-// collector — один ключ сводки и способ получить его значение. static —
-// значение не меняется за время сеанса (дистрибутив, ядро, плата):
-// собирается один раз при старте; остальное обновляется каждый тик.
+// collector — один ключ сводки и способ получить его значение. every —
+// раз во сколько сборов (секунд) обновлять; 0 — значение не меняется за
+// время сеанса (дистрибутив, ядро, плата) и собирается один раз.
 // tab — вкладка: 0 — system (столбик сводки), 1 — hardware (столбик
 // конфигурации пк справа от миниатюры).
 type collector struct {
-	key    string
-	static bool
-	tab    int
-	fn     func() []string
-	// keysFn — подписи строк значения, если они не «ключ» да ключа:
-	// у диска подпись своя у каждой точки монтирования (disk(/),
-	// disk(/home)). nil — подписи обычные: ключ, а значений несколько —
-	// ключ с номером (display1, display2).
-	keysFn func() []string
+	key   string
+	every int
+	tab   int
+	fn    func() []string
+	// rows — вместо fn, если у строк свои подписи и шкала: у диска
+	// подпись — точка монтирования (disk(/), disk(/home)).
+	rows func() []entry
 }
 
-// collectors — порядок строк сводки. Сверху — заголовок «кто и где»
-// (whoami), он рисуется отдельно, не коллектором. Железо (tab: 1) —
-// вкладка hardware: столбик справа от миниатюры; порядок строк столбика
-// — как в старом правом столбике конфигурации.
+// collectors — порядок строк сводки. who — «кто и где» для адресной
+// строки. Железо (tab: 1) — вкладка hardware: столбик справа от миниатюры;
+// порядок строк столбика — как в старом правом столбике конфигурации.
+// Планки (dimm) — без коллектора: их приносит помощник (dimm.go).
 func collectors() []collector {
 	return []collector{
-		{key: "os", static: true, fn: distro},
-		{key: "kernel", static: true, fn: kernel},
-		{key: "arch", static: true, fn: arch},
-		{key: "uptime", fn: uptime},
-		{key: "shell", static: true, fn: shell},
-		{key: "terminal", static: true, fn: terminal},
-		{key: "wm", static: true, fn: wm},
-		{key: "layout", fn: layout},
-		{key: "packages", fn: packages},
-		{key: "disk", fn: diskUsage, keysFn: diskMountKeys},
-		{key: "wifi", fn: wifiNet},
-		{key: "ethernet", fn: ethNet},
-		{key: "display", fn: display},
-		{key: "battery", fn: battery},
-		{key: "timezone", static: true, fn: tzValue},
+		{key: "who", fn: func() []string { return []string{whoami()} }},
+		{key: "os", fn: distro},
+		{key: "kernel", fn: kernel},
+		{key: "arch", fn: arch},
+		{key: "uptime", every: 1, fn: uptime},
+		{key: "shell", fn: shell},
+		{key: "terminal", fn: terminal},
+		{key: "wm", fn: wm},
+		{key: "layout", every: 1, fn: keyboardLayout},
+		{key: "packages", every: 60, fn: packages},
+		{key: "disk", every: 5, rows: disks},
+		{key: "wifi", every: 2, fn: wifiNet},
+		{key: "ethernet", every: 2, fn: ethNet},
+		{key: "display", every: 5, fn: display},
+		{key: "battery", every: 5, fn: battery},
+		{key: "timezone", fn: tzValue},
 		// Железо — вкладка hardware.
-		{key: "board", static: true, tab: 1, fn: board},
-		{key: "bios", static: true, tab: 1, fn: bios},
-		{key: "cpu", static: true, tab: 1, fn: cpuModel},
-		{key: "cpu freq", tab: 1, fn: cpuFreq},
-		{key: "cpu temp", tab: 1, fn: cpuTemp},
-		{key: "gpu", static: true, tab: 1, fn: gpus},
-		{key: "memory", tab: 1, fn: memory},
-		{key: "dimm", tab: 1, fn: dimm},
-		{key: "drives", static: true, tab: 1, fn: drives},
+		{key: "board", tab: 1, fn: board},
+		{key: "bios", tab: 1, fn: bios},
+		{key: "cpu", tab: 1, fn: cpuModel},
+		{key: "cpu freq", every: 1, tab: 1, fn: cpuFreq},
+		{key: "cpu temp", every: 1, tab: 1, fn: cpuTemp},
+		{key: "gpu", tab: 1, fn: gpus},
+		{key: "memory", every: 1, tab: 1, fn: memory},
+		{key: "dimm", tab: 1},
+		{key: "drives", tab: 1, fn: drives},
 	}
 }
 
@@ -99,8 +102,8 @@ func machineName() []string {
 	return []string{host}
 }
 
-// whoami — «pzgr@MWM-2»: кто за машиной и как она зовётся. Это заголовок
-// сводки (решение автора: вместо строк user и machine). Нет имени — только
+// whoami — «pzgr@MWM-2»: кто за машиной и как она зовётся. Это адресная
+// строка сводки (решение автора: вместо строк user и machine). Нет имени — только
 // хост, нет хоста — только имя.
 func whoami() string {
 	var u, h string
@@ -196,7 +199,7 @@ func shell() []string {
 		return nil
 	}
 	name := filepath.Base(sh)
-	out, err := exec.Command(sh, "--version").Output()
+	out, err := run(cmdLimit, sh, "--version")
 	if err != nil {
 		return []string{name}
 	}
@@ -247,12 +250,9 @@ func wm() []string {
 	return nil
 }
 
-// layout — активная раскладка клавиатуры: её называет композитор.
-func layout() []string {
-	if os.Getenv("SWAYSOCK") == "" {
-		return nil
-	}
-	out, err := exec.Command("swaymsg", "-t", "get_inputs").Output()
+// keyboardLayout — активная раскладка клавиатуры: её называет композитор.
+func keyboardLayout() []string {
+	out, err := swayAsk(os.Getenv("SWAYSOCK"), ipcInputs, "")
 	if err != nil {
 		return nil
 	}
@@ -355,68 +355,6 @@ func ago(t time.Time) string {
 	}
 }
 
-// diskUsage — занято на каждом разделе: объём и процент. Разделов
-// несколько — по значению на каждый; подписи строк даёт diskMountKeys.
-func diskUsage() []string {
-	ms := mounts()
-	out := make([]string, 0, len(ms))
-	for _, mp := range ms {
-		var st unix.Statfs_t
-		if err := unix.Statfs(mp.target, &st); err != nil {
-			continue
-		}
-		total := st.Blocks * uint64(st.Frsize)
-		if total == 0 {
-			continue
-		}
-		used := total - st.Bfree*uint64(st.Frsize)
-		out = append(out, fmt.Sprintf("%s / %s(%d%%)", humanSize(used), humanSize(total), used*100/total))
-	}
-	return out
-}
-
-// diskMountKeys — подписи строк диска: disk(/), disk(/home)… По одной на
-// каждый настоящий раздел (те же mounts, что и у значений).
-func diskMountKeys() []string {
-	ms := mounts()
-	ks := make([]string, len(ms))
-	for i, mp := range ms {
-		ks[i] = "disk(" + mp.target + ")"
-	}
-	return ks
-}
-
-// mountPoint — настоящий раздел системы: устройство и точка монтирования.
-type mountPoint struct{ source, target string }
-
-// mounts — разделы из /proc/self/mounts: только с устройством /dev/...,
-// без виртуальных (loop, zram, ram, dm-) и без повторов одной точки
-// (bind-монтирования). Порядок — как в файле: обычно от корня.
-func mounts() []mountPoint {
-	var out []mountPoint
-	seen := map[string]bool{}
-	for _, line := range strings.Split(readFile("/proc/self/mounts"), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 || !strings.HasPrefix(f[0], "/dev/") {
-			continue
-		}
-		if virtualDisk(filepath.Base(f[0])) {
-			continue
-		}
-		// ESP (/boot/efi) — служебный раздел загрузчика, не место,
-		// которое занимает пользователь (решение автора).
-		if f[1] == "/boot/efi" {
-			continue
-		}
-		if seen[f[1]] {
-			continue
-		}
-		seen[f[1]] = true
-		out = append(out, mountPoint{source: f[0], target: f[1]})
-	}
-	return out
-}
-
 // humanSize — размер в коротком виде: 732M, 1.8T.
 func humanSize(b uint64) string {
 	const units = "BKMGTPE"
@@ -485,75 +423,71 @@ func ipv4Of(ifname string) string {
 }
 
 // wifiNet — состояние Wi-Fi через iwd (системная шина, как в
-// internal/wifi): «connected <адаптер> <IPv4> <SSID> <модель>» — есть
-// подключённая сеть, «off» — адаптер выключен, «idle» — включён, но сети
-// нет. iwd не работает — nil, строки нет. Модель рисует глиф по
-// слову-состоянию (netValue).
+// internal/wifi). iwd не работает или не отвечает — nil, строки нет.
 func wifiNet() []string {
-	conn, err := dbus.ConnectSystemBus()
+	ctx, cancel := context.WithTimeout(context.Background(), cmdLimit)
+	defer cancel() // закрывает и соединение
+	conn, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
 		return nil
 	}
 	defer conn.Close()
 	var has bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, iwdName).Store(&has); err != nil || !has {
+	if err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, iwdName).Store(&has); err != nil || !has {
 		return nil
 	}
-	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
+	var objs iwdObjects
+	if err := conn.Object(iwdName, "/").CallWithContext(ctx, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
 		return nil
 	}
-	// Адаптер: хоть один включён (Powered), и модель самого адаптера
-	// (Model — в конец значения). Станция: подключена ли
-	// (Station.State — как в internal/wifi; у Network.Connected может
-	// врать), к какой сети (ConnectedNetwork → имя) и на каком
-	// интерфейсе (Device.Name — для IPv4).
-	powered, name, dev, model := false, "", "", ""
-	for _, props := range objs {
+	return wifiValue(objs)
+}
+
+// iwdObjects — ответ GetManagedObjects: путь → интерфейс → свойства.
+type iwdObjects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+
+// wifiValue — значение строки Wi-Fi: «connected <интерфейс> <IPv4>
+// <модель>» — есть подключение, «idle» — адаптер включён, но сети нет,
+// «off» — все адаптеры выключены. Адаптеров нет — nil: выключать нечего, а
+// служебные объекты iwd отдаёт и тогда. Модель рисует глиф по
+// слову-состоянию (netValue).
+//
+// Интерфейс, адрес и модель — от одного адаптера. Подключены два — первый
+// по порядку путей iwd, всегда один и тот же. Имя сети (SSID) в значение не
+// попадает — решение автора.
+func wifiValue(objs iwdObjects) []string {
+	str := func(p map[string]dbus.Variant, key string) string {
+		s, _ := p[key].Value().(string)
+		return s
+	}
+	adapters, powered := 0, false
+	for _, path := range slices.Sorted(maps.Keys(objs)) {
+		props := objs[path]
 		if a, ok := props[iwdName+".Adapter"]; ok {
-			if b, _ := a["Powered"].Value().(bool); b {
-				powered = true
-			}
-			if s, _ := a["Model"].Value().(string); s != "" && model == "" {
-				model = s
-			}
+			adapters++
+			on, _ := a["Powered"].Value().(bool)
+			powered = powered || on
 		}
-		if st, ok := props[iwdName+".Station"]; ok {
-			s, _ := st["State"].Value().(string)
-			if s == "connected" || s == "roaming" {
-				if d, ok := props[iwdName+".Device"]; ok {
-					if dn, _ := d["Name"].Value().(string); dn != "" && dev == "" {
-						dev = dn
-					}
-				}
-				if p, ok := st["ConnectedNetwork"].Value().(dbus.ObjectPath); ok {
-					if n, ok := objs[dbus.ObjectPath(p)][iwdName+".Network"]; ok {
-						if ss, _ := n["Name"].Value().(string); ss != "" && name == "" {
-							name = ss
-						}
-					}
-				}
-			}
+		// Подключена ли станция — по Station.State, как в internal/wifi:
+		// Network.Connected может врать.
+		if s := str(props[iwdName+".Station"], "State"); s != "connected" && s != "roaming" {
+			continue
 		}
-	}
-	switch {
-	case name != "":
-		// Имя сети (SSID) в значение не попадает — решение автора; нужно
-		// только для состояния «connected».
 		parts := []string{"connected"}
-		if dev != "" {
-			parts = append(parts, dev)
-		}
-		if ip := ipv4Of(dev); ip != "" {
-			parts = append(parts, ip)
-		}
-		if model != "" {
-			parts = append(parts, model)
+		dev := props[iwdName+".Device"]
+		name := str(dev, "Name")
+		adapter, _ := dev["Adapter"].Value().(dbus.ObjectPath)
+		for _, v := range []string{name, ipv4Of(name), str(objs[adapter][iwdName+".Adapter"], "Model")} {
+			if v != "" {
+				parts = append(parts, v)
+			}
 		}
 		return []string{strings.Join(parts, " ")}
+	}
+	switch {
 	case powered:
 		return []string{"idle"}
-	case len(objs) > 0:
+	case adapters > 0:
 		return []string{"off"}
 	}
 	return nil
@@ -733,13 +667,13 @@ func cpuTemp() []string {
 var cardRe = regexp.MustCompile(`^card[0-9]+$`)
 
 // gpuCard — видеокарта: имя (pci.ids, драйвер в конце), путь устройства
-// в sysfs (по нему проверяют, встроена ли карта в процессор), вендор и
-// PCI-адрес (для сверки с nvidia-smi).
+// в sysfs (по нему проверяют, встроена ли карта в процессор), «вендор:
+// устройство» и PCI-адрес (для сверки с nvidia-smi).
 type gpuCard struct {
-	name   string
-	path   string
-	vendor string
-	pci    string
+	name string
+	path string
+	id   string
+	pci  string
 }
 
 // gpuCards — все видеокарты: cardN (cardN-DP-1 — это коннектор, а не карта).
@@ -771,38 +705,38 @@ func gpuCards() []gpuCard {
 		if p, err := filepath.EvalSymlinks(d); err == nil {
 			pci = filepath.Base(p)
 		}
-		out = append(out, gpuCard{name: name, path: d, vendor: vendor, pci: pci})
+		out = append(out, gpuCard{name: name, path: d, id: vendor + ":" + device, pci: pci})
 	}
 	return out
 }
 
 // gpus — видеокарты: имя устройства из pci.ids и драйвер. Карт несколько —
-// по строке на каждую; одинаковые схлопываются.
+// по строке на каждую; одинаковые схлопнет collapse: «2x …».
 func gpus() []string {
 	var rows []string
-	seen := map[string]bool{}
 	for _, c := range gpuCards() {
-		if seen[c.name] {
-			continue
-		}
-		seen[c.name] = true
 		rows = append(rows, c.name)
 	}
 	return rows
 }
 
 // discreteGPUs — классы дискретных карт для миниатюры: встроенные в
-// процессор не считаются (решение автора). Одинаковые — один раз, как в
-// gpus(). Класс — по дефолтному потреблению (gpuWatts → gpuSizeOf).
+// процессор не считаются (решение автора). Одинаковые на рисунке — один
+// раз. Класс — по дефолтному потреблению (gpuWatts → gpuSizeOf).
 func discreteGPUs() []gpuSize {
 	seen := map[string]bool{}
-	var out []gpuSize
+	var cards []gpuCard
 	for _, c := range gpuCards() {
 		if seen[c.name] || integrated(c.path) {
 			continue
 		}
 		seen[c.name] = true
-		w, ok := gpuWatts(c)
+		cards = append(cards, c)
+	}
+	watts := gpuWatts(cards)
+	var out []gpuSize
+	for _, c := range cards {
+		w, ok := watts[pciBus(c.pci)]
 		out = append(out, gpuSizeOf(w, ok))
 	}
 	return out
@@ -856,55 +790,110 @@ func gpuSocket(device string) int {
 	return max(slices.Index(ids("/sys/devices/system/cpu/cpu[0-9]*/topology/physical_package_id"), mine[0]), 0)
 }
 
-var (
-	nvOnce  sync.Once
-	nvWatts map[string]float64 // «шина:устройство.функция» → ватты
-)
-
-// nvidiaLimits — дефолтное потребление всех карт NVIDIA одним вызовом:
-// nvidia-smi --query-gpu=pci.bus_id,power.default_limit. Нет утилиты или
-// вызов не вышло — пустая карта (данные возьмёт hwmon или не возьмёт никто).
-func nvidiaLimits() {
-	nvOnce.Do(func() {
-		nvWatts = map[string]float64{}
-		if _, err := exec.LookPath("nvidia-smi"); err != nil {
-			return
-		}
-		out, err := exec.Command("nvidia-smi", "--query-gpu=pci.bus_id,power.default_limit", "--format=csv,noheader,nounits").Output()
-		if err != nil {
-			return
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			bus, w, ok := strings.Cut(line, ",")
-			if !ok {
-				continue
-			}
-			watts, err := strconv.ParseFloat(strings.TrimSpace(w), 64)
-			if err != nil {
-				continue
-			}
-			nvWatts[pciBus(strings.TrimSpace(bus))] = watts
-		}
-	})
+// asleep — видеокарта спит (runtime PM): спрашивать её нельзя — проснётся.
+func (c gpuCard) asleep() bool {
+	return strings.TrimSpace(readFile(c.path+"/power/runtime_status")) == "suspended"
 }
 
-// gpuWatts — дефолтное потребление карты в ваттах: NVIDIA — nvidia-smi
-// power.default_limit (сверка по PCI-адресу); AMD и прочие — power1_cap
-// hwmon устройства карты (микроватты; у AMD по умолчанию равен дефолтному
-// лимиту платы). Ни одного источника нет — ok=false (класс станет средним).
-func gpuWatts(card gpuCard) (float64, bool) {
-	nvidiaLimits()
-	if w, ok := nvWatts[pciBus(card.pci)]; ok {
-		return w, true
-	}
-	if dirs, err := filepath.Glob(card.path + "/hwmon/hwmon*/power1_cap"); err == nil {
-		for _, f := range dirs {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(readFile(f)), 64); err == nil && v > 0 {
-				return v / 1e6, true
+// gpuWatts — дефолтное потребление карт в ваттах, по PCI-адресу (pciBus).
+// NVIDIA — nvidia-smi power.default_limit: он не меняется, поэтому
+// спрашивается один раз и помнится в кэше. AMD и прочие — power1_cap hwmon
+// (микроватты; у AMD по умолчанию равен дефолтному лимиту платы). Спящую
+// карту не будим: для неё — только кэш. Данных нет — карты нет в ответе
+// (класс станет средним).
+func gpuWatts(cards []gpuCard) map[string]float64 {
+	cache := readGPUCache()
+	out := map[string]float64{}
+	askNvidia, nvidiaAsleep := false, false
+	for _, c := range cards {
+		w, known := cache[c.cacheKey()]
+		switch asleep := c.asleep(); {
+		case strings.HasPrefix(c.id, "10de:"):
+			askNvidia = askNvidia || !known
+			nvidiaAsleep = nvidiaAsleep || asleep
+		case !asleep:
+			if v, ok := hwmonWatts(c.path); ok {
+				w, known = v, true
 			}
+		}
+		if known {
+			out[pciBus(c.pci)] = w
+		}
+	}
+	// nvidia-smi будит все карты NVIDIA разом.
+	if askNvidia && !nvidiaAsleep {
+		for bus, w := range nvidiaLimits() {
+			out[bus] = w
+		}
+	}
+	fresh := maps.Clone(cache)
+	for _, c := range cards {
+		if w, ok := out[pciBus(c.pci)]; ok {
+			fresh[c.cacheKey()] = w
+		}
+	}
+	if !maps.Equal(fresh, cache) {
+		writeGPUCache(fresh)
+	}
+	return out
+}
+
+// hwmonWatts — предел потребления из hwmon устройства карты.
+func hwmonWatts(device string) (float64, bool) {
+	files, _ := filepath.Glob(device + "/hwmon/hwmon*/power1_cap")
+	for _, f := range files {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(readFile(f)), 64); err == nil && v > 0 {
+			return v / 1e6, true
 		}
 	}
 	return 0, false
+}
+
+// nvidiaLimits — дефолтное потребление всех карт NVIDIA одним вызовом. Нет
+// утилиты или вызов не вышел — пусто.
+func nvidiaLimits() map[string]float64 {
+	watts := map[string]float64{}
+	out, err := run(5*cmdLimit, "nvidia-smi", "--query-gpu=pci.bus_id,power.default_limit", "--format=csv,noheader,nounits")
+	if err != nil {
+		return watts
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		bus, w, ok := strings.Cut(line, ",")
+		if !ok {
+			continue
+		}
+		if v, err := strconv.ParseFloat(strings.TrimSpace(w), 64); err == nil {
+			watts[pciBus(strings.TrimSpace(bus))] = v
+		}
+	}
+	return watts
+}
+
+// cacheKey — карта в кэше: место и модель. Другая карта в том же разъёме —
+// другой ключ.
+func (c gpuCard) cacheKey() string { return c.pci + " " + c.id }
+
+// gpuCachePath — кэш потребления видеокарт: ~/.cache/superfetch-gpu,
+// строка — «адрес вендор:устройство<таб>ватты».
+func gpuCachePath() string { return cachePath() + "-gpu" }
+
+func readGPUCache() map[string]float64 {
+	out := map[string]float64{}
+	for _, line := range strings.Split(readFile(gpuCachePath()), "\n") {
+		key, w, _ := strings.Cut(line, "\t")
+		if v, err := strconv.ParseFloat(w, 64); err == nil && v > 0 {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+func writeGPUCache(watts map[string]float64) {
+	var b strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(watts)) {
+		fmt.Fprintf(&b, "%s\t%g\n", key, watts[key])
+	}
+	safefile.Write(gpuCachePath(), []byte(b.String()), 0o644) // не вышло — спросим в другой раз
 }
 
 // pciBus — «шина:устройство.функция» PCI-адреса: домен nvidia-smi пишет
@@ -918,17 +907,32 @@ func pciBus(addr string) string {
 	return rest
 }
 
-// integrated — видеокарта встроена в процессор: устройство стоит прямо под
-// host-мостом (…/pci0000:00/0000:00:02.0), PCIe-порта между ним и мостом
-// нет. Дискретная висит на порту: каталог-родитель у неё PCI-адрес
-// (…/pci0000:00/0000:00:01.0/0000:01:00.0). Разрешить путь не вышло —
-// не встроена: лишняя карта в миниатюре лучше пропавшая.
+// integrated — видеокарта встроена в процессор. У Intel устройство стоит
+// прямо под host-мостом (…/pci0000:00/0000:00:02.0). У AMD Ryzen — за
+// внутренним мостом (…/0000:00:08.1/0000:05:00.0), как дискретная; там его
+// выдают соседи по тому же устройству PCI: рядом сидит процессор
+// безопасности (PSP), которого на дискретной карте нет. Разрешить путь не
+// вышло — не встроена: лишняя карта в миниатюре лучше пропавшей.
 func integrated(device string) bool {
 	p, err := filepath.EvalSymlinks(device)
 	if err != nil {
 		return false
 	}
-	return strings.HasPrefix(filepath.Base(filepath.Dir(p)), "pci")
+	if strings.HasPrefix(filepath.Base(filepath.Dir(p)), "pci") {
+		return true
+	}
+	slot, _, ok := strings.Cut(filepath.Base(p), ".") // «0000:05:00» — без функции
+	if !ok {
+		return false
+	}
+	classes, _ := filepath.Glob(filepath.Join(filepath.Dir(p), slot+".*", "class"))
+	for _, f := range classes {
+		// 0x1080xx — «Encryption controller», 0x1022 — AMD.
+		if strings.HasPrefix(readFile(f), "0x1080") && strings.TrimSpace(readFile(filepath.Join(filepath.Dir(f), "vendor"))) == "0x1022" {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -972,31 +976,34 @@ func parsePCIIDs(data string) map[string]string {
 	return names
 }
 
-func drives() []string {
-	if _, err := exec.LookPath("lsblk"); err != nil {
-		return nil
-	}
-	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,TRAN,MODEL").Output()
+// blockDisk — диск из lsblk.
+type blockDisk struct {
+	Name  string  `json:"name"`
+	Size  uint64  `json:"size"`
+	Type  string  `json:"type"`
+	Tran  *string `json:"tran"`
+	Model *string `json:"model"`
+}
+
+// lsblk — настоящие диски, без разделов и виртуальных. Один вызов на всю
+// программу: из него и строки drives, и накопители миниатюры.
+var lsblk = sync.OnceValue(func() []blockDisk {
+	out, err := run(cmdLimit, "lsblk", "-J", "-b", "-d", "-o", "NAME,SIZE,TYPE,TRAN,MODEL")
 	if err != nil {
 		return nil
 	}
 	var data struct {
-		BlockDevices []struct {
-			Name  string  `json:"name"`
-			Size  uint64  `json:"size"`
-			Type  string  `json:"type"`
-			Tran  *string `json:"tran"`
-			Model *string `json:"model"`
-		} `json:"blockdevices"`
+		BlockDevices []blockDisk `json:"blockdevices"`
 	}
 	if err := json.Unmarshal(out, &data); err != nil {
 		return nil
 	}
+	return slices.DeleteFunc(data.BlockDevices, func(d blockDisk) bool { return d.Type != "disk" || virtualDisk(d.Name) })
+})
+
+func drives() []string {
 	var rows []string
-	for _, d := range data.BlockDevices {
-		if d.Type != "disk" || virtualDisk(d.Name) {
-			continue
-		}
+	for _, d := range lsblk() {
 		parts := []string{d.Name}
 		if d.Model != nil && *d.Model != "" {
 			parts = append(parts, *d.Model)
@@ -1025,23 +1032,9 @@ func virtualDisk(name string) bool {
 // (mmc, virtio…) не конфигурация платы. sata делится по rotational: 1 —
 // вращающийся диск, 0 — твердотельный.
 func driveKinds() []string {
-	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,TRAN").Output()
-	if err != nil {
-		return nil
-	}
-	var data struct {
-		BlockDevices []struct {
-			Name string  `json:"name"`
-			Type string  `json:"type"`
-			Tran *string `json:"tran"`
-		} `json:"blockdevices"`
-	}
-	if err := json.Unmarshal(out, &data); err != nil {
-		return nil
-	}
 	var kinds []string
-	for _, d := range data.BlockDevices {
-		if d.Type != "disk" || virtualDisk(d.Name) || d.Tran == nil {
+	for _, d := range lsblk() {
+		if d.Tran == nil {
 			continue
 		}
 		switch *d.Tran {
@@ -1061,10 +1054,7 @@ func driveKinds() []string {
 // display — мониторы: имя выхода, текущее разрешение и частота (их называет
 // композитор). Без композитора строки нет.
 func display() []string {
-	if os.Getenv("SWAYSOCK") == "" {
-		return nil
-	}
-	out, err := exec.Command("swaymsg", "-t", "get_outputs").Output()
+	out, err := swayAsk(os.Getenv("SWAYSOCK"), ipcOutputs, "")
 	if err != nil {
 		return nil
 	}
@@ -1102,13 +1092,18 @@ func formatHz(mhz int64) string {
 	return strconv.FormatInt((mhz+500)/1000, 10) + " Hz"
 }
 
+// powerDir — источники питания. Переменная — для тестов.
+var powerDir = "/sys/class/power_supply"
+
+// battery — батареи самого компьютера: по типу, а не по имени (BAT0 — не у
+// всех). Батареи мышей и клавиатур (scope Device) — не в счёт.
 func battery() []string {
-	dirs, err := filepath.Glob("/sys/class/power_supply/BAT*")
-	if err != nil || len(dirs) == 0 {
-		return nil
-	}
+	dirs, _ := filepath.Glob(powerDir + "/*")
 	var rows []string
 	for _, d := range dirs {
+		if strings.TrimSpace(readFile(d+"/type")) != "Battery" || strings.TrimSpace(readFile(d+"/scope")) == "Device" {
+			continue
+		}
 		var parts []string
 		if cap := strings.TrimSpace(readFile(d + "/capacity")); cap != "" {
 			parts = append(parts, cap+"%")
@@ -1130,7 +1125,7 @@ func battery() []string {
 // у любого есть носитель (linked), «down <имя> …» — ни у одного. Имя, адрес
 // и модель чипа (pci.ids) каждого интерфейса; виртуальные (docker0, virbr0,
 // br-*, lo) и Wi-Fi отсеиваются: у виртуальных нет каталога device в sysfs,
-// у Wi-Fi нет каталога wireless. Словарь состояния рисует модель (netValue).
+// у Wi-Fi есть каталог wireless. Словарь состояния рисует модель (netValue).
 func ethNet() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {

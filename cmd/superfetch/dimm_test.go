@@ -1,75 +1,102 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
 
-// Кэш помощника: первая строка — сводка конфигурации, ниже — планки.
-// dimm() сводку пропускает, cacheSummary() её читает.
-func TestCacheSummary(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	data := "summary\t1\t4\t2\nSamsung\t16384 MiB\tDDR5\t4800 MT/s\n859B\t8192 MiB\tDDR5\t4800 MT/s\n"
-	if err := writeCache([]byte(data)); err != nil {
-		t.Fatal(err)
+const helperOut = "summary\t1\t4\t2\nSamsung\t16384 MiB\tDDR5\t4800 MT/s\n859B\t8192 MiB\tDDR5\t4800 MT/s\n"
+
+// Ответ помощника: первая строка — сводка конфигурации, ниже — планки.
+func TestParseInventory(t *testing.T) {
+	inv := parseInventory(helperOut)
+	if inv.sockets != 1 || inv.slots != 4 || inv.sticks != 2 {
+		t.Errorf("сводка %d/%d/%d, нужно 1/4/2", inv.sockets, inv.slots, inv.sticks)
 	}
-	if s, slots, sticks := cacheSummary(); s != 1 || slots != 4 || sticks != 2 {
-		t.Errorf("сводка %d/%d/%d, нужно 1/4/2", s, slots, sticks)
+	want := "Samsung · 16384 MiB · DDR5 · 4800 MT/s|859B · 8192 MiB · DDR5 · 4800 MT/s"
+	if got := strings.Join(inv.dimm(), "|"); got != want {
+		t.Errorf("планки %q, нужно %q", got, want)
 	}
-	rows := dimm()
-	if len(rows) != 2 {
-		t.Fatalf("строк %d, нужно 2: %q", len(rows), rows)
+	if ty := inv.stickTypes(); len(ty) != 2 || ty[0] != 0 || ty[1] != 1 {
+		t.Errorf("типы планок %v, нужно [0 1]", ty)
 	}
-	if strings.Contains(strings.Join(rows, "\n"), summaryKey) {
-		t.Errorf("сводка просочилась в строки планок: %q", rows)
+	// Кэша нет — «—»; старый кэш без сводки — одни планки.
+	if got := parseInventory("").dimm(); len(got) != 1 || got[0] != dash {
+		t.Errorf("%q, нужно [—]", got)
+	}
+	if old := parseInventory("Samsung\t16384 MiB\n"); old.sockets != 0 || len(old.rows) != 1 || old.fresh() {
+		t.Errorf("старый кэш: %+v", old)
 	}
 }
 
-// perSocket — итоги сводки в числа на сокет: слоты и планки делятся на
-// сокёты, сводки нет — дефолт 1-4-0.
-func TestPerSocket(t *testing.T) {
+// Кэш хранит номер загрузки: в ту же загрузку помощник больше не нужен, в
+// другую — нужен.
+func TestFetchDimm(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	defer func(f func() ([]byte, error)) { askHelper = f }(askHelper)
+	askHelper = func() ([]byte, error) { return []byte(helperOut), nil }
+
+	if readCache().fresh() {
+		t.Fatal("пустой кэш считается свежим")
+	}
+	msg := fetchDimm()().(dimmMsg)
+	if msg.err != nil || len(msg.inv.rows) != 2 {
+		t.Fatalf("ответ помощника: %+v", msg)
+	}
+	if inv := readCache(); !inv.fresh() || inv.slots != 4 || len(inv.rows) != 2 {
+		t.Errorf("кэш после помощника: %+v", inv)
+	}
+	data, _ := os.ReadFile(cachePath())
+	os.WriteFile(cachePath(), []byte(strings.Replace(string(data), bootID(), "другая", 1)), 0o644)
+	if inv := readCache(); inv.fresh() || len(inv.rows) != 2 {
+		t.Errorf("кэш прошлой загрузки: %+v", inv)
+	}
+}
+
+// Кэш не записался — планки всё равно видны.
+func TestFetchDimmNoCache(t *testing.T) {
+	file := t.TempDir() + "/file"
+	write(t, file, "")
+	t.Setenv("XDG_CACHE_HOME", file) // не папка: запись не выйдет
+	defer func(f func() ([]byte, error)) { askHelper = f }(askHelper)
+	askHelper = func() ([]byte, error) { return []byte(helperOut), nil }
+
+	m := newModel(MiniConfig{}, false)
+	mm, _ := m.Update(fetchDimm()())
+	m = mm.(model)
+	if m.err != "" || !strings.Contains(strings.Join(m.lay.text[1], "\n"), "Samsung") {
+		t.Errorf("планок нет, ошибка %q", m.err)
+	}
+	if m.mini.Slots != 4 || m.mini.Sticks != 2 {
+		t.Errorf("миниатюра: %+v", m.mini)
+	}
+}
+
+// setMemory — гнёзда и планки на сокет, остаток — первым сокетам; сводки
+// нет — дефолт 1-4-0.
+func TestSetMemory(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		in, want [3]int
+		name                   string
+		sockets, slots, sticks int
+		want                   [][2]int // гнёзда и планки каждого сокета
 	}{
-		{"нет сводки — дефолт", [3]int{0, 0, 0}, [3]int{1, 4, 0}},
-		{"два сокета", [3]int{2, 8, 4}, [3]int{2, 4, 2}},
-		{"четыре сокета", [3]int{4, 12, 8}, [3]int{4, 3, 2}},
-		{"сокётов нет, слоты есть", [3]int{0, 4, 2}, [3]int{1, 4, 2}},
-		{"делёное нацело", [3]int{2, 4, 2}, [3]int{2, 2, 1}},
+		{"нет сводки — дефолт", 0, 0, 0, [][2]int{{4, 0}}},
+		{"два сокета", 2, 8, 4, [][2]int{{4, 2}, {4, 2}}},
+		{"сокётов нет, слоты есть", 0, 4, 2, [][2]int{{4, 2}}},
+		{"с остатком", 2, 5, 3, [][2]int{{3, 2}, {2, 1}}},
+		{"виртуальная машина", 4, 1, 1, [][2]int{{1, 1}, {0, 0}, {0, 0}, {0, 0}}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, slots, sticks := perSocket(tc.in[0], tc.in[1], tc.in[2])
-			if got := [3]int{s, slots, sticks}; got != tc.want {
-				t.Errorf("perSocket(%v) = %v, надо %v", tc.in, got, tc.want)
+		var c MiniConfig
+		c.setMemory(inventory{sockets: tc.sockets, slots: tc.slots, sticks: tc.sticks})
+		if c.Sockets != len(tc.want) {
+			t.Errorf("%s: сокетов %d, надо %d", tc.name, c.Sockets, len(tc.want))
+			continue
+		}
+		for i, w := range tc.want {
+			if slots, sticks := c.bank(i); slots != w[0] || sticks != w[1] {
+				t.Errorf("%s: сокет %d — %d/%d, надо %d/%d", tc.name, i, slots, sticks, w[0], w[1])
 			}
-		})
-	}
-}
-
-// Нет кэша — сводка нулевая, строка планок «—».
-func TestNoCache(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	if s, slots, sticks := cacheSummary(); s != 0 || slots != 0 || sticks != 0 {
-		t.Errorf("сводка %d/%d/%d, нужно 0/0/0", s, slots, sticks)
-	}
-	if rows := dimm(); len(rows) != 1 || rows[0] != dash {
-		t.Errorf("%q, нужно [—]", rows)
-	}
-}
-
-// Старый кэш без строки-сводки (помощник до 3.4): сводка нулевая, все
-// строки — планки.
-func TestOldCache(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	data := "Samsung\t16384 MiB\tDDR5\t4800 MT/s\n"
-	if err := writeCache([]byte(data)); err != nil {
-		t.Fatal(err)
-	}
-	if s, slots, sticks := cacheSummary(); s != 0 || slots != 0 || sticks != 0 {
-		t.Errorf("сводка %d/%d/%d, нужно 0/0/0", s, slots, sticks)
-	}
-	if rows := dimm(); len(rows) != 1 {
-		t.Errorf("строк %d, нужно 1: %q", len(rows), rows)
+		}
 	}
 }

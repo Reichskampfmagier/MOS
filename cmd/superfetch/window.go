@@ -19,7 +19,8 @@ package main
 // правой рамки и стыкуются с ней. Тело стоит по центру окна; место —
 // общее для обеих вкладок: столбик при переключении не прыгает. Окно,
 // собрав данные, само просит sway подогнать свой размер под тело (как
-// clock): без пустот по краям (решение автора 2026-12-10).
+// clock): без пустот по краям (решение автора 2026-12-10); и снова, если
+// строк стало больше или меньше: вставили флешку, подключили монитор.
 
 import (
 	"encoding/json"
@@ -63,40 +64,45 @@ func (m model) windowSize() (int, int) {
 	return m.width, m.height
 }
 
-// area — место под тело сводки в знаках: в строчной форме — терминал, в
-// окне — внутри рамки без отступов по бокам. По нему сжимается миниатюра.
-func (m model) area() (int, int) {
-	if !m.window {
-		return m.width, m.height
+// area — место под тело сводки в знаках: в строчной форме — терминал без
+// верхней и нижней линий (и строки ошибки), в окне — внутри рамки без
+// отступов по бокам. 0 — размер неизвестен, места сколько угодно.
+func (m model) area() (w, h int) {
+	if m.window {
+		w, h = m.windowSize()
+		return max(w-2-2*windowPad, 1), max(h-2, 1) // сверху и снизу — только рамка
 	}
-	w, h := m.windowSize()
-	return w - 2 - 2*windowPad, h - 2 // рамка и отступы по бокам; сверху и снизу — только рамка
+	if m.height > 0 {
+		h = m.height - 2
+		if m.err != "" {
+			h--
+		}
+		h = max(h, 1)
+	}
+	return m.width, h
 }
 
 // windowView — окно целиком: рамка, вкладки в верхней линии, подсказки
-// в нижней, тело по центру.
+// (или ошибка помощника) в нижней, тело по центру.
 func (m model) windowView() string {
 	st := m.st
 	w, h := m.windowSize()
 	iw, ih := w-2, max(h-2, 0)
-	aw, _ := m.area()
 
-	// Место тела — общее для обеих вкладок (bodySize): столбик при
-	// переключении не прыгает, миниатюра — посередине этого места.
-	bw, bh := m.bodySize()
-	m.span = bh
-	body := m.bodyLines(aw)
-	padX := max((iw-bw)/2, windowPad)
-	padY := max((ih-bh)/2, 0) // без воздуха сверху и снизу (решение автора 2026-12-10)
+	// Место тела — общее для обеих вкладок (layout.cols, rows): столбик
+	// при переключении не прыгает, миниатюра — посередине этого места.
+	body := m.bodyLines()
+	padX := max((iw-m.lay.cols)/2, windowPad)
+	padY := max((ih-m.lay.rows)/2, 0) // без воздуха сверху и снизу (решение автора 2026-12-10)
 
 	// Черты между блоками сводки доходят до правой рамки и стыкуются с
 	// ней (┤, решение автора): справа нет обрыва в пустоте.
-	rule := strings.Repeat("─", m.ruleWidth())
+	rule := strings.Repeat("─", m.lay.ruleW)
 	rows := make([]string, ih)
 	for i, l := range body {
 		if r := padY + i; r < ih {
 			row := strings.Repeat(" ", padX) + l
-			if rw := m.ruleWidth(); rw > 0 && strings.HasSuffix(ansi.Strip(l), rule) {
+			if rule != "" && strings.HasSuffix(ansi.Strip(l), rule) {
 				row += st.FrameLine(iw - lipgloss.Width(row))
 			}
 			rows[r] = row
@@ -108,7 +114,9 @@ func (m model) windowView() string {
 		{Key: theme.Superscript(2), Name: "hardware"},
 	}, m.tab, iw)
 	label := ""
-	if hint := theme.HintLine(m.hints()); lipgloss.Width(hint)+2 <= iw {
+	if e := m.errLine(); e != "" {
+		label = " " + ansi.Truncate(e, max(iw-2, 0), "…") + " "
+	} else if hint, _ := m.hintBar(); lipgloss.Width(hint)+2 <= iw {
 		label = " " + st.Hint.Render(hint) + " "
 	}
 	return st.Panel(w, tabs, rows, st.FrameLabel(iw, label))
@@ -117,18 +125,19 @@ func (m model) windowView() string {
 // openArgv — команда окна: kitty с app_id AppID и стартовым размером, в
 // нём self --window. Свой app_id — чтобы sway ставил окно в центр, а
 // лаунчер узнавал его среди других окон kitty.
-func openArgv(kitty, self string) []string {
-	return []string{kitty, "--class", AppID,
+// extra — остальные аргументы окна (-md).
+func openArgv(kitty, self string, extra ...string) []string {
+	return append([]string{kitty, "--class", AppID,
 		"-o", "remember_window_size=no",
 		"-o", fmt.Sprintf("initial_window_width=%dc", WindowCols),
 		"-o", fmt.Sprintf("initial_window_height=%dc", WindowRows),
-		self, "--window"}
+		self, "--window"}, extra...)
 }
 
 // openWindow — новое окно superfetch: процесс заменяет себя на kitty
 // (exec), поэтому окно живёт в том же юните systemd, в котором лаунчер
 // запустил superfetch --open. Возвращается только с ошибкой.
-func openWindow() error {
+func openWindow(extra ...string) error {
 	kitty, err := exec.LookPath("kitty")
 	if err != nil {
 		return fmt.Errorf("no kitty")
@@ -137,29 +146,15 @@ func openWindow() error {
 	if err != nil {
 		return err
 	}
-	return syscall.Exec(kitty, openArgv(kitty, self), os.Environ())
-}
-
-// bodySize — место тела в знаках: самая широкая строка и самая высокая
-// вкладка из двух.
-func (m model) bodySize() (w, h int) {
-	for tab := 0; tab < 2; tab++ {
-		m.tab = tab
-		body := m.bodyLines(0)
-		h = max(h, len(body))
-		for _, l := range body {
-			w = max(w, lipgloss.Width(l))
-		}
-	}
-	return w, h
+	return syscall.Exec(kitty, openArgv(kitty, self, extra...), os.Environ())
 }
 
 // fitSize — размер окна под тело: рамка и отступы windowPad по бокам,
 // сверху и снизу — только рамка. Не уже подсказок и вкладок.
 func (m model) fitSize() (cols, rows int) {
-	bw, bh := m.bodySize()
-	minW := lipgloss.Width(theme.HintLine(m.hints())) + 6
-	return max(bw+2*windowPad, minW) + 2, bh + 2
+	l := m.layoutFor(0, 0)
+	minW := lipgloss.Width(theme.HintLine(keyHints)) + 6
+	return max(l.cols+2*windowPad, minW) + 2, l.rows + 2
 }
 
 // fitWindow — команда: окно — по размеру тела (fitSize), и снова в центр.
@@ -186,12 +181,12 @@ func (m model) fitWindow() tea.Cmd {
 		decoW, decoH := w.Rect.Width-w.Window.Width, w.Rect.Height-w.Window.Height // рамки sway
 		width := int(math.Round(float64(cols)*cw)) + max(decoW, 0)
 		height := int(math.Round(float64(rows)*ch)) + max(decoH, 0)
-		exec.Command("swaymsg", "-s", sock, fmt.Sprintf("[con_id=%d] resize set width %d px height %d px, move position center", w.ID, width, height)).Run()
+		swayAsk(sock, ipcCommand, fmt.Sprintf("[con_id=%d] resize set width %d px height %d px, move position center", w.ID, width, height))
 		return nil
 	}
 }
 
-// swayNode — узел дерева окон sway (swaymsg -t get_tree), только нужное.
+// swayNode — узел дерева окон sway (get_tree), только нужное.
 type swayNode struct {
 	ID       int64      `json:"id"`
 	Type     string     `json:"type"`
@@ -209,7 +204,7 @@ type swayRect struct {
 
 // ownWindow — плавающее окно процесса pid в дереве sway.
 func ownWindow(sock string, pid int) (swayNode, bool) {
-	out, err := exec.Command("swaymsg", "-s", sock, "-t", "get_tree", "-r").Output()
+	out, err := swayAsk(sock, ipcTree, "")
 	var tree swayNode
 	if err != nil || json.Unmarshal(out, &tree) != nil || pid <= 0 {
 		return swayNode{}, false

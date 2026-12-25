@@ -238,13 +238,16 @@ func miniNodeLabels(c MiniConfig, L miniLayout) []miniLabel {
 		cpu[sock] += fmt.Sprintf(" & igpu%d", j+1)
 	}
 
-	order := miniFillOrder(c.Slots)
-	sticks := max(0, min(c.Sticks, len(order)))
 	types := c.RAM
-	if len(types) != c.Sockets*c.Sticks || c.Sticks != sticks {
+	total := 0
+	for i := 0; i < c.Sockets; i++ {
+		_, n := c.bank(i)
+		total += n
+	}
+	if len(types) != total {
 		types = nil // не сходится с числом планок — все одинаковые
 	}
-	ram := 0
+	ram, before := 0, 0 // before — планок у прежних сокетов
 
 	for i := 0; i < on; i++ {
 		x, y, sy, col, row := miniNodeAt(c, L, i)
@@ -260,19 +263,21 @@ func miniNodeLabels(c MiniConfig, L miniLayout) []miniLabel {
 		}
 
 		// Банк: занятые гнёзда слева направо, число типов в банке.
+		slots, sticks := c.bank(i)
 		if sticks == 0 {
 			continue
 		}
-		filled := slices.Clone(order[:sticks])
+		filled := miniFillOrder(slots)[:sticks]
 		slices.Sort(filled)
 		kinds := 1
 		if types != nil {
 			seen := map[int]bool{}
-			for _, t := range types[i*sticks : (i+1)*sticks] {
+			for _, t := range types[before : before+sticks] {
 				seen[t] = true
 			}
 			kinds = len(seen)
 		}
+		before += sticks
 		bx := x + miniS + miniSG
 		right := bx+float64(L.vertW)/2 > boardW/2
 		for k := 0; k < kinds; k++ {

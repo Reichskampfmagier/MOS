@@ -172,10 +172,31 @@ func gpuCell(g gpuSize) float64 {
 // накопители).
 type MiniConfig struct {
 	Sockets, Slots, Sticks int
-	GPUs                   []gpuSize // по одной на дискретную карту
-	Drives                 []string  // «nvme», «ssd», «hdd» — по накопителю
-	IGPUs                  []int     // встроенные видеокарты: номер сокета каждой; nil — взять из системы
-	RAM                    []int     // тип каждой планки, сокет за сокетом; не сходится с числом планок — все одинаковые
+	// Остаток, если гнёзда или планки не делятся на сокёты поровну: по
+	// одному лишнему у стольких первых сокетов.
+	ExtraSlots, ExtraSticks int
+	GPUs                    []gpuSize // по одной на дискретную карту
+	Drives                  []string  // «nvme», «ssd», «hdd» — по накопителю
+	IGPUs                   []int     // встроенные видеокарты: номер сокета каждой; nil — взять из системы
+	RAM                     []int     // тип каждой планки, сокет за сокетом; не сходится с числом планок — все одинаковые
+}
+
+// bank — гнёзд и планок у i-го сокета.
+func (c MiniConfig) bank(i int) (slots, sticks int) {
+	slots, sticks = c.Slots, c.Sticks
+	if i < c.ExtraSlots {
+		slots++
+	}
+	if i < c.ExtraSticks {
+		sticks++
+	}
+	return slots, max(0, min(sticks, slots))
+}
+
+// maxSlots — гнёзд у самого большого банка: под него раскладка.
+func (c MiniConfig) maxSlots() int {
+	n, _ := c.bank(0)
+	return n
 }
 
 // mdParams — порядок параметров флага -md: каждая цифра — один параметр
@@ -222,13 +243,22 @@ func mdNames() string {
 // stripBareMD — одиночный «-md» (или «--md», «-md=», «--md=») среди
 // аргументов: флаг без значения — случайная сборка. Пакет flag на одиночном
 // флаге падает («flag needs an argument»), поэтому токен вырезается до
-// парсинга. Возвращает остальные аргументы и признак случайного режима.
+// парсинга. Слово после «-md», если это не флаг, — его значение: «-md
+// 1-4-2» то же, что «-md=1-4-2». Возвращает остальные аргументы и признак
+// случайного режима.
 func stripBareMD(args []string) ([]string, bool) {
 	rest := make([]string, 0, len(args))
 	random := false
-	for _, a := range args {
-		switch a {
-		case "-md", "--md", "-md=", "--md=":
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "-md", "--md":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				rest = append(rest, "-md="+args[i])
+				continue
+			}
+			random = true
+		case "-md=", "--md=":
 			random = true
 		default:
 			rest = append(rest, a)
@@ -287,8 +317,8 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 	if c.Sockets > 2 {
 		L.rows = 2
 	}
-	// Все планки вертикальные: по Slots штрихов на сокет.
-	L.vertW = max(0, c.Slots*miniPITCH-(miniPITCH-miniBW))
+	// Все планки вертикальные: по штриху на гнездо сокета.
+	L.vertW = max(0, c.maxSlots()*miniPITCH-(miniPITCH-miniBW))
 	L.rowH = miniROW
 	L.nodeW = miniS + miniSG + L.vertW
 	topMinW := float64(L.nodeW)
@@ -464,9 +494,6 @@ func miniImage(c MiniConfig, pal theme.Palette, s float64) *image.RGBA {
 
 	// Сокёты и планки: сетка как в макете, все планки — вертикальные
 	// штрихи справа от сокета.
-	order := miniFillOrder(c.Slots) // сначала нечётные гнёзда, потом чётные
-	sticks := max(0, min(c.Sticks, len(order)))
-
 	sock := func(x, sy float64, on bool) {
 		if on {
 			cv.frame(x, sy, miniS, miniS, bright) // подложка (body) прозрачная
@@ -475,15 +502,16 @@ func miniImage(c MiniConfig, pal theme.Palette, s float64) *image.RGBA {
 			cv.dashed(x, sy, miniS, miniS, quiet)
 		}
 	}
-	bank := func(bx, y float64, on bool) {
+	bank := func(bx, y float64, i int, on bool) {
+		slots, sticks := c.bank(i)
 		set := map[int]bool{}
 		if on {
-			for _, s := range order[:sticks] {
+			for _, s := range miniFillOrder(slots)[:sticks] {
 				set[s] = true
 			}
 		}
 		vy := y + float64(L.rowH-miniROW)/2
-		for s := 0; s < c.Slots; s++ {
+		for s := 0; s < slots; s++ {
 			xx := bx + float64(s)*miniPITCH
 			if set[s] {
 				cv.fill(xx, vy, miniBW, miniROW, lit)
@@ -497,7 +525,7 @@ func miniImage(c MiniConfig, pal theme.Palette, s float64) *image.RGBA {
 		x, y, sy, _, _ := miniNodeAt(c, L, i)
 		on := c.Sockets == 1 || i < c.Sockets
 		sock(x, sy, on)
-		bank(x+miniS+miniSG, y, on)
+		bank(x+miniS+miniSG, y, i, on)
 	}
 
 	// Столбик видеокарт: у левого края, под верхней зоной. Силуэт — из
@@ -611,15 +639,15 @@ func driveSize(kind string) (w, h float64) {
 }
 
 // miniFillOrder — порядок заполнения гнёзд планок: сначала нечётные,
-// потом чётные (fillOrder, строка 124 макета). У нечётного числа
-// нечётных на один больше — как в макете (c < n/2 там дробное).
+// потом чётные (fillOrder, строка 124 макета). Гнёзда — с нуля до n-1, при
+// любом n: за край номер не выходит.
 func miniFillOrder(n int) []int {
-	out := make([]int, 0, n+1)
-	for c := 0; 2*c < n; c++ {
-		out = append(out, 2*c+1)
+	out := make([]int, 0, max(n, 0))
+	for s := 1; s < n; s += 2 {
+		out = append(out, s)
 	}
-	for c := 0; 2*c < n; c++ {
-		out = append(out, 2*c)
+	for s := 0; s < n; s += 2 {
+		out = append(out, s)
 	}
 	return out
 }

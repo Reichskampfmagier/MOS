@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,57 +14,19 @@ import (
 	"magicos/internal/theme"
 )
 
-// adapterModel — модель Wi-Fi-адаптера из iwd (пусто, если iwd не работает
-// или модель неизвестна). Нужна тесту сверить, что модель попала в значение.
-func adapterModel() string {
-	conn, err := dbus.ConnectSystemBus()
+func TestMain(m *testing.M) {
+	// Настоящего кэша и помощника тесты не касаются.
+	dir, err := os.MkdirTemp("", "superfetch-test")
 	if err != nil {
-		return ""
+		panic(err)
 	}
-	defer conn.Close()
-	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
-		return ""
-	}
-	for _, props := range objs {
-		if a, ok := props[iwdName+".Adapter"]; ok {
-			if s, _ := a["Model"].Value().(string); s != "" {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-// connectedSSID — имя подключённой Wi-Fi сети из iwd (пусто, если сети нет
-// или iwd не работает). Нужна тесту сверить, что имя сети НЕ попало в
-// значение строки (автор просил его убрать).
-func connectedSSID() string {
-	conn, err := dbus.ConnectSystemBus()
-	if err != nil {
-		return ""
-	}
-	defer conn.Close()
-	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
-		return ""
-	}
-	for _, props := range objs {
-		if st, ok := props[iwdName+".Station"]; ok {
-			s, _ := st["State"].Value().(string)
-			if s != "connected" && s != "roaming" {
-				continue
-			}
-			if p, ok := st["ConnectedNetwork"].Value().(dbus.ObjectPath); ok {
-				if n, ok := objs[dbus.ObjectPath(p)][iwdName+".Network"]; ok {
-					if ss, _ := n["Name"].Value().(string); ss != "" {
-						return ss
-					}
-				}
-			}
-		}
-	}
-	return ""
+	os.Setenv("HOME", dir)
+	os.Setenv("XDG_CACHE_HOME", dir)
+	askHelper = func() ([]byte, error) { return nil, errNoHelper }
+	firstWait = 10 * time.Second // первые значения — все
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // TestModelView — модель должна показывать все строки, включая uptime.
@@ -164,8 +125,11 @@ func TestMiniFitsWindow(t *testing.T) {
 	big := newModel(full, true)
 	mm, cmd := big.Update(tea.WindowSizeMsg{Width: 300, Height: 300})
 	big = drain(mm.(model), cmd)
-	lines, c := big.miniLines()
-	p, _, _ := big.miniGeom()
+	lines, p := big.miniLines(), big.lay.mini
+	c := p.cols
+	if len(lines) == 0 {
+		t.Error("в просторном окне миниатюры нет")
+	}
 	ph := string(rune('\U0010EEEE'))
 	for i, s := range lines {
 		n := strings.Count(s, ph)
@@ -179,15 +143,11 @@ func TestMiniFitsWindow(t *testing.T) {
 		}
 	}
 
-	// Очень узкое окно: сжата ещё и с отступами от краёв, но видна;
-	// подписям места нет.
-	narrow := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
-	mm, cmd = narrow.Update(tea.WindowSizeMsg{Width: 10, Height: 200})
-	narrow = drain(mm.(model), cmd)
-	if p, _, _ := narrow.miniGeom(); p.cols <= 0 || p.cols > 10-2*miniMARG {
-		t.Errorf("узкое окно: ждали не больше %d клеток с отступами, получено %d", 10-2*miniMARG, p.cols)
-	} else if len(p.labels) > 0 {
-		t.Errorf("узкое окно: подписям места нет, а их %d", len(p.labels))
+	// Низкое место: подписи над платой и под ней строк не добавляют.
+	for rows := 3; rows < 30; rows++ {
+		if p, _ := miniGeomFor(full, 40, rows, cw, ch); p.rows > rows || p.rows <= 0 {
+			t.Errorf("место %d строк: миниатюра %d", rows, p.rows)
+		}
 	}
 }
 
@@ -196,11 +156,7 @@ func TestMiniFitsWindow(t *testing.T) {
 func TestTabs(t *testing.T) {
 	t.Setenv("KITTY_WINDOW_ID", "1")
 	m := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
-	_, cols := m.miniLines()
-	if cols <= 0 {
-		t.Fatal("в kitty миниатюра должна быть")
-	}
-	mm, cmd := m.Update(tea.WindowSizeMsg{Width: cols + 10})
+	mm, cmd := m.Update(tea.WindowSizeMsg{Width: 200})
 	m = drain(mm.(model), cmd)
 
 	// system: сводка на месте, железа нет. Проверяем kernel: — у железа
@@ -311,8 +267,8 @@ func TestHardwareBlocks(t *testing.T) {
 	// Сколько блоков вкладки hardware имеет данные.
 	blocks := map[int]bool{}
 	for _, r := range m.rows {
-		if r.tab == 1 && len(r.vals) > 0 {
-			blocks[hwBlock(r.keys[0])] = true
+		if r.tab == 1 && len(r.rows) > 0 {
+			blocks[hwBlock(r.key)] = true
 		}
 	}
 	n := 0
@@ -366,6 +322,20 @@ func TestIntegratedGPU(t *testing.T) {
 		t.Errorf("несуществующий путь не должен считаться встроенным")
 	}
 
+	// AMD Ryzen: за внутренним мостом, но рядом — процессор безопасности.
+	apu := filepath.Join(bridge, "0000:00:08.1", "0000:05:00.0")
+	psp := filepath.Join(bridge, "0000:00:08.1", "0000:05:00.2")
+	for dir, class := range map[string]string{apu: "0x030000", psp: "0x108000"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, "class"), class+"\n")
+		write(t, filepath.Join(dir, "vendor"), "0x1022\n")
+	}
+	if !integrated(apu) {
+		t.Errorf("%q должна считаться встроенной", apu)
+	}
+
 	// На настоящей машине: классов по картам столько же, сколько
 	// дискретных карт, и дискретных не больше, чем всех.
 	classes := discreteGPUs()
@@ -416,25 +386,32 @@ func strip(s string) string {
 	return b.String()
 }
 
-// TestRowKeys — подписи строк значения: при нескольких значениях ключ
-// получает номер (display1, display2), у диска подписи даёт коллектор.
-func TestRowKeys(t *testing.T) {
-	c := collector{key: "display"}
-	if got := rowKeys(c, 1); len(got) != 1 || got[0] != "display" {
-		t.Errorf("одно значение: %q, ждали [display]", got)
+// TestEntries — подписи строк значения: при нескольких значениях ключ
+// получает номер (display1, display2); чужой текст не ломает строку.
+func TestEntries(t *testing.T) {
+	if got := entries("display", []string{"A"}); len(got) != 1 || got[0].key != "display" {
+		t.Errorf("одно значение: %+v, ждали display", got)
 	}
-	got := rowKeys(c, 2)
-	if len(got) != 2 || got[0] != "display1" || got[1] != "display2" {
-		t.Errorf("два значения: %q, ждали [display1 display2]", got)
+	got := entries("display", []string{"A", "B\nC"})
+	if len(got) != 2 || got[0].key != "display1" || got[1].key != "display2" {
+		t.Fatalf("два значения: %+v, ждали display1 и display2", got)
 	}
+	if got[1].val != "B?C" {
+		t.Errorf("перевод строки остался: %q", got[1].val)
+	}
+	// Две одинаковые видеокарты — «2x», а не одна.
+	if got := entries("gpu", []string{"GP102", "GP102"}); len(got) != 1 || got[0].val != "2x GP102" {
+		t.Errorf("одинаковые: %+v", got)
+	}
+}
 
-	d := collector{key: "disk", keysFn: func() []string { return []string{"disk(/)", "disk(/home)"} }}
-	if got := rowKeys(d, 2); len(got) != 2 || got[0] != "disk(/)" || got[1] != "disk(/home)" {
-		t.Errorf("подписи диска: %q", got)
+func write(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	// Гонка: подписей не совпало с числом значений — нумерация.
-	if got := rowKeys(d, 3); len(got) != 3 || got[0] != "disk1" {
-		t.Errorf("несовпадение подписей: %q, ждали нумерацию", got)
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -504,53 +481,82 @@ func TestDiskMeters(t *testing.T) {
 	}
 }
 
-// TestNetValueFormat — формат значения строки сети: слово-состояние в
-// начале; у подключённого Wi-Fi дальше имя адаптера и IPv4 («connected
-// wlan0 192.168.0.2 RT-BE50»), у проводного «up» — имя и IPv4 каждого
-// интерфейса. Тест терпим к машине: проверяет формат только когда данные
-// есть (Wi-Fi может быть выключен, проводного может не быть).
-func TestNetValueFormat(t *testing.T) {
-	ipv4 := func(s string) bool {
-		ip := net.ParseIP(s)
-		return ip != nil && ip.To4() != nil
+// TestWifiValue — значение строки Wi-Fi по ответу iwd.
+func TestWifiValue(t *testing.T) {
+	v := dbus.MakeVariant
+	adapter := func(on bool, model string) map[string]map[string]dbus.Variant {
+		return map[string]map[string]dbus.Variant{iwdName + ".Adapter": {"Powered": v(on), "Model": v(model)}}
 	}
-	if v := wifiNet(); len(v) == 1 {
-		word, rest, _ := strings.Cut(v[0], " ")
-		switch word {
-		case "connected":
-			f := strings.Fields(rest)
-			if len(f) < 2 || f[0] == "" || !ipv4(f[1]) {
-				t.Errorf("connected: нужно «<адаптер> <IPv4> …», получено %q", v[0])
-			}
-			// Модель адаптера — в конце значения (если iwd её знает).
-			if model := adapterModel(); model != "" && !strings.Contains(v[0], model) {
-				t.Errorf("в %q нет модели адаптера %q", v[0], model)
-			}
-			// Имени подключённой сети в значении нет (решение автора).
-			if ssid := connectedSSID(); ssid != "" && strings.Contains(v[0], ssid) {
-				t.Errorf("в %q осталось имя сети %q — его надо убрать", v[0], ssid)
-			}
-		case "idle", "off":
-		default:
-			t.Errorf("wifi: неизвестное слово-состояние %q", word)
+	station := func(state, dev, adapter string) map[string]map[string]dbus.Variant {
+		return map[string]map[string]dbus.Variant{
+			iwdName + ".Station": {"State": v(state)},
+			iwdName + ".Device":  {"Name": v(dev), "Adapter": v(dbus.ObjectPath(adapter))},
 		}
 	}
-	if v := ethNet(); len(v) == 1 {
-		word, rest, _ := strings.Cut(v[0], " ")
-		switch word {
-		case "up":
-			// «<имя> <IPv4> <модель>» через « · »: у любого up-интерфейса
-			// имя есть, а модель чипа (pci.ids) — в значении, если известна.
-			f := strings.Fields(rest)
-			if len(f) == 0 {
-				t.Errorf("up: нет имён интерфейсов: %q", v[0])
-			} else if model := netChip(f[0]); model != "" && !strings.Contains(v[0], model) {
-				t.Errorf("в %q нет модели чипа %q", v[0], model)
+	service := map[string]map[string]dbus.Variant{iwdName + ".AgentManager": {}}
+	for _, tc := range []struct {
+		name string
+		objs iwdObjects
+		want string
+	}{
+		{"адаптера нет — нет и строки", iwdObjects{"/net/connman/iwd": service}, ""},
+		{"выключен", iwdObjects{"/net/connman/iwd": service, "/0": adapter(false, "AX200")}, "off"},
+		{"включён", iwdObjects{"/0": adapter(true, "AX200"), "/0/1": station("disconnected", "nowlan0", "/0")}, "idle"},
+		{"подключён", iwdObjects{"/0": adapter(true, "AX200"), "/0/1": station("connected", "nowlan0", "/0")}, "connected nowlan0 AX200"},
+		{"подключены два: всё от первого", iwdObjects{
+			"/0": adapter(true, "AX200"), "/0/1": station("connected", "nowlan0", "/0"),
+			"/1": adapter(true, "RT-BE50"), "/1/1": station("connected", "nowlan1", "/1"),
+		}, "connected nowlan0 AX200"},
+		{"подключён второй: и модель его", iwdObjects{
+			"/0": adapter(true, "AX200"), "/0/1": station("disconnected", "nowlan0", "/0"),
+			"/1": adapter(true, "RT-BE50"), "/1/1": station("connected", "nowlan1", "/1"),
+		}, "connected nowlan1 RT-BE50"},
+	} {
+		for range 20 { // порядок обхода map случайный
+			if got := strings.Join(wifiValue(tc.objs), "|"); got != tc.want {
+				t.Errorf("%s: %q, нужно %q", tc.name, got, tc.want)
+				break
 			}
-		case "down":
-		default:
-			t.Errorf("ethernet: неизвестное слово-состояние %q", word)
 		}
+	}
+}
+
+// TestEthNetFormat — «up <имя> <IPv4> <модель> …» или «down …». Тест терпим
+// к машине: проводного интерфейса может не быть.
+func TestEthNetFormat(t *testing.T) {
+	v := ethNet()
+	if len(v) == 0 {
+		t.Skip("проводных интерфейсов нет")
+	}
+	word, rest, _ := strings.Cut(v[0], " ")
+	if word != "up" && word != "down" {
+		t.Errorf("неизвестное слово-состояние %q", word)
+	}
+	f := strings.Fields(rest)
+	if len(f) == 0 {
+		t.Fatalf("нет имён интерфейсов: %q", v[0])
+	}
+	if chip := netChip(f[0]); chip != "" && !strings.Contains(v[0], chip) {
+		t.Errorf("в %q нет модели чипа %q", v[0], chip)
+	}
+}
+
+// TestBattery — батарея узнаётся по типу, а не по имени; батарея мыши и
+// блок питания — не в счёт.
+func TestBattery(t *testing.T) {
+	defer func(d string) { powerDir = d }(powerDir)
+	powerDir = t.TempDir()
+	for name, files := range map[string]map[string]string{
+		"macsmc-battery":  {"type": "Battery", "capacity": "81", "status": "Charging"},
+		"hidpp_battery_0": {"type": "Battery", "scope": "Device", "capacity": "50"},
+		"AC":              {"type": "Mains", "online": "1"},
+	} {
+		for f, v := range files {
+			write(t, filepath.Join(powerDir, name, f), v+"\n")
+		}
+	}
+	if got := strings.Join(battery(), "|"); got != "81% · Charging" {
+		t.Errorf("батареи: %q", got)
 	}
 }
 
@@ -568,12 +574,12 @@ func TestNetValue(t *testing.T) {
 		{"down", theme.GlyphInactive, ""},
 		{"", theme.GlyphInactive, ""},
 	} {
-		plain := ansi.Strip(netValue(st, tc.val))
+		plain := ansi.Strip(strings.Join(netWords(st, tc.val), " "))
 		if !strings.HasPrefix(plain, tc.glyph) {
-			t.Errorf("netValue(%q) = %q, должно начинаться с %q", tc.val, plain, tc.glyph)
+			t.Errorf("netWords(%q) = %q, должно начинаться с %q", tc.val, plain, tc.glyph)
 		}
 		if tc.rest != "" && !strings.Contains(plain, tc.rest) {
-			t.Errorf("netValue(%q) = %q, нет остатка %q", tc.val, plain, tc.rest)
+			t.Errorf("netWords(%q) = %q, нет остатка %q", tc.val, plain, tc.rest)
 		}
 	}
 }

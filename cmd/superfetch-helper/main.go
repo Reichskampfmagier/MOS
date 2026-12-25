@@ -1,16 +1,19 @@
 // superfetch-helper — помощник утилиты superfetch: сводка конфигурации
 // машины (SMBIOS: тип 4 — сокёты процессоров, тип 17 — гнёзда и планки
 // памяти). Без root они не читаются, поэтому помощник запускается через
-// pkexec по своему polkit-правилу (org.magicos.superfetch.memory,
-// auth_admin — пароль системы спрашивается каждый раз).
+// pkexec по своему polkit-правилу (org.magicos.superfetch.memory: без
+// пароля, но только в своей активной сессии).
 //
 // Помощник делает минимум и ничему не верит:
 //   - принимает только свой вызов без аргументов;
-//   - читает SMBIOS через dmidecode и печатает сводку конфигурации первой
-//     строкой: «summary\tсокёты\tслоты\tпланки»;
+//   - запускает dmidecode полным путём, с пустым окружением и пределом
+//     времени;
+//   - печатает сводку конфигурации первой строкой:
+//     «summary\tсокёты\tслоты\tпланки»;
 //   - ниже — планки: одна в строке, поля через табуляцию (производитель,
 //     объём, тип, частота); пустые гнёзда («No Module Installed») в строки
-//     не попадают, но в сводке считаются слотами;
+//     не попадают, но в сводке считаются слотами, а пустые сокеты
+//     процессоров («Unpopulated») не считаются вовсе;
 //   - ничего не пишет и не меняет: только чтение и печать в свой вывод.
 //
 // Коды выхода: 0 — напечатано; 2 — неверный вызов; 3 — не удалось прочитать.
@@ -18,10 +21,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 const (
@@ -34,7 +39,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: superfetch-helper")
 		os.Exit(exitUsage)
 	}
-	out, err := exec.Command("dmidecode", "-t", "memory", "-t", "processor").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := dmidecode(ctx).Output()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dmidecode:", err)
 		os.Exit(exitFailed)
@@ -49,21 +56,33 @@ func main() {
 	os.Stdout.WriteString(b.String())
 }
 
-// summary — сводка конфигурации: сокёты процессоров (DMI type 4), всего
-// гнёзд планок памяти и занятых планок (DMI type 17).
+// dmidecode — команда чтения SMBIOS: от вызвавшего ей не достаётся ничего,
+// ни PATH, ни других переменных.
+func dmidecode(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/dmidecode", "-t", "memory", "-t", "processor")
+	cmd.Env = []string{}
+	cmd.Dir = "/"
+	return cmd
+}
+
+// summary — сводка конфигурации: занятые сокёты процессоров (DMI type 4),
+// всего гнёзд планок памяти и занятых планок (DMI type 17).
 type summary struct{ sockets, slots, sticks int }
 
 // parse достаёт из вывода dmidecode сводку и строки планок. Блоки делятся
 // по «Handle », тип блока — из первой его строки («0x0040, DMI type 17,
-// 92 bytes»): тип 4 — сокет процессора, тип 17 — гнездо памяти. Все гнёзда
-// идут в счётчик слотов сводки; строка планки печатается только у занятых.
+// 92 bytes»): тип 4 — сокет процессора (пустой не в счёт), тип 17 — гнездо
+// памяти. Все гнёзда идут в счётчик слотов сводки; строка планки печатается
+// только у занятых.
 func parse(out []byte) (summary, []string) {
 	var s summary
 	var lines []string
 	for _, block := range bytes.Split(out, []byte("Handle ")) {
 		switch blockType(block) {
 		case 4:
-			s.sockets++
+			if !bytes.Contains(block, []byte("Status: Unpopulated")) {
+				s.sockets++
+			}
 		case 17:
 			s.slots++
 			if line, ok := stickLine(block); ok {
