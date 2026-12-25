@@ -10,9 +10,13 @@ import (
 
 // Файлы, которые делает screenspy: автоочистка трогает только их, а не
 // всё, что лежит в папке (папку могли сменить на общую).
+// Запись, которую переименовали («…_DP-1_birthday.mp4»), — уже не её файл:
+// в конце имени должен стоять монитор.
+const connector = `(e?DP|HDMI-[AB]|DVI-[ADI]|VGA|LVDS|DSI|DPI|USB|SPI|TV|Composite|SVIDEO|Component|DIN|Virtual|Unknown|HEADLESS|WL|X11)-\d+`
+
 var (
 	shotName   = regexp.MustCompile(`^(Area|Full)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(_\d+)?\.png$`)
-	recordName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[A-Za-z0-9_.:-]+\.mp4$`)
+	recordName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_` + connector + `\.mp4$`)
 	replayName = regexp.MustCompile(`^Replay_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.mp4$`)
 )
 
@@ -60,9 +64,11 @@ func ours(k Kind, dir, path string) bool {
 }
 
 // DirSize — сколько места занимает папка (все файлы в ней, а не только
-// файлы screenspy: столько она и занимает). Нет папки — 0.
+// файлы screenspy: столько она и занимает). Нет папки — 0. Сама папка может
+// быть ссылкой (на большой диск); ссылки внутри не считаются.
 func DirSize(dir string) int64 {
 	var n int64
+	dir = realDir(dir)
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if fi, err := d.Info(); err == nil {
@@ -74,11 +80,24 @@ func DirSize(dir string) int64 {
 	return n
 }
 
+// realDir — папка, на которую указывает ссылка dir: WalkDir по самой ссылке
+// не ходит.
+func realDir(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	return filepath.Clean(dir)
+}
+
 // Old — файлы screenspy раздела k старше days дней на момент now.
 func Old(k Kind, dir string, days int, now time.Time) []string {
+	dir = realDir(dir)
 	cut := now.AddDate(0, 0, -days)
 	var old []string
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && path != dir && (k != KindReplay || filepath.Dir(path) != dir) {
+			return fs.SkipDir // глубже своих файлов нет
+		}
 		if err != nil || !d.Type().IsRegular() || !ours(k, dir, path) {
 			return nil
 		}

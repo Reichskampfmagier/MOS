@@ -21,7 +21,18 @@ const folderLimit = 200
 type (
 	pulseMsg time.Time
 	pollMsg  struct{}
-	doneMsg  struct{ err error } // закончилось долгое действие (запись)
+	// loadedMsg — состояние перечитано; gen — какой правкой окна оно начато.
+	loadedMsg struct {
+		gen  int
+		snap snapshot
+		err  error
+	}
+	// doneMsg — закончилось долгое действие, snap — состояние после него.
+	doneMsg struct {
+		err     error
+		snap    snapshot
+		loadErr error
+	}
 )
 
 // Вопросы у строки (CLAUDE.md, «Подтверждение»): клавиша действия ставит
@@ -36,6 +47,8 @@ type model struct {
 	b    backend
 	snap snapshot
 	err  string // последнее действие не удалось; "" — всё хорошо
+	bad  string // состояние не прочиталось; видна, пока так и есть
+	gen  int    // номер правки: состояние, прочитанное до неё, уже старое
 
 	tab    tab
 	cursor int
@@ -46,32 +59,76 @@ type model struct {
 	capture bool      // ждём новое сочетание клавиш
 	ask     string    // вопрос у строки под курсором; "" — нет
 	picked  time.Time // когда начали правку папки или ввод клавиши (мигание)
-	busy    string    // идёт долгое действие: «starting…», «stopping…»
+	busy    string    // идёт долгое действие: «starting…», «stopping…»; пока идёт — другого не начать
+	busyTab tab       // чьё оно: записи, повтора или noTab
+	leaving bool      // выйти, когда долгое действие кончится
 
 	help     bool // h зажата: подсказки сеткой (если строкой не влезли)
 	releases bool // терминал сообщает об отпускании клавиш
 
 	width   int
+	height  int
 	st      theme.Styles
 	now     time.Time
 	ticking bool
 	quit    bool
 }
 
+// noTab — долгое действие, о котором в сводке не пишется (смена клавиши).
+const noTab tab = -1
+
 func newModel(b backend) model {
 	m := model{b: b, st: theme.New(), now: time.Now()}
-	m.reload()
+	m.show(b.load())
 	return m
 }
 
-// reload перечитывает состояние; ошибка — в линию вкладок.
-func (m *model) reload() {
-	s, err := m.b.load()
-	m.snap = s
+// show — новое состояние s. Курсор остаётся на своей строке, даже если
+// мониторов стало больше или меньше; строки больше нет — вопрос и ввод
+// клавиши снимаются, чтобы не достаться чужой.
+func (m *model) show(s snapshot, err error) {
+	was, ok := m.row()
+	m.snap, m.bad = s, ""
 	if err != nil {
-		m.err = err.Error()
+		m.bad = err.Error()
 	}
-	m.cursor = min(m.cursor, len(m.rows())-1)
+	i := slices.Index(m.rows(), was)
+	if ok && i < 0 {
+		m.ask, m.capture = "", false
+	}
+	if i < 0 {
+		i = min(m.cursor, len(m.rows())-1)
+	}
+	m.cursor = i
+}
+
+// load — перечитать состояние в фоне: sway или systemd могут не отвечать.
+func (m model) load() tea.Cmd {
+	b, gen := m.b, m.gen
+	return func() tea.Msg {
+		s, err := b.load()
+		return loadedMsg{gen, s, err}
+	}
+}
+
+// do — долгое действие в фоне: пока идёт, в сводке у вкладки t — label.
+func (m model) do(label string, t tab, act func() error) (tea.Model, tea.Cmd) {
+	m.busy, m.busyTab = label, t
+	m.gen++
+	b := m.b
+	return m, func() tea.Msg {
+		err := act()
+		s, loadErr := b.load()
+		return doneMsg{err, s, loadErr}
+	}
+}
+
+// free — можно ли начать новое долгое действие; нет — об этом ошибка.
+func (m *model) free() bool {
+	if m.busy != "" {
+		m.err = "still " + m.busy
+	}
+	return m.busy == ""
 }
 
 func (m model) rows() []row { return tabRows(m.tab, m.snap) }
@@ -84,7 +141,7 @@ func (m model) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, pol
 // долгое действие (оранжевое), правка или ввод клавиши.
 func (m model) animating() bool {
 	rec, _ := m.snap.recording()
-	return len(rec) > 0 || m.busy != "" || m.field != nil || m.text != nil || m.capture
+	return len(rec) > 0 || len(stopping(m.snap.state)) > 0 || m.busy != "" || m.field != nil || m.text != nil || m.capture
 }
 
 func (m *model) tick() tea.Cmd {
@@ -100,21 +157,38 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()
 	case pulseMsg:
 		m.now, m.ticking = time.Time(msg), false
 	case pollMsg:
-		m.reload()
+		return m, m.load()
+	case loadedMsg:
+		if msg.gen == m.gen {
+			m.show(msg.snap, msg.err)
+		}
 		m.now = time.Now()
 		return m, tea.Batch(poll(), m.tick())
 	case doneMsg:
 		m.busy = ""
+		m.gen++ // состояние, прочитанное посреди действия, уже старое
 		if msg.err != nil {
 			m.err = msg.err.Error()
 		}
-		m.reload()
+		m.show(msg.snap, msg.loadErr)
+		if m.leaving {
+			m.quit = true
+			return m, tea.Quit
+		}
+	case tea.PasteMsg:
+		if m.text != nil {
+			if t, _, ok := theme.PasteText(msg.Content, m.text, len(m.text), folderLimit); ok {
+				m.text, m.err = t, ""
+			} else {
+				m.err = "pasted text is too long"
+			}
+		}
 	case tea.KeyReleaseMsg:
 		if m.help && m.releases && theme.Key(tea.KeyPressMsg(msg)) == "h" {
 			m.help = false
@@ -154,6 +228,12 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "q", "esc", "backspace": // вне полей Backspace — то же, что Esc
+		if m.busy != "" && m.busyTab == tabReplay {
+			// Повторы переключаются в несколько шагов (звук переходит к другому
+			// монитору): выйти посередине — оставить их как попало.
+			m.leaving = true
+			return m, nil
+		}
 		m.quit = true
 		return m, tea.Quit
 	case "h":
@@ -176,9 +256,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "f":
 		if r.kind == rRecord {
 			// Запись — действие с вопросом: F ставит его, Enter подтверждает.
-			if m.busy == "" {
+			if len(stopping(m.snap.state)) == 0 && m.free() {
 				m.ask = askStart
-				if rec, _ := m.snap.recording(); len(rec) > 0 {
+				if m.recording() {
 					m.ask = askStop
 				}
 			}
@@ -209,7 +289,10 @@ func (m model) askKey(k string) (tea.Model, tea.Cmd) {
 	case k == "enter":
 		m.ask = ""
 		if q == askReset {
-			return m.resetKey()
+			return m.setKey("")
+		}
+		if m.recording() != (q == askStop) {
+			return m, nil // запись тем временем началась или кончилась сама: вопрос был о другом
 		}
 		return m.toggleRecording()
 	case (k == "f" && q != askReset) || (k == "r" && q == askReset):
@@ -218,6 +301,9 @@ func (m model) askKey(k string) (tea.Model, tea.Cmd) {
 	m.ask = ""
 	return m, nil
 }
+
+// recording — идёт ли запись.
+func (m model) recording() bool { return len(recording(m.snap.state)) > 0 }
 
 // setTab — другая вкладка; курсор не уходит за последнюю строку.
 func (m *model) setTab(t tab) {
@@ -235,19 +321,15 @@ func (m model) act() (tea.Model, tea.Cmd) {
 	}
 	switch r.kind {
 	case rRecAudio:
-		c := m.snap.conf
-		c.Record.Audio = !c.Record.Audio
-		return m.save(c, nil)
+		return m.save(func(c *screenspy.Settings) error { c.Record.Audio = !c.Record.Audio; return nil }, nil)
 	case rMonitor:
-		return m.switchReplays(map[string]bool{r.output: !m.snap.state.Replay[r.output].Enabled}, m.snap.conf)
+		return m.switchReplay(r.output, !m.snap.state.Replay[r.output].Enabled)
 	case rSound:
-		c := m.snap.conf
-		c.Replay.Sound = !c.Replay.Sound
 		var restart []string
-		if o := screenspy.AudioOutput(m.snap.replayEnabled()); o != "" && m.snap.state.Replay[o].Running() {
+		if o := screenspy.AudioOutput(m.snap.replayEnabled()); m.snap.state.Replay[o].Running() {
 			restart = []string{o}
 		}
-		return m.save(c, restart)
+		return m.save(func(c *screenspy.Settings) error { c.Replay.Sound = !c.Replay.Sound; return nil }, restart)
 	case rKey:
 		m.capture, m.picked = true, time.Now()
 		return m, nil
@@ -261,32 +343,38 @@ func (m model) act() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// save — записать настройки; restart — работающие повторы, которым нужны
-// новые параметры.
-func (m model) save(c screenspy.Settings, restart []string) (tea.Model, tea.Cmd) {
-	if err := m.b.save(c); err != nil {
+// save — поменять настройки; restart — работающие повторы, которым нужны
+// новые параметры. Не вышло — правка остаётся открытой.
+func (m model) save(change func(*screenspy.Settings) error, restart []string) (tea.Model, tea.Cmd) {
+	if len(restart) > 0 && !m.free() {
+		return m, nil
+	}
+	c, err := m.b.save(change)
+	if err != nil {
 		m.err = err.Error()
 		return m, nil
 	}
-	if len(restart) > 0 {
-		if err := m.b.replayRestart(restart); err != nil {
-			m.err = err.Error()
-		}
+	m.snap.conf, m.err = c, ""
+	m.gen++
+	m.field, m.text = nil, nil
+	if len(restart) == 0 {
+		return m, nil
 	}
-	m.reload()
-	return m, nil
+	b := m.b
+	return m.do("restarting…", tabReplay, func() error { return b.replayRestart(restart) })
 }
 
-// runningReplays — мониторы, на которых повтор сейчас работает.
-func (m model) runningReplays() []string {
-	var outs []string
-	for o, u := range m.snap.state.Replay {
-		if u.Running() {
-			outs = append(outs, o)
-		}
+// restarts — работающие повторы, которые правка строки r перезапустит:
+// накопленное в памяти пропадёт.
+func (m model) restarts(r row) []string {
+	if r.tab != tabReplay {
+		return nil
 	}
-	slices.Sort(outs)
-	return outs
+	switch r.kind {
+	case rBuffer, rFPS, rBitrate, rFolder:
+		return m.snap.running()
+	}
+	return nil
 }
 
 // toggleRecording — запись идёт — остановить всю, нет — начать на мониторе,
@@ -294,56 +382,52 @@ func (m model) runningReplays() []string {
 // файлы дописаны, поэтому идёт в фоне, а строка мигает оранжевым.
 func (m model) toggleRecording() (tea.Model, tea.Cmd) {
 	b := m.b
-	if rec, _ := m.snap.recording(); len(rec) > 0 {
-		m.busy = "stopping…"
-		return m, func() tea.Msg { return doneMsg{b.recordStop(rec)} }
+	if !m.free() {
+		return m, nil
+	}
+	if rec := recording(m.snap.state); len(rec) > 0 {
+		return m.do("stopping…", tabRecord, func() error { return b.recordStop(rec) })
 	}
 	targets := recordTargets(m.snap.conf.Record.Output, m.snap.outputs)
 	if len(targets) == 0 {
 		m.err = "no monitor to record"
 		return m, nil
 	}
-	m.busy = "starting…"
-	return m, func() tea.Msg { return doneMsg{b.recordStart(targets)} }
+	return m.do("starting…", tabRecord, func() error { return b.recordStart(targets) })
 }
 
-// switchReplays — включить или выключить повтор мониторов (want) и
-// сохранить настройки c. Если звук должен перейти к другому монитору
-// (сменился первый из включённых), оба перезапускаются.
-func (m model) switchReplays(want map[string]bool, c screenspy.Settings) (tea.Model, tea.Cmd) {
-	before := m.snap.soundOutput()
-	if err := m.b.save(c); err != nil {
-		m.err = err.Error()
+// switchReplay — включить или выключить повтор монитора. Если звук должен
+// перейти к другому монитору (сменился первый из включённых), тот
+// перезапускается: сам переключённый и так начал с нужным звуком.
+func (m model) switchReplay(output string, on bool) (tea.Model, tea.Cmd) {
+	if !m.free() {
 		return m, nil
 	}
-	for _, o := range slices.Sorted(func(yield func(string) bool) {
-		for o := range want {
-			if !yield(o) {
-				return
-			}
-		}
-	}) {
-		if err := m.b.replaySwitch(o, want[o]); err != nil {
-			m.err = err.Error()
-			break
-		}
+	b, before := m.b, m.snap.soundOutput()
+	label := "stopping…"
+	if on {
+		label = "starting…"
 	}
-	m.reload()
-	if after := m.snap.soundOutput(); after != before {
+	return m.do(label, tabReplay, func() error {
+		if err := b.replaySwitch(output, on); err != nil {
+			return err
+		}
+		s, _ := b.load() // чего не прочитали, покажет само окно
+		after := s.soundOutput()
+		if after == before {
+			return nil
+		}
 		var restart []string
 		for _, o := range []string{before, after} {
-			if o != "" && !want[o] && m.snap.state.Replay[o].Running() {
-				restart = append(restart, o) // только что включённые и так начали со звуком
+			if o != "" && o != output && s.state.Replay[o].Running() {
+				restart = append(restart, o)
 			}
 		}
-		if len(restart) > 0 {
-			if err := m.b.replayRestart(restart); err != nil {
-				m.err = err.Error()
-			}
-			m.reload()
+		if len(restart) == 0 {
+			return nil
 		}
-	}
-	return m, nil
+		return b.replayRestart(restart)
+	})
 }
 
 // fieldKey — клавиши, пока правится строка с ячейками.
@@ -351,7 +435,7 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 	f := m.field
 	switch k {
 	case "esc", "backspace", "q":
-		m.field = nil
+		m.field, m.err = nil, ""
 	case "left":
 		f.move(-1)
 	case "right":
@@ -373,21 +457,7 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 // saveField — сохранить строку; параметры повтора перезапускают
 // работающие повторы.
 func (m model) saveField() (tea.Model, tea.Cmd) {
-	f := m.field
-	c := m.snap.conf
-	if err := apply(f.row, f.v, &c, m.snap); err != nil {
-		m.err = err.Error()
-		return m, nil
-	}
-	m.field, m.err = nil, ""
-	var restart []string
-	switch f.row.kind {
-	case rBuffer, rFPS, rBitrate:
-		if f.row.tab == tabReplay {
-			restart = m.runningReplays()
-		}
-	}
-	return m.save(c, restart)
+	return m.save(m.field.apply, m.restarts(m.field.row))
 }
 
 // folderValue — своя папка строки (пусто — по умолчанию).
@@ -406,23 +476,25 @@ func folderValue(r row, c screenspy.Settings) string {
 func (m model) textKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
-		m.text = nil
+		m.text, m.err = nil, ""
 		return m, nil
 	case "enter":
-		c := m.snap.conf
-		v := string(m.text)
-		var restart []string
-		switch m.textRow.tab {
-		case tabRecord:
-			c.Record.Folder = v
-		case tabReplay:
-			c.Replay.Folder = v
-			restart = m.runningReplays()
-		default:
-			c.Shots.Folder = v
+		v, err := screenspy.CleanFolder(string(m.text))
+		if err != nil {
+			m.err = err.Error()
+			return m, nil
 		}
-		m.text, m.err = nil, ""
-		return m.save(c, restart)
+		return m.save(func(c *screenspy.Settings) error {
+			switch m.textRow.tab {
+			case tabRecord:
+				c.Record.Folder = v
+			case tabReplay:
+				c.Replay.Folder = v
+			default:
+				c.Shots.Folder = v
+			}
+			return nil
+		}, m.restarts(m.textRow))
 	}
 	if t, ok := theme.EditText(msg, m.text, folderLimit); ok {
 		m.text = t
@@ -432,41 +504,34 @@ func (m model) textKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 
 // captureKey — ждём новое сочетание: Esc или Backspace — отмена (вне
 // текстовых полей Backspace — то же, что Esc), остальное — назначить.
+// Клавиша, без которой не обойтись в программах (второй Enter подряд, буква),
+// без Ctrl, Alt или Win не назначается — ждём дальше.
 // Вернуть клавишу по умолчанию — R на строке, потом Enter.
 func (m model) captureKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
-	r, _ := m.row()
 	if k == "esc" || k == "backspace" {
-		m.capture = false
+		m.capture, m.err = false, ""
 		return m, nil
 	}
 	combo, ok := swayCombo(msg)
 	if !ok {
 		return m, nil // одни модификаторы или неизвестная клавиша — ждём дальше
 	}
-	m.capture = false
-	c := m.snap.conf
-	if err := m.b.setKey(&c, r.action, combo); err != nil {
+	if _, err := screenspy.NormalizeKey(combo); err != nil {
 		m.err = err.Error()
 		return m, nil
 	}
-	m.err = ""
-	m.reload()
-	return m, nil
+	m.capture, m.err = false, ""
+	return m.setKey(combo)
 }
 
-// resetKey — вернуть клавишу по умолчанию (после «reset?» и Enter).
-func (m model) resetKey() (tea.Model, tea.Cmd) {
+// setKey — назначить клавишу строки под курсором; "" — по умолчанию.
+func (m model) setKey(combo string) (tea.Model, tea.Cmd) {
 	r, ok := m.row()
-	if !ok || r.kind != rKey {
+	if !ok || r.kind != rKey || !m.free() {
 		return m, nil
 	}
-	c := m.snap.conf
-	if err := m.b.setKey(&c, r.action, ""); err != nil {
-		m.err = err.Error()
-		return m, nil
-	}
-	m.reload()
-	return m, nil
+	b := m.b
+	return m.do("changing the key…", noTab, func() error { return b.setKey(r.action, combo) })
 }
 
 // hints — подсказки клавиш.
@@ -497,7 +562,7 @@ func (m model) hints() []theme.KeyHint {
 	switch {
 	case r.kind == rRecord:
 		do := "start"
-		if rec, _ := m.snap.recording(); len(rec) > 0 {
+		if m.recording() {
 			do = "stop"
 		}
 		hs = append(hs, theme.KeyHint{Key: "f", Do: do})

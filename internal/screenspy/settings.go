@@ -9,13 +9,18 @@
 package screenspy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"magicos/internal/safefile"
 )
 
 // ConfDir — каталог настроек MagicOS в домашнем каталоге (как у layouttool).
@@ -108,7 +113,11 @@ func (s *Settings) fix() {
 		fixInt(&c.Days, DefaultCleanDays, 1, MaxCleanDays)
 	}
 	for a, k := range s.Keys {
-		if !a.Valid() || strings.TrimSpace(k) == "" {
+		// Негодная клавиша (голый Enter отобрал бы его у всех программ) — как
+		// будто её нет: действует клавиша по умолчанию.
+		if n, err := NormalizeKey(k); a.Valid() && err == nil {
+			s.Keys[a] = n
+		} else {
 			delete(s.Keys, a)
 		}
 	}
@@ -145,60 +154,51 @@ func Load() (Settings, error) {
 
 func load(path string) (Settings, error) {
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Defaults(), nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Defaults(), err
+	}
+	return parse(b)
+}
+
+// parse — настройки из содержимого файла; пустое — по умолчанию.
+func parse(b []byte) (Settings, error) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return Defaults(), nil
 	}
 	var s Settings
 	if err := json.Unmarshal(b, &s); err != nil {
-		return Defaults(), err
+		return Defaults(), fmt.Errorf("%s: %w", ConfFile, err)
 	}
 	s.fix()
 	return s, nil
 }
 
-// Save — записать настройки целиком или не записать вовсе.
-func Save(s Settings) error {
+// Update меняет настройки по свежему файлу: правки двух окон не затирают
+// друг друга. Файл не читается (опечатка после правки руками) — ошибка, и он
+// остаётся как был. Возвращает то, что записано.
+func Update(change func(*Settings) error) (Settings, error) {
 	path, err := ConfPath()
 	if err != nil {
-		return err
+		return Settings{}, err
 	}
-	return save(path, s)
+	return update(path, change)
 }
 
-func save(path string, s Settings) error {
-	s.fix()
-	b, err := json.MarshalIndent(s, "", "\t")
-	if err != nil {
-		return err
-	}
-	return WriteFile(path, append(b, '\n'))
-}
-
-// WriteFile пишет файл через временный рядом и переименование (как
-// intrusive и layouttool): файл всегда либо старый, либо новый целиком.
-func WriteFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+func update(path string, change func(*Settings) error) (Settings, error) {
+	var s Settings
+	err := safefile.Update(path, 0o644, func(old []byte) ([]byte, error) {
+		var err error
+		if s, err = parse(old); err != nil {
+			return nil, err
+		}
+		if err := change(&s); err != nil {
+			return nil, err
+		}
+		s.fix()
+		b, err := json.MarshalIndent(s, "", "\t")
+		return append(b, '\n'), err
+	})
+	return s, err
 }
 
 // Папки по умолчанию — внутри папок пользователя XDG, как было у автора:
@@ -215,27 +215,57 @@ func (s Settings) ShotsDir() string  { return folder(s.Shots.Folder, "PICTURES",
 func (s Settings) RecordDir() string { return folder(s.Record.Folder, "VIDEOS", recordSub) }
 func (s Settings) ReplayDir() string { return folder(s.Replay.Folder, "VIDEOS", replaySub) }
 
+// ErrFolder — папка не от корня и не от дома.
+var ErrFolder = errors.New("folder must start with / or ~/")
+
+// CleanFolder — папка, как её ввели: без пробелов по краям; пусто — папка по
+// умолчанию. Только от / или от ~: относительная у окна и у службы значила бы
+// разные места.
+func CleanFolder(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "~" || strings.HasPrefix(v, "~/") || filepath.IsAbs(v) {
+		return v, nil
+	}
+	return "", ErrFolder
+}
+
 // folder — своя папка (~ — домашний каталог) или папка XDG + sub.
+// Относительная (вписана в файл руками) — от дома: так её понимает служба
+// записи.
 func folder(own, xdg, sub string) string {
 	home, _ := os.UserHomeDir()
-	if own != "" {
-		if rest, ok := strings.CutPrefix(own, "~"); ok && (rest == "" || rest[0] == '/') {
-			return home + rest
-		}
-		return own
+	own = strings.TrimSpace(own)
+	if rest, ok := strings.CutPrefix(own, "~"); ok && (rest == "" || rest[0] == '/') {
+		return filepath.Join(home, rest)
 	}
-	return filepath.Join(userDir(xdg, home), sub)
+	switch {
+	case own == "":
+		return filepath.Join(userDir(xdg, home), sub)
+	case filepath.IsAbs(own):
+		return filepath.Clean(own)
+	}
+	return filepath.Join(home, own)
 }
+
+// userDirs — папки пользователя, которые уже узнали: окно спрашивает их на
+// каждый кадр, а xdg-user-dir — отдельная программа.
+var userDirs sync.Map
 
 // userDir — папка пользователя XDG (xdg-user-dir PICTURES); нет утилиты —
 // ~/Pictures или ~/Videos.
 func userDir(name, home string) string {
+	key := [2]string{name, home}
+	if d, ok := userDirs.Load(key); ok {
+		return d.(string)
+	}
+	dir := filepath.Join(home, strings.ToUpper(name[:1])+strings.ToLower(name[1:]))
 	if out, err := exec.Command("xdg-user-dir", name).Output(); err == nil {
 		if d := strings.TrimSpace(string(out)); filepath.IsAbs(d) && d != home {
-			return d
+			dir = d
 		}
 	}
-	return filepath.Join(home, strings.ToUpper(name[:1])+strings.ToLower(name[1:]))
+	userDirs.Store(key, dir)
+	return dir
 }
 
 // Short — путь для подписи: домашний каталог как ~.

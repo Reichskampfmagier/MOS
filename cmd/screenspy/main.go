@@ -8,6 +8,7 @@
 //	screenspy keys                     — клавиши действий (* — переназначенная)
 //	screenspy keys set <действие> <сочетание> — переназначить (area, edit, full, record, save)
 //	screenspy keys reset <действие>    — вернуть клавишу по умолчанию
+//	screenspy keys sync                — привести файл клавиш sway к настройкам (при входе)
 //	screenspy replay on|off <монитор>  — включить или выключить повтор монитора
 //	screenspy save                     — сохранить повтор всех мониторов (win+Print)
 //	screenspy record toggle            — запись монитора с фокусом: начать или остановить (win+ctrl+Print)
@@ -15,7 +16,8 @@
 //	screenspy clean                    — автоочистка: старые файлы в корзину (таймер раз в день)
 //	screenspy run replay|record <монитор> — сам повтор или запись: запускают службы
 //	                                     magicos-replay@ и magicos-record@
-//	screenspy saved <файл> <тип>       — после сохранения: вызывает gpu-screen-recorder (-sc)
+//	screenspy saved <файл> <тип>       — после сохранения повтора: вызывает gpu-screen-recorder (-sc)
+//	screenspy failed <служба>          — запись или повтор упали: уведомление (magicos-screenspy-failed@)
 //
 // Что включено, живёт в systemd (службы magicos-replay@ и magicos-record@), параметры —
 // в ~/.config/magicos/screenspy.json (internal/screenspy).
@@ -28,18 +30,20 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/notify"
 	"magicos/internal/theme"
 )
 
 const usage = `usage:
   screenspy shot area|edit|full
-  screenspy keys [set <action> <combo> | reset <action>]
+  screenspy keys [set <action> <combo> | reset <action> | sync]
   screenspy replay on|off <monitor>
   screenspy save
   screenspy record toggle|toggle-all
   screenspy clean
   screenspy run replay|record <monitor>
-  screenspy saved <file> <type>`
+  screenspy saved <file> <type>
+  screenspy failed <service>`
 
 func main() {
 	if len(os.Args) == 1 {
@@ -50,7 +54,24 @@ func main() {
 		return
 	}
 	if err := run(os.Args[1:]); err != nil {
+		report(os.Args[1], err)
 		fail(err)
+	}
+}
+
+// report — ошибка команды там, где её увидят: команды с клавиш запускает
+// sway, и stderr у них никто не читает; у служб причина сбоя — в состоянии
+// службы, её покажут окно и уведомление (failed).
+func report(cmd string, err error) {
+	var shown shownError
+	if errors.Is(err, errUsage) || errors.As(err, &shown) {
+		return
+	}
+	switch cmd {
+	case "shot", "record", "save":
+		notify.Error("screenspy", oneLine(err.Error()))
+	case "run":
+		sdStatus(oneLine(err.Error()))
 	}
 }
 
@@ -65,6 +86,8 @@ func run(args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "keys":
 		return keysList()
+	case len(args) == 2 && args[0] == "keys" && args[1] == "sync":
+		return keysSync()
 	case len(args) == 4 && args[0] == "keys" && args[1] == "set":
 		return keySet(args[2], args[3])
 	case len(args) == 3 && args[0] == "keys" && args[1] == "reset":
@@ -85,6 +108,8 @@ func run(args []string) error {
 		return runRecord(args[2])
 	case len(args) == 3 && args[0] == "saved":
 		return saved(args[1], args[2])
+	case len(args) == 2 && args[0] == "failed":
+		return failed(args[1])
 	}
 	return errUsage
 }

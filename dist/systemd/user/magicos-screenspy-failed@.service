@@ -1,0 +1,8 @@
+# Запись или повтор screenspy упали: уведомление с причиной. %i — имя упавшей службы целиком
+# (magicos-record@HDMI-A-1.service), запускает её OnFailure= этой службы.
+[Unit]
+Description=MagicOS screenspy: report the failure of %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/screenspy failed %i

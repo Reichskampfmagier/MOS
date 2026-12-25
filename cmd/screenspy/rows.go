@@ -242,8 +242,10 @@ func values(r row, s snapshot) []int {
 // errBuffer — буфер вне пределов.
 var errBuffer = fmt.Errorf("buffer: %d s to %d min", screenspy.MinSeconds, screenspy.MaxSeconds/60)
 
-// apply кладёт значения v строки r в настройки c.
-func apply(r row, v []int, c *screenspy.Settings, s snapshot) error {
+// apply кладёт значения правки f в настройки c. Вариант — из списка, с
+// которым правку открыли: мониторы за это время могли отключиться.
+func (f *field) apply(c *screenspy.Settings) error {
+	r, v := f.row, f.v
 	switch r.kind {
 	case rFPS:
 		if r.tab == tabRecord {
@@ -267,7 +269,7 @@ func apply(r row, v []int, c *screenspy.Settings, s snapshot) error {
 		cl := cleanOf(r.tab, c)
 		cl.Off, cl.Days = v[0] == 0, clamp(v[1], 1, screenspy.MaxCleanDays)
 	case rRecOutput:
-		o := recOptions(s)[v[0]]
+		o := f.cells[0].options[v[0]]
 		if o == focusedOption {
 			o = ""
 		}

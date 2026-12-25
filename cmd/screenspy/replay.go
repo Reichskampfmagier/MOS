@@ -3,14 +3,16 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"syscall"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 
+	"magicos/internal/notify"
 	"magicos/internal/screenspy"
 	"magicos/internal/userbus"
 )
@@ -40,7 +42,10 @@ func runReplay(output string) error {
 	if !screenspy.ValidOutput(output) {
 		return fmt.Errorf("bad monitor name %q", output)
 	}
-	s, err := screenspy.Load()
+	if err := waitOutput(output); err != nil {
+		return err
+	}
+	s, err := screenspy.Load() // после ожидания: за это время настройки могли сменить
 	if err != nil {
 		return err
 	}
@@ -51,19 +56,30 @@ func runReplay(output string) error {
 	if err != nil {
 		return err
 	}
-	return runRecorder(bin, screenspy.ReplayArgs(s, output, hook(), s.Replay.Sound && replayAudio(output)))
+	return runRecorder(bin, screenspy.ReplayArgs(s, output, hook(), s.Replay.Sound && replayAudio(output)), nil)
+}
+
+// waitOutput — монитор повтора отключён: ждать, пока вернётся, а не падать
+// раз за разом. sway не ответил — не ждём: рекордер разберётся сам.
+func waitOutput(output string) error {
+	signal.Ignore(syscall.SIGUSR1) // «сохранить», пока рекордера нет: сохранять нечего
+	waited := false
+	err := screenspy.WaitOutput(output, func() {
+		waited = true
+		sdStatus(screenspy.StatusWaiting)
+	})
+	if waited {
+		sdStatus("")
+		return err
+	}
+	return nil
 }
 
 // replayAudio — у этого ли монитора звук повтора: он первый по счёту
 // из мониторов с включённым повтором. Не узнать — звук у него (лучше лишний
 // звук, чем никакого).
 func replayAudio(output string) bool {
-	conn, err := userbus.Connect()
-	if err != nil {
-		return true
-	}
-	defer conn.Close()
-	st, err := screenspy.ReadState(conn)
+	st, err := readState()
 	if err != nil {
 		return true
 	}
@@ -92,11 +108,12 @@ func replaySwitch(output string, on bool) error {
 	return systemctl(verb, "--now", screenspy.ReplayUnit(output))
 }
 
-// errReplayOff — сохранять нечего: ни один повтор не работает.
-var errReplayOff = errors.New("instant replay is off")
+// errReplayOff — сохранять нечего: повтор не включён.
+var errReplayOff = shownError{errors.New("instant replay is off")}
 
 // save — сохранить повтор всех работающих мониторов: SIGUSR1 главному
 // процессу службы (gpu-screen-recorder). Файл и уведомление — в saved.
+// Включённый повтор, который не работает, — ошибка, а не «off».
 func save() error {
 	conn, err := userbus.Connect()
 	if err != nil {
@@ -107,21 +124,45 @@ func save() error {
 	if err != nil {
 		return err
 	}
-	n := 0
-	for out, u := range st.Replay {
-		if !u.Running() {
-			continue
+	outs, outsErr := screenspy.Outputs()
+	run, down := replaysToSave(st, outs, outsErr == nil)
+	for _, out := range run {
+		if killUnit(conn, screenspy.ReplayUnit(out), syscall.SIGUSR1) != nil {
+			down = append(down, out) // упал и ждёт перезапуска: процесса нет
 		}
-		if err := killUnit(conn, screenspy.ReplayUnit(out), syscall.SIGUSR1); err != nil {
-			return err
-		}
-		n++
 	}
-	if n == 0 {
-		notify("instant replay is off", "")
+	switch {
+	case len(down) > 0:
+		return fmt.Errorf("instant replay is not running on %s", joinOutputs(down))
+	case len(run) == 0:
+		notify.Info("screenspy", errReplayOff.Error(), "")
 		return errReplayOff
 	}
 	return nil
+}
+
+// replaysToSave — повторы, которые работают (run), и включённые, которые
+// должны бы, но не работают (down). Монитор отключён — его повтору и нечего
+// писать: о нём говорим, только если сохранять больше нечего. known — список
+// мониторов outs известен.
+func replaysToSave(st screenspy.State, outs []screenspy.Output, known bool) (run, down []string) {
+	var away []string
+	for _, out := range slices.Sorted(maps.Keys(st.Replay)) {
+		u := st.Replay[out]
+		connected := !known || slices.ContainsFunc(outs, func(o screenspy.Output) bool { return o.Name == out })
+		switch {
+		case u.Running():
+			run = append(run, out)
+		case u.Enabled && connected:
+			down = append(down, out)
+		case u.Enabled:
+			away = append(away, out)
+		}
+	}
+	if len(run) == 0 && len(down) == 0 {
+		down = away
+	}
+	return run, down
 }
 
 // killUnit — сигнал главному процессу службы (systemctl kill --kill-whom=main).
@@ -130,31 +171,13 @@ func killUnit(conn *dbus.Conn, unit string, sig syscall.Signal) error {
 		Call("org.freedesktop.systemd1.Manager.KillUnit", 0, unit, "main", int32(sig)).Err
 }
 
-// saved — gpu-screen-recorder сохранил файл: запомнить для сводки и
-// показать уведомление.
+// saved — файл сохранён: уведомление. Повтор — из скрипта после сохранения
+// (gsrType «replay»), запись — из runRecord («regular»).
 func saved(path, gsrType string) error {
-	last := screenspy.Saved{Kind: screenspy.KindOf(gsrType), Path: path, Time: time.Now()}
-	err := screenspy.SaveLast(last)
-	notify(last.Kind+" saved", screenspy.Short(path))
-	return err
-}
-
-// notify — уведомление рабочего стола; не вышло — не страшно.
-func notify(summary, body string) {
-	args := []string{"-a", "screenspy", summary}
-	if body != "" {
-		args = append(args, body)
+	what := "recording"
+	if gsrType == "replay" {
+		what = "replay"
 	}
-	_ = exec.Command("notify-send", args...).Run()
-}
-
-func systemctl(args ...string) error {
-	cmd := exec.Command("systemctl", append([]string{"--user"}, args...)...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if len(out) > 0 {
-			return fmt.Errorf("systemctl %v: %s", args, out)
-		}
-		return err
-	}
+	notify.Info("screenspy", what+" saved", screenspy.Short(path))
 	return nil
 }

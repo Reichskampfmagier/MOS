@@ -3,6 +3,8 @@ package screenspy
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -79,8 +81,17 @@ var modAlias = map[string]string{
 // ErrBadKey — сочетание не разобрать.
 var ErrBadKey = errors.New("bad key combination")
 
+// ErrBareKey — клавиша, которой пользуются сами программы, без Ctrl, Alt и
+// Win: sway забрал бы её у них у всех.
+var ErrBareKey = errors.New("add ctrl, alt or win")
+
+// bareKey — можно ли занять клавишу без Ctrl, Alt и Win: программы ею почти не
+// пользуются.
+var bareKey = regexp.MustCompile(`(?i)^(print|pause|scroll_lock|f([1-9]|1[0-9]|2[0-4])|xf86\w+)$`)
+
 // NormalizeKey — сочетание в виде sway: модификаторы по порядку, затем
-// клавиша; одна буква — строчная («mod4+shift+S» → «Mod4+Shift+s»).
+// клавиша; одна буква — строчная («mod4+shift+S» → «Mod4+Shift+s»). Без Ctrl,
+// Alt и Win годятся только клавиши bareKey.
 func NormalizeKey(combo string) (string, error) {
 	parts := strings.Split(strings.TrimSpace(combo), "+")
 	key := strings.TrimSpace(parts[len(parts)-1])
@@ -100,6 +111,9 @@ func NormalizeKey(combo string) (string, error) {
 			return "", ErrBadKey
 		}
 		have[m] = true
+	}
+	if !have["Mod4"] && !have["Ctrl"] && !have["Alt"] && !bareKey.MatchString(key) {
+		return "", ErrBareKey
 	}
 	var out []string
 	for _, m := range modOrder {
@@ -144,9 +158,10 @@ const KeysFile = "screenspy-keys.conf"
 
 // bindFlags — флаги привязок screenspy: --to-code — по месту на клавиатуре,
 // буквы работают в любой раскладке; --no-warn — клавиша может быть уже
-// занята (тогда sway без этого показывает предупреждение). unbindsym
-// находит привязку, только если флаги те же, поэтому они общие.
-const bindFlags = "--to-code --no-warn"
+// занята (тогда sway без этого показывает предупреждение); --no-repeat —
+// удержанная клавиша срабатывает один раз. unbindsym находит привязку по
+// --to-code, остальные два флага ему не важны.
+const bindFlags = "--to-code --no-warn --no-repeat"
 
 // KeysConf — текст KeysFile: у переназначенных действий снимается клавиша
 // по умолчанию и ставится своя. Сначала все снятия, потом все привязки:
@@ -165,6 +180,18 @@ func KeysConf(s Settings) string {
 		}
 	}
 	return b.String()
+}
+
+// BoundKeys — какие сочетания назначает текст KeysFile.
+func BoundKeys(conf string) []string {
+	var keys []string
+	for line := range strings.Lines(conf) {
+		f := strings.Fields(line)
+		if i := slices.Index(f, "exec"); i > 1 && f[0] == "bindsym" {
+			keys = append(keys, f[i-1])
+		}
+	}
+	return keys
 }
 
 // UnbindCmd, BindCmd — команды swaymsg, которые меняют клавишу сразу, без

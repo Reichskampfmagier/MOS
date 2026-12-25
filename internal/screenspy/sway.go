@@ -1,11 +1,15 @@
 package screenspy
 
 import (
+	"bufio"
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Output — монитор из sway.
@@ -15,11 +19,17 @@ type Output struct {
 	Focused bool   `json:"focused"`
 }
 
+// callWait — сколько ждать ответа sway и systemd: зависшие, они не должны
+// подвесить окно.
+const callWait = 3 * time.Second
+
 // Outputs — подключённые мониторы по счёту: HDMI-A-1 раньше HDMI-A-2, DP-2
 // раньше DP-10 (sway перечисляет их в порядке подключения). Имён в коде нет:
 // какие есть — такие и показываем.
 func Outputs() ([]Output, error) {
-	out, err := exec.Command("swaymsg", "-r", "-t", "get_outputs").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), callWait)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "swaymsg", "-r", "-t", "get_outputs").Output()
 	if err != nil {
 		return nil, err
 	}
@@ -111,5 +121,41 @@ func Swaymsg(cmds ...string) error {
 	if len(cmds) == 0 {
 		return nil
 	}
-	return exec.Command("swaymsg", strings.Join(cmds, "; ")).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), callWait)
+	defer cancel()
+	return exec.CommandContext(ctx, "swaymsg", strings.Join(cmds, "; ")).Run()
+}
+
+// WaitOutput ждёт, пока монитор output подключат: по событиям sway, без
+// опроса. waiting вызывается, если ждать и правда приходится.
+func WaitOutput(output string, waiting func()) error {
+	connected := func() (bool, error) {
+		outs, err := Outputs()
+		return slices.ContainsFunc(outs, func(o Output) bool { return o.Name == output }), err
+	}
+	if ok, err := connected(); ok || err != nil {
+		return err
+	}
+	cmd := exec.Command("swaymsg", "-r", "-m", "-t", "subscribe", `["output"]`)
+	events, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	waiting()
+	time.Sleep(200 * time.Millisecond) // подписка вступила в силу; дальше ничего не пропустим
+	for lines := bufio.NewScanner(events); ; {
+		if ok, err := connected(); ok || err != nil {
+			return err
+		}
+		if !lines.Scan() {
+			return errors.New("sway is gone")
+		}
+	}
 }

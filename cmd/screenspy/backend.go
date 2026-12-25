@@ -1,8 +1,11 @@
 package main
 
 import (
-	"maps"
+	"fmt"
+	"os"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -17,8 +20,12 @@ type snapshot struct {
 	conf    screenspy.Settings
 	state   screenspy.State
 	outputs []screenspy.Output
-	sizes   [3]int64 // по screenspy.Kind: сколько занимает папка
+	sizes   [3]int64 // по screenspy.Kind: сколько занимает папка; unknownSize — ещё считается
+	ram     int64    // сколько памяти может занять повтор: свободная и та, что он уже занял; 0 — неизвестно
 }
+
+// unknownSize — папка ещё не посчитана.
+const unknownSize = -1
 
 // replayOn — пишется ли повтор хоть одного монитора (включена служба).
 func (s snapshot) replayOn() bool { return len(s.replayEnabled()) > 0 }
@@ -75,12 +82,9 @@ func (s snapshot) replayRAM() uint64 {
 // recording — мониторы, на которых идёт запись (по имени), и с какого
 // момента (самое раннее начало).
 func (s snapshot) recording() (outs []string, since time.Time) {
-	for _, o := range slices.Sorted(maps.Keys(s.state.Record)) {
+	outs = recording(s.state)
+	for _, o := range outs {
 		u := s.state.Record[o]
-		if !u.Running() {
-			continue
-		}
-		outs = append(outs, o)
 		if since.IsZero() || (!u.Since.IsZero() && u.Since.Before(since)) {
 			since = u.Since
 		}
@@ -88,35 +92,56 @@ func (s snapshot) recording() (outs []string, since time.Time) {
 	return outs, since
 }
 
-// backend — что окно делает с системой (в тестах — подделка).
+// running — мониторы, на которых повтор сейчас пишется.
+func (s snapshot) running() []string {
+	var outs []string
+	for _, o := range s.replayOutputs() {
+		if s.state.Replay[o].Running() {
+			outs = append(outs, o)
+		}
+	}
+	return outs
+}
+
+// backend — что окно делает с системой (в тестах — подделка). Всё, кроме
+// save, может ждать systemd и sway: окно зовёт это в фоне.
 type backend interface {
 	load() (snapshot, error)
-	save(screenspy.Settings) error
+	save(change func(*screenspy.Settings) error) (screenspy.Settings, error)
 	replaySwitch(output string, on bool) error
 	replayRestart(outputs []string) error
 	recordStart(outputs []string) error
 	recordStop(outputs []string) error
-	setKey(s *screenspy.Settings, a screenspy.Action, combo string) error
+	setKey(a screenspy.Action, combo string) error
 }
 
-// sizeEvery — как часто пересчитывать размер папок: обход папки с видео
-// быстрый, но раз в секунду незачем.
-const sizeEvery = 5 * time.Second
+const (
+	// sizeEvery — как часто пересчитывать размер папок: обход папки с видео
+	// быстрый, но раз в секунду незачем. Обход большой папки (дом, сетевой
+	// диск) долгий — тогда и пауза длиннее, в sizePause раз дольше обхода.
+	sizeEvery = 5 * time.Second
+	sizePause = 20
+	// sizeWait — сколько ждать подсчёта, прежде чем показать окно без него.
+	sizeWait = 100 * time.Millisecond
+)
 
 // system — настоящий backend.
 type system struct {
-	conn    *dbus.Conn // шина пользователя: systemd; nil — не подключились
+	mu   sync.Mutex // читает состояние кто-то один
+	conn *dbus.Conn // шина пользователя: systemd; nil — не подключились
+
+	sizeMu  sync.Mutex
 	sizes   [3]int64
-	sizedAt time.Time
-	sizedOf screenspy.Settings // для каких папок посчитано
+	sizedOf [3]string     // для каких папок посчитано
+	sizeAt  time.Time     // когда считать снова
+	sizing  chan struct{} // идёт подсчёт; nil — нет
 }
 
-func newSystem() *system {
-	conn, _ := userbus.Connect() // нет шины — load вернёт ошибку
-	return &system{conn: conn}
-}
+func newSystem() *system { return &system{} }
 
 func (b *system) load() (snapshot, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	var s snapshot
 	var first error
 	keep := func(err error) {
@@ -127,10 +152,9 @@ func (b *system) load() (snapshot, error) {
 	var err error
 	s.conf, err = screenspy.Load()
 	keep(err)
-	if b.conn == nil {
-		if b.conn, err = userbus.Connect(); err != nil {
-			keep(err)
-		}
+	if b.conn == nil || !b.conn.Connected() {
+		b.conn, err = userbus.Connect()
+		keep(err)
 	}
 	if b.conn != nil {
 		s.state, err = screenspy.ReadState(b.conn)
@@ -141,38 +165,80 @@ func (b *system) load() (snapshot, error) {
 	}
 	s.outputs, err = screenspy.Outputs()
 	keep(err)
-
-	dirs := func(c screenspy.Settings) [3]string {
-		return [3]string{c.ShotsDir(), c.RecordDir(), c.ReplayDir()}
+	s.sizes = b.folderSizes([3]string{s.conf.ShotsDir(), s.conf.RecordDir(), s.conf.ReplayDir()})
+	if free := freeRAM(); free > 0 {
+		s.ram = free + int64(s.replayRAM())
 	}
-	if time.Since(b.sizedAt) > sizeEvery || dirs(b.sizedOf) != dirs(s.conf) {
-		for k := range b.sizes {
-			b.sizes[k] = screenspy.DirSize(s.conf.Dir(screenspy.Kind(k)))
-		}
-		b.sizedAt, b.sizedOf = time.Now(), s.conf
-	}
-	s.sizes = b.sizes
 	return s, first
 }
 
-func (b *system) save(c screenspy.Settings) error { return screenspy.Save(c) }
+// folderSizes — сколько занимают папки dirs. Считает в фоне: большая папка
+// не задерживает окно, до ответа — прошлое число или unknownSize.
+func (b *system) folderSizes(dirs [3]string) [3]int64 {
+	b.sizeMu.Lock()
+	defer b.sizeMu.Unlock()
+	if b.sizing == nil && (dirs != b.sizedOf || time.Now().After(b.sizeAt)) {
+		if dirs != b.sizedOf {
+			b.sizes, b.sizedOf = [3]int64{unknownSize, unknownSize, unknownSize}, dirs
+		}
+		done := make(chan struct{})
+		b.sizing = done
+		go func() {
+			start := time.Now()
+			var n [3]int64
+			for i, d := range dirs {
+				n[i] = screenspy.DirSize(d)
+			}
+			b.sizeMu.Lock()
+			defer b.sizeMu.Unlock()
+			b.sizes, b.sizing = n, nil
+			b.sizeAt = time.Now().Add(max(sizeEvery, sizePause*time.Since(start)))
+			close(done)
+		}()
+	}
+	if done := b.sizing; done != nil {
+		b.sizeMu.Unlock()
+		select {
+		case <-done:
+		case <-time.After(sizeWait):
+		}
+		b.sizeMu.Lock()
+	}
+	if dirs != b.sizedOf { // считаются ещё прежние папки
+		return [3]int64{unknownSize, unknownSize, unknownSize}
+	}
+	return b.sizes
+}
+
+// freeRAM — сколько памяти свободно (MemAvailable); неизвестно — 0.
+func freeRAM() int64 {
+	b, _ := os.ReadFile("/proc/meminfo")
+	for line := range strings.Lines(string(b)) {
+		var kb int64
+		if n, _ := fmt.Sscanf(line, "MemAvailable: %d kB", &kb); n == 1 {
+			return kb * 1024
+		}
+	}
+	return 0
+}
+
+func (b *system) save(change func(*screenspy.Settings) error) (screenspy.Settings, error) {
+	return screenspy.Update(change)
+}
 
 func (b *system) replaySwitch(output string, on bool) error { return replaySwitch(output, on) }
 
 // replayRestart — перезапустить работающие повторы, чтобы они взяли новые
 // параметры. Буфер при этом начинается заново.
 func (b *system) replayRestart(outputs []string) error {
+	args := []string{"try-restart"}
 	for _, o := range outputs {
-		if err := systemctl("try-restart", screenspy.ReplayUnit(o)); err != nil {
-			return err
-		}
+		args = append(args, screenspy.ReplayUnit(o))
 	}
-	return nil
+	return systemctl(args...)
 }
 
 func (b *system) recordStart(outs []string) error { return recordStartAll(outs) }
 func (b *system) recordStop(outs []string) error  { return recordStopAll(outs) }
 
-func (b *system) setKey(s *screenspy.Settings, a screenspy.Action, combo string) error {
-	return changeKey(s, a, combo)
-}
+func (b *system) setKey(a screenspy.Action, combo string) error { return keySet(string(a), combo) }

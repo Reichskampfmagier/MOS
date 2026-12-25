@@ -36,7 +36,10 @@ func shot(kind string) error {
 		if err != nil {
 			return err
 		}
-		return copyImage(path)
+		if err := copyImage(path); err != nil {
+			return fmt.Errorf("saved, but not copied: %w", err)
+		}
+		return nil
 	case "edit":
 		geom, ok, err := selectArea()
 		if !ok || err != nil {
@@ -44,11 +47,14 @@ func shot(kind string) error {
 		}
 		png, err := exec.Command("grim", "-g", geom, "-").Output()
 		if err != nil {
-			return fmt.Errorf("grim: %w", err)
+			return toolError("grim", err)
 		}
 		cmd := exec.Command("swappy", "-f", "-")
 		cmd.Stdin = bytes.NewReader(png)
-		return cmd.Run()
+		if err := cmd.Run(); err != nil {
+			return toolError("swappy", err)
+		}
+		return nil
 	case "full":
 		_, err := capture(s, "Full", "")
 		return err
@@ -57,32 +63,48 @@ func shot(kind string) error {
 }
 
 // selectArea — зона от slurp. Esc в slurp — не ошибка, а отмена: ok=false.
+// Отмену slurp называет сам, остальное (не установлен, нет экрана) — ошибка.
 func selectArea() (geom string, ok bool, err error) {
 	out, err := exec.Command("slurp").Output()
-	geom = strings.TrimSpace(string(out))
-	if err != nil || geom == "" {
-		return "", false, nil
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && bytes.Contains(exit.Stderr, []byte("selection cancelled")) {
+			return "", false, nil
+		}
+		return "", false, toolError("slurp", err)
 	}
-	return geom, true, nil
+	geom = strings.TrimSpace(string(out))
+	return geom, geom != "", nil
+}
+
+// toolError — программа tool не сработала: что она сказала сама, а если
+// ничего — чем кончилась.
+func toolError(tool string, err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if s := oneLine(string(exit.Stderr)); s != "" {
+			return fmt.Errorf("%s: %s", tool, s)
+		}
+	}
+	return fmt.Errorf("%s: %w", tool, err)
 }
 
 // capture — снимок зоны geom (пусто — все мониторы) в файл в папке
-// скриншотов; запоминается как последнее сохранённое.
+// скриншотов.
 func capture(s screenspy.Settings, prefix, geom string) (string, error) {
 	dir := s.ShotsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	now := time.Now()
-	path := shotFile(dir, prefix, now, exists)
+	path := shotFile(dir, prefix, time.Now(), exists)
 	args := []string{"-t", "png"}
 	if geom != "" {
 		args = append(args, "-g", geom)
 	}
-	if out, err := exec.Command("grim", append(args, path)...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("grim: %s", bytes.TrimSpace(out))
+	if _, err := exec.Command("grim", append(args, path)...).Output(); err != nil {
+		_ = os.Remove(path) // недописанный снимок
+		return "", toolError("grim", err)
 	}
-	_ = screenspy.SaveLast(screenspy.Saved{Kind: "screenshot", Path: path, Time: now})
 	return path, nil
 }
 
@@ -111,5 +133,8 @@ func copyImage(path string) error {
 	defer f.Close()
 	cmd := exec.Command("wl-copy", "--type", "image/png")
 	cmd.Stdin = f
-	return cmd.Run()
+	if err := cmd.Run(); err != nil { // его stderr не читаем: wl-copy остаётся работать и держал бы его
+		return toolError("wl-copy", err)
+	}
+	return nil
 }

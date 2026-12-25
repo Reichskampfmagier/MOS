@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -17,8 +19,9 @@ import (
 // fake — backend без системы: службы и мониторы — в памяти, вызовы
 // записываются.
 type fake struct {
-	snap  snapshot
-	calls []string
+	snap    snapshot
+	loadErr error
+	calls   []string
 }
 
 func newFake() *fake {
@@ -37,11 +40,21 @@ func newFake() *fake {
 	}}
 }
 
-func (f *fake) load() (snapshot, error) { return f.snap, nil }
-func (f *fake) save(c screenspy.Settings) error {
+// load — копия: как настоящее состояние, прочитанное не меняется следом.
+func (f *fake) load() (snapshot, error) {
+	s := f.snap
+	s.outputs = slices.Clone(s.outputs)
+	s.state = screenspy.State{Replay: maps.Clone(s.state.Replay), Record: maps.Clone(s.state.Record)}
+	return s, f.loadErr
+}
+func (f *fake) save(change func(*screenspy.Settings) error) (screenspy.Settings, error) {
+	c := f.snap.conf
+	if err := change(&c); err != nil {
+		return c, err
+	}
 	f.snap.conf = c
 	f.calls = append(f.calls, "save")
-	return nil
+	return c, nil
 }
 func (f *fake) replaySwitch(o string, on bool) error {
 	f.calls = append(f.calls, fmt.Sprintf("replay %s %v", o, on))
@@ -70,15 +83,14 @@ func (f *fake) recordStop(outs []string) error {
 	}
 	return nil
 }
-func (f *fake) setKey(s *screenspy.Settings, a screenspy.Action, combo string) error {
+func (f *fake) setKey(a screenspy.Action, combo string) error {
 	if combo == "" {
 		combo = screenspy.DefaultKeys[a]
 	}
-	if err := s.SetKey(a, combo); err != nil {
+	if err := f.snap.conf.SetKey(a, combo); err != nil {
 		return err
 	}
-	f.snap.conf = *s
-	f.calls = append(f.calls, "key "+string(a)+" "+s.Key(a))
+	f.calls = append(f.calls, "key "+string(a)+" "+f.snap.conf.Key(a))
 	return nil
 }
 
@@ -318,6 +330,181 @@ func TestSwayCombo(t *testing.T) {
 		if got != c.want || ok != c.ok {
 			t.Errorf("swayCombo(%v) = %q %v, want %q %v", c.msg, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+// Второй Enter подряд, стрелка и буква — не сочетание: ждём дальше.
+func TestCaptureRefusesBareKeys(t *testing.T) {
+	f := newFake()
+	m := keys(newModel(f), "enter", "enter", "down", "a", tea.KeyPressMsg{Code: tea.KeyTab})
+	if len(f.calls) != 0 || !m.capture {
+		t.Fatalf("capture %v calls %v", m.capture, f.calls)
+	}
+	if out := frame(m); !strings.Contains(out, "add ctrl, alt or win") {
+		t.Errorf("no reason shown:\n%s", out)
+	}
+	keys(m, tea.KeyPressMsg{Code: tea.KeyF5})
+	if f.snap.conf.Key(screenspy.AreaClip) != "F5" {
+		t.Errorf("F5 refused: %v", f.calls)
+	}
+}
+
+// refresh — окно перечитало состояние.
+func refresh(m model) model {
+	mm, _ := m.Update(m.load()())
+	return mm.(model)
+}
+
+// Монитор отключили, пока выбирают монитор записи: выбор — из того списка,
+// с которым правку открыли.
+func TestMonitorGoneWhileChoosing(t *testing.T) {
+	f := newFake()
+	m := keys(newModel(f), "2", "down", "enter", "left") // all
+	f.snap.outputs = f.snap.outputs[:1]
+	m = refresh(m)
+	if out := frame(m); !strings.Contains(out, "HDMI-A-2  all") && !strings.Contains(out, "HDMI-A-2   all") {
+		t.Errorf("options changed under the choice:\n%s", out)
+	}
+	keys(m, "enter")
+	if got := f.snap.conf.Record.Output; got != screenspy.AllOutputs {
+		t.Fatalf("output = %q", got)
+	}
+}
+
+// Подключили монитор — курсор остаётся на своей строке.
+func TestCursorKeepsRow(t *testing.T) {
+	f := newFake()
+	f.snap.outputs = f.snap.outputs[1:]
+	m := keys(newModel(f), "3")
+	f.snap.outputs = newFake().snap.outputs
+	m = refresh(m)
+	if r, _ := m.row(); r.output != "HDMI-A-2" {
+		t.Errorf("cursor on %q", r.output)
+	}
+}
+
+// Ошибка видна целиком, одной-двумя строками, без управляющих знаков; ошибка
+// чтения пропадает сама, когда читать снова можно.
+func TestErrorShown(t *testing.T) {
+	f := newFake()
+	f.loadErr = errors.New("open /home/user/.config/magicos/screenspy.json:\npermission denied\x1b[31m " + strings.Repeat("x", 200))
+	m := newModel(f)
+	m.width = 80
+	out := frame(m)
+	if !strings.Contains(out, "! open /home/user") || !strings.Contains(out, "denied?[31m") {
+		t.Errorf("error lost:\n%s", out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if ansi.StringWidth(l) > blockW {
+			t.Errorf("too wide: %q", l)
+		}
+	}
+	f.loadErr = nil
+	if out := frame(refresh(m)); strings.Contains(out, "denied") {
+		t.Errorf("error stays:\n%s", out)
+	}
+}
+
+// Терминал на 24 строки: кадр влезает целиком.
+func TestFitsSmallTerminal(t *testing.T) {
+	mm, _ := newModel(newFake()).Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for _, tab := range []string{"1", "2", "3"} {
+		if n := strings.Count(frame(keys(mm.(model), tab)), "\n") + 1; n > 24 {
+			t.Errorf("tab %s: %d lines", tab, n)
+		}
+	}
+}
+
+// Папка: вставка, пробелы по краям; относительный путь не принимается.
+func TestFolderPasteAndCheck(t *testing.T) {
+	f := newFake()
+	m := keys(newModel(f), "down", "down", "down", "enter", tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModCtrl})
+	paste := func(s string) {
+		mm, _ := m.Update(tea.PasteMsg{Content: s})
+		m = mm.(model)
+	}
+	paste("Videos/x")
+	m = keys(m, "enter")
+	if m.text == nil || m.err == "" || f.snap.conf.Shots.Folder != "/pics" {
+		t.Fatalf("relative path accepted: %q", f.snap.conf.Shots.Folder)
+	}
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModCtrl})
+	paste(" ~/shots \n")
+	keys(m, "enter")
+	if got := f.snap.conf.Shots.Folder; got != "~/shots" {
+		t.Errorf("folder = %q", got)
+	}
+}
+
+// Запись упала или дописывается — это видно; дописывается — F не спрашивает.
+func TestRecordStates(t *testing.T) {
+	f := newFake()
+	f.snap.state.Record["DP-1"] = screenspy.Unit{Output: "DP-1", Active: "failed", Status: "no space left"}
+	if out := frame(newModel(f)); !strings.Contains(out, "! DP-1 failed · no space left") {
+		t.Errorf("failure hidden:\n%s", out)
+	}
+	f.snap.state.Record["DP-1"] = screenspy.Unit{Output: "DP-1", Active: "deactivating"}
+	m := keys(newModel(f), "2", "f")
+	if out := frame(m); m.ask != "" || !strings.Contains(out, "◌ saving DP-1…") {
+		t.Errorf("ask %q:\n%s", m.ask, out)
+	}
+}
+
+// Запись кончилась сама, пока стоял вопрос «stop and save?»: Enter не
+// начинает новую.
+func TestAskOutdated(t *testing.T) {
+	f := newFake()
+	f.snap.state.Record["DP-1"] = screenspy.Unit{Output: "DP-1", Active: "active"}
+	m := keys(newModel(f), "2", "f")
+	delete(f.snap.state.Record, "DP-1")
+	keys(refresh(m), "enter")
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+// Долгое действие не держит окно; второе в это время не начинается; выход
+// ждёт, пока повторы переключатся; прочитанное посреди действия — старое.
+func TestSlowReplay(t *testing.T) {
+	f := newFake()
+	m := keys(newModel(f), "3")
+	stale := m.load()
+	mm, cmd := m.Update(press("enter")) // HDMI-A-1 on
+	m = mm.(model)
+	if len(f.calls) != 0 || cmd == nil || !strings.Contains(frame(m), "◌ starting…") {
+		t.Fatalf("calls %v:\n%s", f.calls, frame(m))
+	}
+	mm, _ = m.Update(press("enter"))
+	if m = mm.(model); m.err == "" || len(f.calls) != 0 {
+		t.Fatalf("second action started: %v", f.calls)
+	}
+	mm, _ = m.Update(press("q"))
+	if m = mm.(model); m.quit {
+		t.Fatal("quit in the middle")
+	}
+	old := stale()
+	mm, _ = m.Update(runCmd(cmd))
+	m = mm.(model)
+	if !m.quit || !m.snap.state.Replay["HDMI-A-1"].Enabled {
+		t.Fatalf("quit %v state %v", m.quit, m.snap.state.Replay)
+	}
+	mm, _ = m.Update(old)
+	if !mm.(model).snap.state.Replay["HDMI-A-1"].Enabled {
+		t.Error("stale state shown")
+	}
+}
+
+// Правка повтора предупреждает, что буфер начнётся заново, а слишком большой
+// буфер — что не хватит памяти.
+func TestReplayWarnings(t *testing.T) {
+	f := newFake()
+	f.snap.ram = 4e9
+	m := keys(newModel(f), "3", "down", "down", "down", "enter")
+	if out := frame(m); !strings.Contains(out, "restarts the buffer") || strings.Contains(out, "over half") {
+		t.Errorf("frame:\n%s", out)
+	}
+	if out := frame(keys(m, "3", "0")); !strings.Contains(out, "over half of free RAM") {
+		t.Errorf("no RAM warning:\n%s", out)
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 // Окно — строчное, без рамки, как intrusive. Сверху — заголовок с
 // мониторами (серыми, как устройство в wifi) и сводка: повтор, запись,
 // место. Под линией с вкладками — настройки вкладки; у записи и повтора
-// над параметрами — оценка места. Внизу — подсказки и отступ (theme.BottomGap):
+// над параметрами — оценка места. Внизу — подсказки и отступ (theme.GapIn):
 //
 //	  screenspy · HDMI-A-1 · HDMI-A-2
 //	  instant replay:     ● HDMI-A-2 · 01m 00s
@@ -24,7 +24,7 @@ import (
 //	  storage:            12.3 GB on disk · replay 160 MB in RAM
 //	─ ¹screenshots ─ ²recording ─ ³instant replay ─────────────────────────
 //	› area → clipboard     Print             file + clipboard
-//	  area → editor        Ctrl+Print        swappy
+//	  area → editor        Ctrl+Print        swappy, saves to its own folder
 //	  full screen          Shift+Print       all monitors
 //	  ───────────────────────────────────────────────────────────────────
 //	  folder               ~/Pictures/Screenshots  default · 1.2 GB
@@ -61,6 +61,8 @@ import (
 //	  ───────────────────────────────────────────────────────────────────
 //	  save key             Mod4+Print        all replays
 //	  ↑↓ select · enter on/off · ←→ 1-3 tabs · q quit
+//
+// Ошибка — строкой (или двумя) над подсказками.
 const (
 	blockW  = 77 // ширина окна
 	valCol  = 22 // начало значений: по самой длинной подписи
@@ -71,7 +73,7 @@ const (
 // keyTails — тусклая подпись справа от клавиши: что делает действие.
 var keyTails = map[screenspy.Action]string{
 	screenspy.AreaClip:   "file + clipboard",
-	screenspy.AreaEdit:   "swappy",
+	screenspy.AreaEdit:   "swappy, saves to its own folder",
 	screenspy.Full:       "all monitors",
 	screenspy.RecordOne:  "the focused monitor",
 	screenspy.RecordAll:  "every monitor",
@@ -99,28 +101,27 @@ func render(m model) string {
 		title += label.Render(" · " + o.Name)
 	}
 	add(title)
-	add(reading("instant replay:", replayValue(st, m.snap)))
+	add(reading("instant replay:", replayValue(st, m)))
 	add(reading("recording:", recordValue(st, m)))
 	add(reading("storage:", storageValue(st, m.snap)))
 
-	// Линия с вкладками; справа — что правится или ошибка.
+	// Линия с вкладками; справа — что правится.
 	tabs := make([]theme.Tab, nTabs)
 	for t := range nTabs {
 		tabs[t] = theme.Tab{Key: theme.Superscript(int(t) + 1), Name: tabNames[t]}
 	}
-	if rec, _ := m.snap.recording(); len(rec) > 0 {
+	if m.recording() {
 		tabs[tabRecord].State = theme.Active
+	} else if name, _ := recordFailed(m.snap); name != "" {
+		tabs[tabRecord].State = theme.Error
 	}
-	if failed(m.snap) != "" {
+	if replayFailed(m.snap) != "" {
 		tabs[tabReplay].State = theme.Error
 	}
 	sep := st.Tabs(tabs, int(m.tab), w)
 	note := ""
 	if m.field != nil {
 		note = label.Render(" " + m.field.cur().name + " ")
-	}
-	if m.err != "" {
-		note = fg(st.Color(theme.Error)).Render(" " + theme.GlyphError + " " + m.err + " ")
 	}
 	if note != "" {
 		sep = st.Tabs(tabs, int(m.tab), max(w-lipgloss.Width(note)-1, 0)) + note + st.FrameLine(1)
@@ -150,12 +151,37 @@ func render(m model) string {
 		}
 	}
 
+	for i, r := range errorRows(m, w-labelIn-2) {
+		mark := "  "
+		if i == 0 {
+			mark = theme.GlyphError + " "
+		}
+		add(strings.Repeat(" ", labelIn) + fg(st.Color(theme.Error)).Render(mark+r))
+	}
+
 	h := hintLine(st, hints)
 	if !fits {
 		h = label.Render(bar)
 	}
 	add(strings.Repeat(" ", labelIn) + h)
-	return strings.Join(out, "\n") + theme.Gap()
+	return strings.Join(out, "\n") + theme.GapIn(m.height, len(out))
+}
+
+// errorRows — ошибка (действия, а нет её — чтения состояния) строками не шире
+// w, не больше двух: причина обычно в конце. Чужой текст — через theme.Safe.
+func errorRows(m model, w int) []string {
+	text := m.err
+	if text == "" {
+		text = m.bad
+	}
+	if text == "" || w <= 0 {
+		return nil
+	}
+	rows := strings.Split(ansi.Wrap(theme.Safe(oneLine(text)), w, "/"), "\n")
+	if len(rows) > 2 {
+		rows = []string{rows[0], ansi.Truncate(rows[1]+" "+rows[2], w-1, "") + "…"}
+	}
+	return rows
 }
 
 // pad дополняет r пробелами (или обрезает) до ширины n.
@@ -168,6 +194,8 @@ func pad(r string, n int) string {
 func human(n int64) string {
 	const k = 1000
 	switch {
+	case n < 0:
+		return "…" // ещё считается (unknownSize)
 	case n < k:
 		return fmt.Sprintf("%d B", n)
 	case n < k*k:
@@ -178,33 +206,54 @@ func human(n int64) string {
 	return fmt.Sprintf("%.1f GB", float64(n)/(k*k*k))
 }
 
-// failed — мониторы, чей повтор включён, но служба упала; "" — таких нет.
-func failed(s snapshot) string {
+// replayFailed — мониторы, чей повтор включён, но служба упала; "" — таких нет.
+func replayFailed(s snapshot) string {
 	var outs []string
 	for _, o := range s.replayOutputs() {
-		if u := s.state.Replay[o]; u.Enabled && u.Active == "failed" {
+		if u := s.state.Replay[o]; u.Enabled && u.Failed() {
 			outs = append(outs, o)
 		}
 	}
 	return strings.Join(outs, ", ")
 }
 
-// replayValue — повтор в сводке: какие мониторы пишутся и сколько секунд
-// (зелёным), упавшие — коралловым, выключен — серым.
-func replayValue(st theme.Styles, s snapshot) string {
-	dim := lipgloss.NewStyle().Foreground(st.Gray[1])
-	if f := failed(s); f != "" {
-		return lipgloss.NewStyle().Foreground(st.Color(theme.Error)).Render(theme.GlyphError + " " + f + " failed")
-	}
-	var running []string
-	for _, o := range s.replayOutputs() {
-		if s.state.Replay[o].Running() {
-			running = append(running, o)
+// recordFailed — мониторы, чья последняя запись упала, и почему; "" — таких
+// нет. Помнит это systemd, пока не начнут новую запись.
+func recordFailed(s snapshot) (outs, why string) {
+	failed := recordsIn(s.state, screenspy.Unit.Failed)
+	for _, o := range failed {
+		if why == "" {
+			why = theme.Safe(s.state.Record[o].Status)
 		}
 	}
+	return strings.Join(failed, ", "), why
+}
+
+// busyValue — долгое действие в сводке.
+func busyValue(st theme.Styles, label string) string {
+	return lipgloss.NewStyle().Foreground(st.Color(theme.Progress)).Render(theme.GlyphProgress + " " + label)
+}
+
+// replayValue — повтор в сводке: какие мониторы пишутся и сколько секунд
+// (зелёным), упавшие — коралловым, выключен — серым.
+func replayValue(st theme.Styles, m model) string {
+	s := m.snap
+	dim := lipgloss.NewStyle().Foreground(st.Gray[1])
+	if m.busy != "" && m.busyTab == tabReplay {
+		return busyValue(st, m.busy)
+	}
+	if f := replayFailed(s); f != "" {
+		return lipgloss.NewStyle().Foreground(st.Color(theme.Error)).Render(theme.GlyphError + " " + f + " failed")
+	}
+	running := s.running()
 	if len(running) == 0 {
 		v := st.Glyph(theme.Inactive) + dim.Render(" off")
-		if s.replayOn() {
+		if on := s.replayEnabled(); len(on) > 0 {
+			for _, o := range on {
+				if s.state.Replay[o].Status == screenspy.StatusWaiting {
+					return st.Glyph(theme.Inactive) + dim.Render(" "+screenspy.StatusWaiting+" "+o)
+				}
+			}
 			v += dim.Render(" · enabled, starts with sway")
 		}
 		return v
@@ -215,18 +264,33 @@ func replayValue(st theme.Styles, s snapshot) string {
 }
 
 // recordValue — запись в сводке: идёт — мониторы и время, мигает до тёмного
-// (идёт то, что внимания не требует); запускается или останавливается —
-// оранжевым; нет — серое «idle».
+// (идёт то, что внимания не требует); запускается, останавливается или
+// дописывается — оранжевым; прошлая упала — коралловым; нет — серое «idle».
 func recordValue(st theme.Styles, m model) string {
-	if m.busy != "" {
-		return lipgloss.NewStyle().Foreground(st.Color(theme.Progress)).Render(theme.GlyphProgress + " " + m.busy)
+	if m.busy != "" && m.busyTab == tabRecord {
+		return busyValue(st, m.busy)
 	}
+	dim := lipgloss.NewStyle().Foreground(st.Gray[1])
 	rec, since := m.snap.recording()
-	if len(rec) == 0 {
-		return st.Glyph(theme.Inactive) + lipgloss.NewStyle().Foreground(st.Gray[1]).Render(" idle")
+	if len(rec) > 0 {
+		c := st.SlowBlink(m.now, st.Color(theme.Active))
+		v := lipgloss.NewStyle().Foreground(c).Render(theme.GlyphActive + " " + strings.Join(rec, " · ") + " " + elapsed(since, m.now))
+		if m.snap.state.Record[rec[0]].Status == screenspy.StatusCPU {
+			v += dim.Render(" · " + screenspy.StatusCPU)
+		}
+		return v
 	}
-	c := st.SlowBlink(m.now, st.Color(theme.Active))
-	return lipgloss.NewStyle().Foreground(c).Render(theme.GlyphActive + " " + strings.Join(rec, " · ") + " " + elapsed(since, m.now))
+	if saving := stopping(m.snap.state); len(saving) > 0 {
+		return busyValue(st, "saving "+strings.Join(saving, " · ")+"…")
+	}
+	if outs, why := recordFailed(m.snap); outs != "" {
+		v := lipgloss.NewStyle().Foreground(st.Color(theme.Error)).Render(theme.GlyphError + " " + outs + " failed")
+		if why != "" {
+			v += dim.Render(" · " + why)
+		}
+		return v
+	}
+	return st.Glyph(theme.Inactive) + dim.Render(" idle")
 }
 
 // storageValue — сколько места занимают все папки screenspy на диске и
@@ -236,6 +300,10 @@ func storageValue(st theme.Styles, s snapshot) string {
 	dim := lipgloss.NewStyle().Foreground(st.Gray[1])
 	var disk int64
 	for _, n := range s.sizes {
+		if n < 0 {
+			disk = unknownSize
+			break
+		}
 		disk += n
 	}
 	v := val.Render(human(disk)) + dim.Render(" on disk · ")
@@ -246,11 +314,15 @@ func storageValue(st theme.Styles, s snapshot) string {
 }
 
 // estimate — оценка над настройками вкладки: у записи — сколько займёт час
-// на диске, у повтора — сколько памяти займёт буфер.
+// на диске, у повтора — сколько памяти займёт буфер (и предупреждение, если
+// это больше половины свободной). Пока правят — для новых значений.
 func estimate(st theme.Styles, m model) string {
 	val := lipgloss.NewStyle().Foreground(st.Gray[2])
 	dim := lipgloss.NewStyle().Foreground(st.Gray[0])
 	c := m.snap.conf
+	if m.field != nil {
+		_ = m.field.apply(&c) // негодное значение — оценка прежняя
+	}
 	switch m.tab {
 	case tabRecord:
 		one := screenspy.HourBytes(c.Record.Bitrate, false)
@@ -262,12 +334,16 @@ func estimate(st theme.Styles, m model) string {
 	case tabReplay:
 		one := screenspy.ReplayBytes(c.Replay.Seconds, c.Replay.Bitrate, false)
 		v := dim.Render("in RAM ≈ ") + val.Render(human(one)) + dim.Render(" per monitor")
+		total := one
 		if n := len(m.snap.replayEnabled()); n > 0 {
-			total := one * int64(n)
+			total = one * int64(n)
 			if m.snap.soundOutput() != "" {
 				total += screenspy.ReplaySoundBytes(c.Replay.Seconds)
 			}
 			v += dim.Render(fmt.Sprintf(" · %s for %d now", human(total), n))
+		}
+		if m.snap.ram > 0 && total > m.snap.ram/2 {
+			v += lipgloss.NewStyle().Foreground(st.Notice).Render(" · over half of free RAM")
 		}
 		return v
 	}
@@ -332,6 +408,14 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 		}
 		return dim.Render(cl.pre) + s.Render(fmt.Sprintf("%0*d", cl.digits, v[i])) + dim.Render(cl.post)
 	}
+	restarts := "" // правка сотрёт накопленный повтор: предупредить заранее
+	if selected && len(m.restarts(r)) > 0 {
+		restarts = " · restarts the buffer"
+	}
+	cells := layout(r, m.snap)
+	if f != nil {
+		cells = f.cells // список мониторов мог смениться, а правят прежний
+	}
 	ask := ""
 	if selected && m.ask != "" {
 		ask = " " + st.Chip(askColor(m.ask), m.ask)
@@ -364,10 +448,10 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 			if folderValue(r, c) == "" {
 				tail = "  default · "
 			}
-			line += dim.Render(tail) + bg.Foreground(st.Gray[2]).Render(human(m.snap.sizes[r.tab.kind()]))
+			line += dim.Render(tail) + bg.Foreground(st.Gray[2]).Render(human(m.snap.sizes[r.tab.kind()])) + dim.Render(restarts)
 		}
 	case rClean:
-		line += toggle(st, bg, v[0] == 1, blink(0)) + num(1, layout(r, m.snap)[1])
+		line += toggle(st, bg, v[0] == 1, blink(0)) + num(1, cells[1])
 	case rRecord:
 		rec, since := m.snap.recording()
 		act := "start"
@@ -376,7 +460,7 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 		}
 		line += val.Render(pad(act, keyW)) + ask
 		switch {
-		case m.busy != "":
+		case m.busy != "" && m.busyTab == tabRecord:
 			line += bg.Foreground(st.Color(theme.Progress)).Render(" " + theme.GlyphProgress + " " + m.busy)
 		case len(rec) > 0:
 			line += bg.Foreground(st.SlowBlink(m.now, st.Color(theme.Active))).Render(
@@ -387,9 +471,13 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 	case rRecAudio:
 		line += toggle(st, bg, c.Record.Audio, false) + dim.Render("   on the first monitor by number")
 	case rSound:
-		line += toggle(st, bg, c.Replay.Sound, false) + dim.Render("   on the first monitor by number")
+		tail := "   on the first monitor by number"
+		if selected && len(m.snap.running()) > 0 {
+			tail = "   restarts the buffer"
+		}
+		line += toggle(st, bg, c.Replay.Sound, false) + dim.Render(tail)
 	case rRecOutput:
-		for i, o := range recOptions(m.snap) {
+		for i, o := range cells[0].options {
 			if i > 0 {
 				line += bg.Render(" ")
 			}
@@ -407,20 +495,26 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 			connected = connected || o.Name == r.output
 		}
 		switch {
-		case u.Enabled && u.Active == "failed":
+		case u.Enabled && u.Failed():
 			line += bg.Foreground(st.Color(theme.Error)).Render("   " + theme.GlyphError + " failed")
+			if u.Status != "" {
+				line += dim.Render(" · " + theme.Safe(u.Status))
+			}
 		case !connected:
 			line += dim.Render("   disconnected")
 		case u.Enabled && !u.Running():
 			line += dim.Render("   not running")
+		case u.Running() && u.Status == screenspy.StatusCPU:
+			line += dim.Render("   " + screenspy.StatusCPU)
 		}
 		if m.snap.soundOutput() == r.output {
 			line += bg.Foreground(st.Color(theme.Active)).Render("   sound")
 		}
 	default: // числа
-		for i, cl := range layout(r, m.snap) {
+		for i, cl := range cells {
 			line += num(i, cl)
 		}
+		line += dim.Render(restarts)
 	}
 	return line + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(line), 0)))
 }

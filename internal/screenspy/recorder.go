@@ -13,7 +13,7 @@ import (
 const Recorder = "gpu-screen-recorder"
 
 // SavedHook — скрипт, который gpu-screen-recorder запускает после
-// сохранения (-sc): получает путь файла и тип («replay», «regular») и
+// сохранения повтора (-sc): получает путь файла и тип («replay», «regular») и
 // передаёт их screenspy saved. -sc принимает только путь без аргументов,
 // поэтому это отдельный файл, а не сам screenspy.
 const SavedHook = "/usr/lib/magicos/screenspy-saved"
@@ -58,12 +58,13 @@ func ReplayOutDir(s Settings, output string) string {
 	return filepath.Join(s.ReplayDir(), output)
 }
 
-// RecordArgs — аргументы для обычной записи монитора в файл; по SIGINT
+// RecordArgs — аргументы для обычной записи монитора в файл file; по SIGINT
 // gpu-screen-recorder дописывает файл и выходит. audio — у этого монитора
-// звук (он первый из записываемых).
-func RecordArgs(s Settings, output, hook string, audio bool, now time.Time) []string {
-	a := common(output, s.Record.FPS, s.Record.Bitrate, audio, hook)
-	return append(a, "-o", RecordFile(s, output, now))
+// звук (он первый из записываемых). Скрипта после сохранения нет: когда
+// рекордер вышел, служба кончается и скрипт мог бы не успеть, поэтому о файле
+// сообщает сам screenspy run.
+func RecordArgs(s Settings, output, file string, audio bool) []string {
+	return append(common(output, s.Record.FPS, s.Record.Bitrate, audio, ""), "-o", file)
 }
 
 // RecordFile — файл записи: дата, время и монитор.

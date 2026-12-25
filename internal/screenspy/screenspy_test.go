@@ -26,7 +26,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	in.Replay.Sound = true
 	in.Replay.Clean = Clean{Off: true, Days: 7}
 	in.Keys = map[Action]string{RecordOne: "Mod4+Shift+r"}
-	if err := save(path, in); err != nil {
+	if _, err := update(path, func(s *Settings) error { *s = in; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	out, err := load(path)
@@ -72,7 +72,7 @@ func TestRecordArgs(t *testing.T) {
 	s := Defaults()
 	s.Record.Folder = "/r"
 	now := time.Date(2026, 12, 6, 14, 3, 9, 0, time.Local)
-	a := RecordArgs(s, "DP-1", "", false, now)
+	a := RecordArgs(s, "DP-1", RecordFile(s, "DP-1", now), false)
 	if got := a[len(a)-1]; got != "/r/2026-12-06_14-03-09_DP-1.mp4" {
 		t.Errorf("file = %q", got)
 	}
@@ -101,7 +101,7 @@ func TestKeysConf(t *testing.T) {
 	s := Defaults()
 	s.Keys = map[Action]string{ReplaySave: "Mod4+Shift+Print", AreaClip: "Print"}
 	c := KeysConf(s)
-	want := "unbindsym --to-code Mod4+Print\nbindsym --to-code --no-warn Mod4+Shift+Print exec /usr/bin/screenspy save\n"
+	want := "unbindsym --to-code Mod4+Print\nbindsym --to-code --no-warn --no-repeat Mod4+Shift+Print exec /usr/bin/screenspy save\n"
 	if !strings.HasSuffix(c, want) {
 		t.Errorf("conf =\n%s", c)
 	}
@@ -114,12 +114,17 @@ func TestNormalizeKey(t *testing.T) {
 		"super+shift+S":    "Mod4+Shift+s",
 		" win + F12 ":      "Mod4+F12",
 		"control+mod1+r":   "Ctrl+Alt+r",
+		"Shift+f5":         "Shift+f5",
+		"XF86Launch1":      "XF86Launch1",
+		"Ctrl+Return":      "Ctrl+Return",
 	} {
 		if got, err := NormalizeKey(in); err != nil || got != want {
 			t.Errorf("NormalizeKey(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "+", "Ctrl+", "Shift", "Hyper+a", "Ctrl+Ctrl+a", "a b", "Ctrl+a;exec x"} {
+	for _, bad := range []string{"", "+", "Ctrl+", "Shift", "Hyper+a", "Ctrl+Ctrl+a", "a b", "Ctrl+a;exec x",
+		// Без Ctrl, Alt и Win sway отобрал бы эти клавиши у всех программ.
+		"Return", "Escape", "BackSpace", "Tab", "Down", "space", "a", "Shift+a", "Shift+Return", "1", "F99"} {
 		if got, err := NormalizeKey(bad); err == nil {
 			t.Errorf("NormalizeKey(%q) = %q, want error", bad, got)
 		}
@@ -242,5 +247,122 @@ func TestOutputsByNumber(t *testing.T) {
 	}
 	if got := strings.Join(names, " "); got != "DP-9 DP-10 HDMI-A-1 HDMI-A-2" {
 		t.Errorf("order = %q", got)
+	}
+}
+
+// Негодная клавиша, записанная прошлой версией, не действует.
+func TestStoredBareKeyDropped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ConfFile)
+	if err := os.WriteFile(path, []byte(`{"keys":{"area":"Return","full":"mod4+S"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := load(path)
+	if err != nil || s.Key(AreaClip) != "Print" || s.Key(Full) != "Mod4+s" {
+		t.Fatalf("keys %v, %v", s.Keys, err)
+	}
+	if c := KeysConf(s); strings.Contains(c, "Return") {
+		t.Errorf("conf:\n%s", c)
+	}
+}
+
+func TestBoundKeys(t *testing.T) {
+	s := Defaults()
+	s.Keys = map[Action]string{AreaClip: "Mod4+a", Full: "F12"}
+	conf := KeysConf(s) + "bindsym --to-code --no-warn Return exec /usr/bin/screenspy save\n"
+	if got := BoundKeys(conf); !slices.Equal(got, []string{"Mod4+a", "F12", "Return"}) {
+		t.Errorf("bound = %q", got)
+	}
+}
+
+// Испорченный файл не перезаписывается; пустой — настройки по умолчанию.
+func TestUpdateKeepsBroken(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	path := filepath.Join(t.TempDir(), ConfFile)
+	set := func(s *Settings) error { s.Record.Audio = true; return nil }
+	broken := `{"replay":{"seconds":90},}`
+	os.WriteFile(path, []byte(broken), 0o644)
+	if _, err := update(path, set); err == nil {
+		t.Error("broken file accepted")
+	}
+	if b, _ := os.ReadFile(path); string(b) != broken {
+		t.Errorf("file changed: %s", b)
+	}
+	os.WriteFile(path, nil, 0o644)
+	if s, err := update(path, set); err != nil || !s.Record.Audio || s.Record.FPS != 60 {
+		t.Errorf("empty file: %+v, %v", s.Record, err)
+	}
+}
+
+func TestFolders(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	for in, want := range map[string]string{
+		"~/Clips/": "/home/u/Clips", "~": "/home/u", " /v/x/ ": "/v/x", "Videos/x": "/home/u/Videos/x",
+	} {
+		if got := folder(in, "VIDEOS", "x"); got != want {
+			t.Errorf("folder(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, ok := range []string{"", " ~/a ", "/b", "~"} {
+		if got, err := CleanFolder(ok); err != nil || got != strings.TrimSpace(ok) {
+			t.Errorf("CleanFolder(%q) = %q, %v", ok, got, err)
+		}
+	}
+	for _, bad := range []string{"Videos/x", "$HOME/x", "~bob/x", "./x"} {
+		if _, err := CleanFolder(bad); err == nil {
+			t.Errorf("CleanFolder(%q) accepted", bad)
+		}
+	}
+}
+
+// Папка-ссылка чистится и считается; переименованная запись — уже не наша.
+func TestCleanThroughLink(t *testing.T) {
+	disk, now := t.TempDir(), time.Now()
+	old := now.AddDate(0, 0, -40)
+	for _, n := range []string{"2026-01-01_10-00-00_DP-1.mp4", "2026-01-01_10-00-00_DP-1_birthday.mp4",
+		"2026-01-01_10-00-00_wedding.mp4", "2026-01-01_10-00-00_eDP-1.mp4"} {
+		p := filepath.Join(disk, n)
+		os.WriteFile(p, []byte("x"), 0o644)
+		os.Chtimes(p, old, old)
+	}
+	link := filepath.Join(t.TempDir(), "rec")
+	if err := os.Symlink(disk, link); err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(disk)
+	want := []string{filepath.Join(real, "2026-01-01_10-00-00_DP-1.mp4"), filepath.Join(real, "2026-01-01_10-00-00_eDP-1.mp4")}
+	for _, dir := range []string{link, link + "/", disk + "/"} {
+		if got := Old(KindRecord, dir, 30, now); !slices.Equal(got, want) {
+			t.Errorf("Old(%q) = %q", dir, got)
+		}
+		if n := DirSize(dir); n != 4 {
+			t.Errorf("DirSize(%q) = %d", dir, n)
+		}
+	}
+}
+
+func TestUserDirAskedOnce(t *testing.T) {
+	bin, home := t.TempDir(), t.TempDir()
+	log := filepath.Join(bin, "log")
+	os.WriteFile(filepath.Join(bin, "xdg-user-dir"), []byte("#!/bin/sh\necho x >> "+log+"\necho /media/v\n"), 0o755)
+	t.Setenv("PATH", bin+":/usr/bin")
+	t.Setenv("HOME", home)
+	for range 5 {
+		if got := Defaults().RecordDir(); got != "/media/v/Recordings" {
+			t.Fatalf("dir = %q", got)
+		}
+	}
+	if b, _ := os.ReadFile(log); strings.Count(string(b), "x") != 1 {
+		t.Errorf("asked %d times", strings.Count(string(b), "x"))
+	}
+}
+
+func TestReason(t *testing.T) {
+	for _, c := range [][3]string{
+		{"no space left", "exit-code", ": no space left"}, {"", "exit-code", ""}, {StatusCPU, "exit-code", ""},
+		{StatusCPU, "timeout", ": did not finish in time"}, {"", "oom-kill", ": out of memory"},
+	} {
+		if got := reason(c[0], c[1]); got != c[2] {
+			t.Errorf("reason(%q, %q) = %q", c[0], c[1], got)
+		}
 	}
 }
