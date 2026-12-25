@@ -423,7 +423,7 @@ func TestNvimMarks(t *testing.T) {
 				return false
 			}
 			c, ok := cellAt(m.scr, row, DemoWord)
-			return ok && m.scr.attrs[c.hl].bg == hexInt(m.st.Tint[theme.Active])
+			return ok && m.scr.attrs[c.hl].bg == hexInt(theme.NewPalette(m.st.PageBg).Tint[theme.Active])
 		}
 	}
 	lv.pump("метка и подсветка на второй строке", marked(1))

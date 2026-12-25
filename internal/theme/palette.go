@@ -66,6 +66,11 @@ const (
 	IconDarkAmount  = 0.78
 	IconLightAmount = 0.5
 
+	// PageAmount — лист под текстом заметки (PageBg): доля самого яркого
+	// серого на фоне терминала. Чуть светлее фона: светлый текст на чистом
+	// чёрном режет глаз.
+	PageAmount = 0.08
+
 	// MeterOffAmount — яркость пустой части шкалы (MeterOff): доля самого
 	// яркого серого на фоне терминала.
 	MeterOffAmount = 0.10
@@ -191,6 +196,10 @@ type Palette struct {
 	// (MeterOffAmount).
 	MeterOff color.Color
 
+	// PageBg — лист под текстом для долгого чтения (редактор lagezentrum):
+	// чуть светлее фона терминала (PageAmount). Оттенок пробный.
+	PageBg color.Color
+
 	// Bg — фон терминала (настоящий или запасной).
 	Bg color.Color
 }
@@ -248,6 +257,7 @@ func NewPalette(bg color.Color) Palette {
 	p.Bg = bg
 	p.Map = newMapColors(p) // от фона: Bg уже есть
 	p.Night = Mix(bg, p.Busy, NightAmount)
+	p.PageBg = Mix(bg, p.Gray[3], PageAmount)
 	p.MeterOff = Mix(bg, p.Gray[3], MeterOffAmount)
 	p.Day = Mix(bg, c("#E8DCA8"), DayAmount) // бледный солнечный (пробный)
 	for st := range nStates {

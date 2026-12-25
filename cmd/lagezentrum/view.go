@@ -312,21 +312,22 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = m.graphRows(st, l) // graph.go
 	} else if m.scr != nil && (m.file != "" || l.two) {
 		rows = make([]string, l.h)
+		page := st.PageBg // лист под текстом: колонка и края по бокам
 		x := l.editX
 		for k := range 1 + btoi(l.two) { // у двойной вкладки две колонки
 			p := l.on(k)
-			text := m.scr.part(p).rows(p.textW, l.h)
+			text := m.scr.part(p).rows(p.textW, l.h, page)
 			m.drawHeads(p, text) // крупные заголовки (heads.go)
-			left := strings.Repeat(" ", p.textX-x)
+			left := pageSide(p.textX-x, true, page)
 			if k == 1 {
-				left = strings.Repeat(" ", l.sep-x) + joint(st, "│") + strings.Repeat(" ", p.textX-l.sep-1)
+				left = pageSide(l.sep-x, false, page) + joint(st, "│") + pageSide(p.textX-l.sep-1, true, page)
 			}
 			for i := range rows {
 				rows[i] += left + text[i]
 			}
 			x = p.textX + p.textW
 		}
-		right := strings.Repeat(" ", l.editX+l.editW-x)
+		right := pageSide(l.editX+l.editW-x, false, page)
 		for i := range rows {
 			rows[i] += right
 		}

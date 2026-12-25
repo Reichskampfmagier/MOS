@@ -252,7 +252,7 @@ func (m model) headsOn(l layout) []bigHead {
 // busyBg — фоны выделения и поиска (hlGroups).
 func (m model) busyBg() map[int]bool {
 	out := map[int]bool{}
-	for _, c := range []color.Color{m.st.ListSelBg, m.st.SelBg} {
+	for _, c := range []color.Color{selBg(m.st), m.st.SelBg} {
 		r, g, b, _ := c.RGBA()
 		out[int(r>>8)<<16|int(g>>8)<<8|int(b>>8)] = true
 	}
@@ -390,13 +390,13 @@ func drawHead(chars []headChar, scale float64, cols, cw, ch int, fg color.Color)
 func (m model) drawHeads(l layout, rows []string) {
 	for _, b := range m.headsOn(l) {
 		for i := range b.rows {
-			rows[b.row+i] = strings.Repeat(" ", l.textW)
+			rows[b.row+i] = pageGap(l.textW, m.st.PageBg)
 		}
 		for i, x := range b.lines {
 			cols := headCols(b.chars[x[0]:x[1]], b.level)
 			id := m.headPics.pics.ID(m.headKey(b.level, b.part(i)))
 			for j := range 2 {
-				rows[b.row+2*i+j] = theme.PlaceholderRow(id, j, cols) + strings.Repeat(" ", max(l.textW-cols, 0))
+				rows[b.row+2*i+j] = onPage(theme.PlaceholderRow(id, j, cols)+strings.Repeat(" ", max(l.textW-cols, 0)), m.st.PageBg)
 			}
 		}
 	}

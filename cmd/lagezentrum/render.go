@@ -1,38 +1,70 @@
 package main
 
 import (
+	"image/color"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
 // Отрисовка сетки Neovim: строки ровно нужной ширины, клетки подряд с
-// одним оформлением — одним куском. Фон, который Neovim не задал, не
-// рисуется: под текстом — фон терминала, как у всех утилит.
+// одним оформлением — одним куском. Где Neovim фон не задал, под текстом —
+// лист (theme.Palette.PageBg): он чуть светлее фона терминала.
 
 // rows — сетка строками ровно w знаков, h строк. Сетка другого размера
 // (Neovim ещё не ответил на новый размер окна) обрезается или
-// добирается пробелами.
-func (s *screen) rows(w, h int) []string {
+// добирается пробелами. page — фон под текстом; nil — фон терминала.
+func (s *screen) rows(w, h int, page color.Color) []string {
 	out := make([]string, h)
 	for r := range out {
 		if r < len(s.cells) {
-			out[r] = s.renderRow(s.cells[r], w)
+			out[r] = s.renderRow(s.cells[r], w, page)
 		} else {
-			out[r] = strings.Repeat(" ", w)
+			out[r] = pageGap(w, page)
 		}
 	}
 	return out
 }
 
+// pageGap — n пустых клеток с фоном page.
+func pageGap(n int, page color.Color) string {
+	if n <= 0 {
+		return ""
+	}
+	return onPage(strings.Repeat(" ", n), page)
+}
+
+// pageSide — n клеток сбоку от колонки текста: у самого текста — край листа
+// (PagePad), дальше — фон терминала. left — место слева от текста.
+func pageSide(n int, left bool, page color.Color) string {
+	in := pageGap(min(n, PagePad), page)
+	out := pageGap(n-PagePad, nil)
+	if left {
+		return out + in
+	}
+	return in + out
+}
+
+// onPage — s на фоне page; nil — как есть. Внутри s фон не сбрасывается.
+func onPage(s string, page color.Color) string {
+	if page == nil {
+		return s
+	}
+	return ansi.Style{}.BackgroundColor(page).Styled(s)
+}
+
 // renderRow — одна строка сетки шириной w. Широкий знак — клетка и пустая
 // клетка за ней; не влез у края или потерял левую половину — пробел.
-func (s *screen) renderRow(line []cell, w int) string {
+func (s *screen) renderRow(line []cell, w int, page color.Color) string {
 	var b, run strings.Builder
 	runHl := -1
 	flush := func() {
 		if run.Len() > 0 {
-			b.WriteString(s.style(runHl).Styled(run.String()))
+			st := s.style(runHl)
+			if a, ok := s.attrs[runHl]; page != nil && (!ok || a.bg == noColor) {
+				st = st.BackgroundColor(page)
+			}
+			b.WriteString(st.Styled(run.String()))
 			run.Reset()
 		}
 	}
@@ -60,7 +92,7 @@ func (s *screen) renderRow(line []cell, w int) string {
 	}
 	flush()
 	if col < w {
-		b.WriteString(strings.Repeat(" ", w-col))
+		b.WriteString(pageGap(w-col, page))
 	}
 	return b.String()
 }
