@@ -1,0 +1,11 @@
+#!/bin/sh
+# Хук MagicOS: проверяет подготовленные к коммиту изменения на секреты.
+# Если gitleaks что-то нашёл или не установлен — коммит отменяется.
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks не найден — коммит отменён." >&2
+    echo "Установи: sudo pacman -S gitleaks" >&2
+    exit 1
+fi
+
+exec gitleaks git --pre-commit --staged --redact -v
