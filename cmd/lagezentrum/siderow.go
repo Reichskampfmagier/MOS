@@ -509,8 +509,11 @@ func (m model) cardKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd)
 	return m, nil
 }
 
-// cardOpen — открыть файл из «used in» в новой вкладке.
+// cardOpen — открыть в новой вкладке файл из «used in» или ссылку в свойстве.
 func (m model) cardOpen(t *table, line cardLine) (model, tea.Cmd) {
+	if line.kind == cardProp {
+		return m.openLink(t, line.name) // links.go
+	}
 	if line.kind != cardUsed || m.ed == nil || m.nvimDown {
 		return m, nil
 	}
@@ -740,8 +743,13 @@ func (m model) cardHints(t *table) (h []theme.KeyHint, own bool) {
 	case !ok:
 	case line.kind == cardUsed:
 		h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "open"})
-	case m.set.Write && !strings.HasPrefix(line.name, database.FilePrefix):
-		h = append(h, theme.KeyHint{Key: "enter", Do: "edit"})
+	default:
+		if m.set.Write && !strings.HasPrefix(line.name, database.FilePrefix) {
+			h = append(h, theme.KeyHint{Key: "enter", Do: "edit"})
+		}
+		if r, ok := t.onScreen(); ok && valueLink(r.Values[line.name]) != "" {
+			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "open"})
+		}
 	}
 	h = append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "screen"})
 	if m.set.Write {

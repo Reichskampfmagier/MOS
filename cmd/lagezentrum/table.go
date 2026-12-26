@@ -523,10 +523,11 @@ func (m model) enterCell(t *table) (model, tea.Cmd) {
 	return m.renameRow(t)
 }
 
-// openHere — Ctrl+Enter или щелчок с Ctrl: на имени — открыть файл.
+// openHere — Ctrl+Enter или щелчок с Ctrl: на имени — открыть файл, на значении —
+// ссылку в нём.
 func (m model) openHere(t *table) (model, tea.Cmd) {
 	if t.col > 0 {
-		return m, nil
+		return m.openLink(t, t.fieldName(t.col)) // links.go
 	}
 	return m.tableOpen(t)
 }

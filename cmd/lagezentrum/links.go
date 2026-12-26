@@ -9,6 +9,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"magicos/internal/database"
 )
 
 // Ссылки между файлами: [[имя]], [[имя|подпись]], [[имя#заголовок]] — как в
@@ -97,23 +99,29 @@ func (m model) follow(msg nvimLinkMsg) (model, tea.Cmd) {
 	if !m.open || from == "" || from != m.file || m.files == nil {
 		return m, nil
 	}
+	return m.followFrom(from, from, msg.target, msg.new)
+}
+
+// followFrom — открыть ссылку target, которая стоит в файле from; возвращаться —
+// в back.
+func (m model) followFrom(from, back, target string, new bool) (model, tea.Cmd) {
 	m.err = ""
-	v := visit{from: from, to: from}
-	name, head := cutLink(msg.target)
+	v := visit{from: back, to: from}
+	name, head := cutLink(target)
 	if name != "" {
 		v.to = m.files.find(name, from)
 	}
 	if v.to == "" {
-		return m.makeLinked(v, name, msg.new)
+		return m.makeLinked(v, from, name, new)
 	}
 	if _, ok := typeOf(v.to); !ok {
 		m.err = safeName(path.Base(v.to)) + ": can't open"
 		return m, nil
 	}
-	if v.to == from && head == "" {
+	if v.to == back && head == "" {
 		return m, nil
 	}
-	return m.goTo(v, head, msg.new)
+	return m.goTo(v, head, new)
 }
 
 // goTo — перейти: v.to — в этой вкладке или в новой, на заголовок head.
@@ -218,14 +226,40 @@ func (m model) tableBack(t *table) (model, tea.Cmd, bool) {
 	return m, cmd, true
 }
 
-// makeLinked — файла по ссылке нет: создать. Место — папка файла с ссылкой или
-// та, что названа в ней.
-func (m model) makeLinked(v visit, name string, new bool) (model, tea.Cmd) {
+// valueLink — первая ссылка в значении: «имя#заголовок»; "" — её нет.
+func valueLink(v database.Value) string {
+	for _, s := range v {
+		if l := partLinks(s, 0); len(l) > 0 {
+			end := l[0].from + strings.IndexAny(s[l[0].from:], "|]")
+			return s[l[0].from:end]
+		}
+	}
+	return ""
+}
+
+// openLink — открыть первую ссылку в значении name строки под курсором, в новой
+// вкладке. Стоит она в файле строки, у записи — в самой базе.
+func (m model) openLink(t *table, name string) (model, tea.Cmd) {
+	r, ok := t.onScreen()
+	target := valueLink(r.Values[name])
+	if !ok || target == "" || m.files == nil || m.ed == nil || m.nvimDown {
+		return m, nil
+	}
+	from := r.File
+	if from == "" {
+		from = m.table()
+	}
+	return m.followFrom(from, m.table(), target, true)
+}
+
+// makeLinked — файла по ссылке нет: создать. Место — папка файла from, где стоит
+// ссылка, или та, что названа в ней.
+func (m model) makeLinked(v visit, from, name string, new bool) (model, tea.Cmd) {
 	if !m.set.Write {
 		m.err = "no such note"
 		return m, nil
 	}
-	dir := parentOf(v.from)
+	dir := parentOf(from)
 	if strings.HasSuffix(dir, LayersExt) { // ссылка в слое — не новый слой, а файл рядом с родителем
 		dir = parentOf(dir)
 	}

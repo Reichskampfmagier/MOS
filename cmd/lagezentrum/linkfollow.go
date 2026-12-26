@@ -12,6 +12,8 @@ import (
 	"syscall"
 
 	"github.com/neovim/go-client/nvim"
+
+	"magicos/internal/database"
 )
 
 // Ссылки идут за файлами: файл или папку переименовали или перенесли — каждая
@@ -19,6 +21,8 @@ import (
 // ссылке было до переноса, тем оно и должно остаться; если теперь оно значит
 // другое (или ничего), меняется имя. Подпись, заголовок и сама запись — как были.
 // Отмена переноса — такой же перенос, только обратно.
+//
+// Ссылки бывают в тексте заметок, в свойствах всех файлов и в записях баз.
 //
 // Делает это сама операция дерева (doOp), как и с базами данных (follow.go).
 
@@ -162,7 +166,40 @@ func partLinks(s string, off int) []linkSpan {
 	return out
 }
 
-// linkCache — имена в ссылках каждой заметки: чтобы найти, где ссылаются на файл,
+// linksOf — имена во всех ссылках файла p с текстом text, каждое — раз: в тексте
+// заметки, в свойствах, у базы данных — в значениях.
+func linksOf(p, text string) []string {
+	if !strings.Contains(text, "[[") {
+		return nil
+	}
+	var names []string
+	add := func(list []linkSpan) {
+		for _, l := range list {
+			if !slices.Contains(names, l.name) {
+				names = append(names, strings.Clone(l.name))
+			}
+		}
+	}
+	look := func(s string) string { add(partLinks(s, 0)); return s }
+	if isTable(p) {
+		if db, err := database.Parse(text); err == nil {
+			db.Relink(look)
+		}
+		return names
+	}
+	if head := text[:propsEnd(text)]; strings.Contains(head, "[[") {
+		database.Relink(head, look)
+	}
+	if hasText(p) {
+		add(wikiLinks(text))
+	}
+	return names
+}
+
+// hasText — у файла p есть текст со ссылками: это заметка или журнал.
+func hasText(p string) bool { return strings.HasSuffix(strings.ToLower(p), ".md") || isBericht(p) }
+
+// linkCache — имена в ссылках каждого файла: чтобы найти, где ссылаются на файл,
 // не перечитывая всю базу. Заметка узнаётся по самому файлу, а не по имени:
 // переехала — читать её снова не нужно.
 type linkCache struct {
@@ -209,11 +246,7 @@ func (c *linkCache) load(base string, files []string) map[string][]string {
 			if err != nil {
 				return
 			}
-			for _, l := range wikiLinks(string(data)) {
-				if !slices.Contains(names, l.name) {
-					names = append(names, strings.Clone(l.name))
-				}
-			}
+			names = linksOf(p, string(data))
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -248,11 +281,11 @@ func eachFile(files []string, do func(p string)) {
 	wg.Wait()
 }
 
-// notes — все заметки и журналы: ссылки бывают только в них.
+// notes — все файлы, где бывают ссылки.
 func (f *baseFiles) notes() []string {
 	var out []string
 	for _, x := range f.all {
-		if strings.HasSuffix(strings.ToLower(x.path), ".md") || isBericht(x.path) {
+		if t, ok := typeOf(x.path); ok && t.kind != kindPass {
 			out = append(out, x.path)
 		}
 	}
@@ -329,7 +362,9 @@ func followLinks(base string, v *nvim.Nvim, moves [][2]string) error {
 			if !busy(movedPath(p, back)) { // буферы ещё зовутся по-старому (followLua)
 				var text string
 				if text, err = readIn(base, p); err == nil {
-					err = writeIn(base, p, relink(text, byPath[p].to))
+					if text, err = relink(p, text, byPath[p].to); err == nil {
+						err = writeIn(base, p, text)
+					}
 				}
 			}
 			mu.Lock()
@@ -350,11 +385,27 @@ func followLinks(base string, v *nvim.Nvim, moves [][2]string) error {
 	return nil
 }
 
-// relink — в заметке text имена в ссылках — новые (to: прежнее → новое).
-func relink(text string, to map[string]string) string {
+// relink — в файле p с текстом text имена в ссылках — новые (to: прежнее → новое).
+func relink(p, text string, to map[string]string) (string, error) {
+	value := func(s string) string { return renamed(s, partLinks(s, 0), to) }
+	if isTable(p) {
+		db, err := database.Parse(text)
+		if err != nil || !db.Relink(value) {
+			return text, err
+		}
+		return db.Format()
+	}
+	if hasText(p) {
+		text = renamed(text, wikiLinks(text), to)
+	}
+	return database.Relink(text, value)
+}
+
+// renamed — text, где в ссылках links имена — новые.
+func renamed(text string, links []linkSpan, to map[string]string) string {
 	var b strings.Builder
 	at := 0
-	for _, l := range wikiLinks(text) {
+	for _, l := range links {
 		if n, ok := to[l.name]; ok {
 			b.WriteString(text[at:l.from])
 			b.WriteString(n)

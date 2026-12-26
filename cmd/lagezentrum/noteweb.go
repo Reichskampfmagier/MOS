@@ -35,8 +35,8 @@ func (m model) readWeb(p string) tea.Cmd {
 		web := &noteWeb{changed: noteChanged(base, p)}
 		mine, _ := os.ReadFile(filepath.Join(base, p)) // не прочёлся — ссылок нет
 		out := map[string]bool{}
-		for _, l := range wikiLinks(string(mine)) {
-			if to := files.find(l.name, p); to != "" && to != p {
+		for _, n := range linksOf(p, string(mine)) {
+			if to := files.find(n, p); to != "" && to != p {
 				out[to] = true
 			}
 		}
