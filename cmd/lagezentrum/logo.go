@@ -268,8 +268,7 @@ func (m model) logoLines(maxRows int) []string {
 // доступа к архиву»).
 func (m model) logoShown() bool { return !m.open && (m.locked || m.setup.shown) }
 
-// BgWait — сколько ждать цвет фона, прежде чем слать логотип с
-// запасными цветами.
+// BgWait — сколько ждать ответа терминала, прежде чем слать картинки.
 const BgWait = 300 * time.Millisecond
 
 type bgTimeoutMsg struct{}
@@ -279,12 +278,12 @@ func bgTimeout() tea.Cmd {
 }
 
 // syncLogo — передать терминалу картинку логотипа, если её там нет.
-// Только когда известен цвет фона: к этому времени программа уже на
+// Только когда терминал ответил (о цвете фона): к этому времени программа уже на
 // полноэкранном экране, а у kitty картинки обычного и полноэкранного
 // экранов разные — отправленная раньше на экране не появится. Заодно
 // картинка не рисуется дважды.
 func (m model) syncLogo() tea.Cmd {
-	if !m.logoShown() || !m.bgKnown {
+	if !m.logoShown() || !m.ready {
 		return nil
 	}
 	if spec, ok := m.logoSpec(m.logoRoom()); ok {

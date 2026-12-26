@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -22,6 +23,10 @@ const (
 	ModeFull = "full" // полноэкранная утилита MagicOS
 )
 
+// cellRe — X-MagicOS-CellHeight: на сколько выше строка в окне kitty (modify_font
+// cell_height) — «3px» или «10%». Другое не передаётся.
+var cellRe = regexp.MustCompile(`^\d{1,2}(px|%)$`)
+
 // app — приложение из .desktop-файла.
 type app struct {
 	ID       string   // id файла: «firefox.desktop», «org.gnome.Nautilus.desktop»
@@ -32,6 +37,7 @@ type app struct {
 	Terminal bool     // запускать в терминале
 	WMClass  string   // StartupWMClass: класс (app_id) окна приложения
 	Mode     string   // ModeApp или ModeFull
+	CellH    string   // на сколько строка в окне kitty выше обычной: «3px»
 }
 
 // label — имя на экране: оно чужое, управляющие знаки и знаки направления
@@ -87,6 +93,9 @@ func menuApp(d desktop.Entry, e env) (a app, ok bool) {
 	}
 	if d.Keys["X-MagicOS-Mode"] == ModeFull {
 		a.Mode = ModeFull
+	}
+	if h := d.Keys["X-MagicOS-CellHeight"]; cellRe.MatchString(h) {
+		a.CellH = h
 	}
 
 	// Искать — по всем именам на всех языках: набрать можно и «firefox»,

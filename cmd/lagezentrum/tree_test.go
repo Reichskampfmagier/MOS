@@ -1,8 +1,10 @@
 package main
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -72,34 +74,46 @@ func drive(t *testing.T, m model, msg tea.Msg) model {
 	return m
 }
 
-// treeText — строки дерева без цветов, хвостовых пробелов и меток поля слева
-// (> у курсора): вместо поля — один пробел.
+// treeText — строки дерева без цветов, хвостовых пробелов, знаков типов, числа
+// файлов у папки и клетки выделения. Имена на одной глубине стоят ровно.
 func treeText(m model) []string {
 	var out []string
 	for _, r := range m.treeRows(m.st, m.layout()) {
-		s := ansi.Strip(r)
-		s = strings.TrimPrefix(strings.TrimPrefix(s, " "), theme.GlyphSelect) // клетка выделения
-		for _, g := range []string{"  ", "> ", ">>", "⧐ "} {
-			if rest, ok := strings.CutPrefix(s, g); ok {
-				s = " " + rest
-				break
+		s := []rune(ansi.Strip(r))
+		if len(s) > 0 && (s[0] == ' ' || string(s[0]) == theme.GlyphSelect) && !strings.ContainsAny(string(s), "┌│└") {
+			s = s[1:]
+			at := len(s) - len([]rune(strings.TrimLeft(string(s), " ")))
+			if at < len(s) && !strings.ContainsRune(theme.GlyphFold+theme.GlyphUnfold, s[at]) { // файл: имя — на клетку дальше, чем у папки
+				if at+4 < len(s) && s[at] == '↑' {
+					s = append(s[:at+4], s[at+5:]...)
+				} else if at > 0 {
+					s = s[1:]
+				} else if len(s) > 3 && s[2] == ' ' {
+					s = append(s[:2:2], s[3:]...)
+				}
+			} else if m2 := countRe.FindStringIndex(string(s)); m2 != nil {
+				s = []rune(string(s)[:m2[0]])
 			}
+			s = append([]rune(" "), s...)
 		}
+		t := string(s)
 		for _, ft := range fileTypes { // значок типа — как пустое место; у слоя он после ↑
-			s = strings.Replace(strings.Replace(s, "↑ "+ft.mark.glyph()+" ", "↑ ", 1), ft.mark.glyph()+" ", "  ", 1)
+			t = strings.Replace(strings.Replace(t, "↑ "+ft.mark.glyph()+" ", "↑ ", 1), ft.mark.glyph()+" ", "  ", 1)
 		}
-		if s = strings.TrimRight(s, " "); s != "" {
-			out = append(out, s)
+		if t = strings.TrimRight(t, " "); t != "" {
+			out = append(out, t)
 		}
 	}
 	return out
 }
 
+var countRe = regexp.MustCompile(` +\d+ *$`)
+
 // Вид: папки сверху и с «/», заметки без .md, скрытых и .lagezentrum нет,
 // ссылка на папку — папка.
 func TestTreeView(t *testing.T) {
 	m := treeModel(t, treeBase(t))
-	want := []string{" ▸ Папка", " ▸ ссылка", " ▸ я", "   а", "   Б", "   журнал.brht", "   фото.png"}
+	want := []string{" › Папка", " › ссылка", " › я", "   а", "   Б", "   журнал.brht", "   фото.png"}
 	if got := treeText(m); !slices.Equal(got, want) {
 		t.Fatalf("дерево:\n%q\nждали:\n%q", got, want)
 	}
@@ -113,7 +127,7 @@ func TestTreeView(t *testing.T) {
 	// Пустая база — «empty».
 	e := filepath.Join(t.TempDir(), "пусто")
 	os.MkdirAll(filepath.Join(e, MarkerDir), 0o700)
-	if got := treeText(treeModel(t, e)); !slices.Equal(got, []string{"empty"}) {
+	if got := treeText(treeModel(t, e)); !slices.Equal(got, []string{" empty"}) {
 		t.Errorf("пустая: %q", got)
 	}
 }
@@ -139,7 +153,7 @@ func TestTreeKeys(t *testing.T) {
 	step(upKey, "Папка")
 	step(upKey, "Папка") // выше некуда
 	step(rightKey, "Папка")
-	if got := treeText(m); !slices.Equal(got[:4], []string{" ▾ Папка", "   ▸ Вложенная", "     внутри", " ▸ ссылка"}) {
+	if got := treeText(m); !slices.Equal(got[:4], []string{" ⌄ Папка", "   › Вложенная", "     внутри", " › ссылка"}) {
 		t.Fatalf("раскрыта:\n%q", got)
 	}
 	step(rightKey, "Папка/Вложенная") // раскрытая — внутрь
@@ -306,7 +320,7 @@ func TestTreeSort(t *testing.T) {
 		}
 	}
 	m = drive(t, m, tea.KeyPressMsg{Code: 's', Text: "s"})
-	order(" ▸ я-папка", "   в", "   б", "   а") // размер: больше — выше
+	order(" › я-папка", "   в", "   б", "   а") // размер: больше — выше
 	if m.tree.menu || m.tree.cur != "а.md" || m.set.TreeSort != "size" {
 		t.Fatalf("после выбора: меню %v, курсор %q, %q", m.tree.menu, m.tree.cur, m.set.TreeSort)
 	}
@@ -315,10 +329,10 @@ func TestTreeSort(t *testing.T) {
 	}
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'S', Text: "S", Mod: tea.ModShift})
-	order(" ▸ я-папка", "   а", "   б", "   в")
+	order(" › я-папка", "   а", "   б", "   в")
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'm', Text: "m"})
-	order(" ▸ я-папка", "   в", "   а", "   б") // изменён: новее — выше
+	order(" › я-папка", "   в", "   а", "   б") // изменён: новее — выше
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, downKey)
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -330,7 +344,7 @@ func TestTreeSort(t *testing.T) {
 	m = drive(t, m, upKey)
 	m = drive(t, m, upKey)
 	m = drive(t, m, enterKey) // подсвечен первый — имя
-	order(" ▸ я-папка", "   а", "   б", "   в")
+	order(" › я-папка", "   а", "   б", "   в")
 	if m.set.TreeSort != "" || m.set.TreeRev {
 		t.Errorf("по имени: %+v", m.set)
 	}
@@ -350,7 +364,7 @@ func TestSortArrowPicture(t *testing.T) {
 	if m.syncSortPics() != nil {
 		t.Fatal("стрелки ушли до цвета фона")
 	}
-	m.bgKnown = true
+	m.ready = true
 	cmd := m.syncSortPics()
 	if cmd == nil {
 		t.Fatal("стрелки не уходят")
@@ -420,8 +434,8 @@ func TestTreeMenuPlace(t *testing.T) {
 	}
 }
 
-// Папка — той же яркости, что заметка; курсор — тусклым фоном без
-// инверсии, одинаково с фокусом и без.
+// Папка ярче заметки; курсор — светлой подложкой, пока дерево не яркое — тёмной, как
+// у открытых файлов. Справа у папки — сколько в ней файлов.
 func TestTreeLineStyle(t *testing.T) {
 	m := treeModel(t, treeBase(t))
 	st := m.st
@@ -434,18 +448,26 @@ func TestTreeLineStyle(t *testing.T) {
 		t.Fatalf("нет строки %q", name)
 		return treeRow{}
 	}
-	if d, f := m.treeLine(st, row("Папка"), 30, false), m.treeLine(st, row("Б.md"), 30, false); !strings.HasPrefix(ansi.Strip(d), " ") ||
-		lineFg(d, "Папка") != lineFg(f, "Б") {
-		t.Errorf("папка не как заметка:\n%q\n%q", d, f)
+	bg := func(line string, c color.Color) bool {
+		s := ansi.Style{}.BackgroundColor(c).String()
+		return strings.Contains(line, s[2:len(s)-1]) // параметры SGR без ESC[ и m
 	}
 	m.focus = focusTree
-	on := m.treeLine(st, row("Б.md"), 30, true)
-	m.focus = focusEditor
-	off := m.treeLine(st, row("Б.md"), 30, true)
-	bg := ansi.Style{}.BackgroundColor(st.Tint[theme.Inactive]).String()
-	bg = bg[2 : len(bg)-1] // параметры SGR без ESC[ и m
-	if !strings.Contains(on, bg) || strings.Contains(on, "7m") || on != off {
-		t.Errorf("курсор:\nв фокусе %q\nбез %q", on, off)
+	if d, f := m.treeLine(st, row("Папка"), 30, false), m.treeLine(st, row("Б.md"), 30, false); lineFg(d, "Папка") == lineFg(f, "Б") {
+		t.Errorf("папка как заметка:\n%q\n%q", d, f)
+	}
+	if on := m.treeLine(st, row("Б.md"), 30, true); !bg(on, st.Inverse) {
+		t.Errorf("курсор: %q", on)
+	}
+	m.files = readFiles(m.base, nil, nil, nil)().(filesReadMsg).files
+	for w, want := range map[int]string{30: " › Папка                    2 ", 9: " › Папка "} {
+		if got := ansi.Strip(m.treeLine(st, row("Папка"), w, false)); got != want {
+			t.Errorf("ширина %d: %q, нужно %q", w, got, want)
+		}
+	}
+	m.tree.confirm, m.tree.ask = "Папка", "delete?"
+	if got := ansi.Strip(m.treeLine(st, row("Папка"), 30, true)); !strings.Contains(got, "delete?") || strings.Contains(got, " 2 ") {
+		t.Errorf("вопрос: %q", got)
 	}
 }
 
@@ -470,7 +492,7 @@ func TestTreeHover(t *testing.T) {
 	hover := func(x, y int) { t.Helper(); m = drive(t, m, tea.MouseMotionMsg{X: x, Y: y}) }
 	marked := func() (out []int) {
 		for i, r := range m.treeBody(m.st, m.layout()) {
-			if strings.HasPrefix(ansi.Strip(r), " > ") {
+			if strings.Contains(r, "48;2;") {
 				out = append(out, i)
 			}
 		}

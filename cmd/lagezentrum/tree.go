@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
+	"image/color"
 	"maps"
 	"os"
 	"path/filepath"
@@ -681,9 +683,9 @@ func (m model) menuAt(w, h int, l layout) (x, y int) {
 	}
 	sy := i - t.top // строка на экране
 	if i < 0 || sy < 0 || sy >= l.h {
-		return TreeGutter, 0
+		return SelectW, 0
 	}
-	x = min(TreeGutter+2*t.rows[i].depth, max(l.treeW-w, 0)) // как имя строки, но в пределах дерева
+	x = min(SelectW+2*t.rows[i].depth, max(l.treeW-w, 0)) // как имя строки, но в пределах дерева
 	y = sy + 1
 	if y+h > l.h {
 		y = sy - h
@@ -726,48 +728,66 @@ func underlined(line string) string {
 	return "\x1b[4m" + strings.ReplaceAll(line, "\x1b[m", "\x1b[m\x1b[4m") + "\x1b[24m"
 }
 
-// treeLine — строка дерева шириной w: метки (treemarks.go) и имя. Папка —
-// того же цвета, что и файлы; у файлов на месте треугольника пусто — имена
-// на одной глубине стоят ровно. Строка курсора, открытый файл и место, куда
-// отпустят перетаскиваемое, — яркие на тусклом фоне.
+// treeLine — строка дерева шириной w: метки (treemarks.go), имя, у папки справа —
+// сколько в ней файлов. Папки ярче файлов. Курсор — светлой
+// подложкой, открытые файлы — тёмной.
 func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
+	file, dir, dim, faint := st.Gray[3], st.Bright, st.Gray[2], st.Gray[1]
 	name := safeName(r.e.name)
-	if r.e.kind == kindNote {
-		name = name[:len(name)-len(".md")]
+	if t, ok := typeOf(name); ok && !r.e.dir && (t.kind == kindNote || m.graphics()) { // тип виден по значку
+		name = name[:len(name)-len(t.ext)]
 	}
-	room := max(w-TreeGutter-2*r.depth-2-2*btoi(r.layer), 1) // 2 — метка перед именем, у слоя их две
-	chip := ""
+	room := max(w-marksW(r), 1)
+	right := ""
 	if m.tree.confirm == r.path { // вопрос виден и без курсора
-		chip = " " + st.Chip(theme.Alert, m.tree.ask) // как в ex
-		room = max(room-ansi.StringWidth(chip), 1)
+		right = " " + st.Chip(theme.Alert, m.tree.ask) // как в ex
+	}
+	d := m.dropTo()
+	s, icon := lipgloss.NewStyle().Foreground(file), func(t fileType) color.Color { return iconColor(&st, t) }
+	switch {
+	case r.e.dir:
+		s = s.Foreground(dir)
+	case r.e.kind == kindOther:
+		s = s.Foreground(faint)
+	case r.layer: // слой — на ступень тусклее
+		s = s.Foreground(dim)
+	}
+	switch open := m.isOpen(r) && !m.tree.marked[r.path]; {
+	case cursor, d.kind == dropInto && d.path == r.path:
+		s = lipgloss.NewStyle().Foreground(st.Bg).Background(st.Inverse)
+		dim, icon = st.Bg, func(fileType) color.Color { return st.Bg }
+	case slices.Contains(m.tree.cut, r.path): // вырезано — подложка, как в ex
+		s = s.Background(st.MarkBg[theme.Seen])
+	case open:
+		s = s.Background(st.OpenBg).Foreground(m.st.Title)
+		icon = func(t fileType) color.Color {
+			if t.kind == kindNote {
+				return m.st.Gray[2]
+			}
+			return iconColor(&st, t)
+		}
+	case m.tree.marked[r.path]: // выделено — серая подложка, как в ex
+		s = s.Background(st.ListSelBg)
+	}
+	if right == "" && r.e.dir && m.files != nil {
+		if n := m.files.count[r.path]; n > 0 {
+			right = s.Foreground(dim).Render(fmt.Sprintf(" %d ", n))
+		}
+	}
+	if rw := lipgloss.Width(right); room-rw < TreeNameMin && m.tree.confirm != r.path {
+		right = "" // имя важнее числа
+	} else {
+		room = max(room-rw, 1)
 	}
 	name = ansi.Truncate(name, room, "…")
 	pad := strings.Repeat(" ", max(room-ansi.StringWidth(name), 0))
-	d := m.dropTo()
-	s := st.List.File
-	switch {
-	case cursor, d.kind == dropInto && d.path == r.path:
-		s = m.cursorStyle(st)
-	case slices.Contains(m.tree.cut, r.path): // вырезано — подложка, как в ex
-		s = s.Background(st.MarkBg[theme.Seen])
-	case m.isOpen(r) && !m.tree.marked[r.path]:
-		s = m.cursorStyle(st)
-	default:
-		switch {
-		case r.e.kind == kindOther && !r.e.dir: // папки — как заметки
-			s = st.Dim
-		case r.layer: // слой — на ступень тусклее
-			s = st.Row
-		}
-		if m.tree.marked[r.path] { // выделено — серая подложка, как в ex
-			s = s.Background(st.ListSelBg)
-		}
-	}
-	return m.treeMarks(r, s, cursor) + s.Render(name+pad) + chip
+	return m.treeMarks(r, s, dim, icon) + s.Render(name+pad) + right
 }
 
-// cursorStyle — строка курсора и открытого файла: яркий текст на сером
-// фоне (без инверсии).
+// TreeNameMin — имени папки осталось бы меньше — числа файлов справа нет.
+const TreeNameMin = 6
+
+// cursorStyle — строка курсора в меню: яркий текст на сером фоне.
 func (m model) cursorStyle(st theme.Styles) lipgloss.Style {
 	return st.Highlight(theme.Inactive)
 }

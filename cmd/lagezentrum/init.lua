@@ -67,11 +67,15 @@ end
 vim.g.editorconfig = false
 
 -- О движении курсора Neovim сообщает сам: строка и столбец в знаках (не
--- в байтах).
+-- в байтах), сколько пройдено и в каком разделе курсор.
 local function cursor()
-	vim.rpcnotify(0, 'lagezentrum', 'cursor', lagezentrum_line(), vim.fn.charcol('.'))
+	vim.rpcnotify(0, 'lagezentrum', 'cursor', lagezentrum_line(), vim.fn.charcol('.'), lagezentrum_where()) -- title.lua
 end
-vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callback = cursor})
+_G.lagezentrum_cursor = cursor
+vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI'}, {callback = cursor})
+-- На своё место в файле курсор встаёт уже после BufEnter; оно, бывает, то же, что у
+-- прежнего файла, и CursorMoved тогда нет.
+vim.api.nvim_create_autocmd('BufEnter', {callback = function() vim.schedule(cursor) end})
 -- Какой файл сейчас открыт: полный путь, '' — без файла. Открыли
 -- командой (:e), переименовали (:saveas, :file), закрыли — Lagezentrum
 -- узнаёт сам. С номером последнего запроса вкладок (lagezentrum_req,

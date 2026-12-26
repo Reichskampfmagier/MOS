@@ -48,14 +48,13 @@ const (
 	GlyphFolded   = "▸"
 	GlyphUnfolded = "▾"
 	GlyphCaret    = "▏" // место ввода в поле текста
-	// Метки строк дерева (lagezentrum), в kitty — картинками: курсор
-	// (GlyphRight), слой — стрелка к своему файлу над ним (GlyphUp),
-	// перемещение — сюда отпустят (GlyphMove), открытый файл
-	// (GlyphOpenFile).
-	GlyphRight    = ">"
-	GlyphUp       = "↑"
-	GlyphMove     = ">>"
-	GlyphOpenFile = "⧐"
+	// Метки строк дерева (lagezentrum), в kitty — картинками: папка
+	// (GlyphFold, GlyphUnfold), слой — стрелка к своему файлу над ним
+	// (GlyphUp), перемещение — сюда отпустят (GlyphMove).
+	GlyphFold   = "›"
+	GlyphUnfold = "⌄"
+	GlyphUp     = "↑"
+	GlyphMove   = ">>"
 	// Типы файлов базы (lagezentrum), в kitty — картинками (IconMark).
 	GlyphNote      = "▯"
 	GlyphBericht   = "▤"

@@ -85,6 +85,15 @@ func TestParseEntryNameFallback(t *testing.T) {
 	}
 }
 
+// Высота строки — только число с px или %: другое до kitty не доходит.
+func TestParseEntryCellHeight(t *testing.T) {
+	for in, want := range map[string]string{"3px": "3px", "10%": "10%", "3": "", "": "", "3px\\nshell=x": "", "-o x": ""} {
+		if a, ok := parse(t, "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\nTerminal=true\nX-MagicOS-CellHeight="+in+"\n", env{}); !ok || a.CellH != want {
+			t.Errorf("%q: %v %q", in, ok, a.CellH)
+		}
+	}
+}
+
 func TestParseEntrySkips(t *testing.T) {
 	base := "[Desktop Entry]\nName=Foo\nExec=foo\n"
 	cases := map[string]string{

@@ -26,6 +26,8 @@ type live struct {
 
 // newLive — окно w×h с Neovim на заметке text. Без nvim — тест пропускается.
 // Всё, что Neovim мог бы записать (XDG_*), — во временные папки.
+var withTitle bool // с названием над текстом (title_test.go); обычно проверяется один текст
+
 func newLive(t *testing.T, text string, w, h int) *live {
 	t.Helper()
 	return newLiveFile(t, "n.md", text, w, h)
@@ -50,6 +52,7 @@ func newLiveFile(t *testing.T, name, text string, w, h int) *live {
 	}
 	lv := &live{t: t, msgs: make(chan tea.Msg, 4096)}
 	e := newEditor()
+	e.title = withTitle
 	e.send = func(msg tea.Msg) { lv.msgs <- msg }
 	t.Cleanup(func() { // после перезапуска — уже другой
 		if lv.m.ed != nil {
@@ -145,7 +148,7 @@ func TestNvimLive(t *testing.T) {
 		return screenHas("первая")(m) && m.pos == [2]int{1, 1} && m.scr.mode == "normal"
 	})
 	frame := ansi.Strip(lv.m.render())
-	for _, want := range []string{"первая", "вторая", "n.md", "read", "1:1"} {
+	for _, want := range []string{"первая", "вторая", "¹n", "read"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("в кадре нет %q:\n%s", want, frame)
 		}
@@ -429,7 +432,7 @@ func TestNvimMarks(t *testing.T) {
 				return false
 			}
 			c, ok := cellAt(m.scr, row, DemoWord)
-			return ok && m.scr.attrs[c.hl].bg == hexInt(theme.NewPalette(m.st.PageBg).Tint[theme.Active])
+			return ok && m.scr.attrs[c.hl].bg == hexInt(m.st.Tint[theme.Active])
 		}
 	}
 	lv.pump("метка и подсветка на второй строке", marked(1))
@@ -499,7 +502,7 @@ func TestNvimRestart(t *testing.T) {
 	old := lv.m.ed
 	lv.m.ed.lua("vim.cmd('qall!')") // выход мимо своих команд
 	lv.pump("новый Neovim", func(m model) bool { return m.ed != old && screenHas("вторая")(m) })
-	lv.pump("снова write", func(m model) bool { return m.scr.mode == "insert" && bottomHas("n.md")(m) })
+	lv.pump("снова write", func(m model) bool { return m.scr.mode == "insert" && m.file == "n.md" })
 	if lv.m.nvimDown {
 		t.Error("nvimDown после перезапуска")
 	}

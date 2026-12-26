@@ -42,13 +42,14 @@ func New() Styles { return ForBackground(nil) }
 
 // ForBackground собирает стили под настоящий цвет фона терминала:
 // тусклые подложки подмешиваются именно к нему.
-func ForBackground(bg color.Color) Styles {
-	p := NewPalette(bg)
+func ForBackground(bg color.Color) Styles { return newStyles(NewPalette(bg)) }
+
+func newStyles(p Palette) Styles {
 	fg := func(i int) lipgloss.Style { return lipgloss.NewStyle().Foreground(p.Gray[i]) }
 	return Styles{
 		Palette:  p,
 		Row:      fg(2),
-		Selected: fg(3),
+		Selected: lipgloss.NewStyle().Foreground(p.Bright),
 		Cursor:   fg(3),
 		Dim:      fg(0),
 		Header:   fg(1),

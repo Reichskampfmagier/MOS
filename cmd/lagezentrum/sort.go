@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 
@@ -165,7 +165,7 @@ func (m model) treeTitle(st theme.Styles, w int) string {
 }
 
 // Стрелка сортировки — картинкой kitty на одну клетку, как в ex
-// (theme.SortArrow): знаки стрелок из шрифта мелкие или пустые внутри.
+// (theme.Arrow): знаки стрелок из шрифта мелкие или пустые внутри.
 // Вместе с ними — стыки линий (tableview.go).
 // Картинки обеих стрелок передаются терминалу один раз на размер клетки;
 // пока картинки нет или терминал не kitty — знак GlyphDesc/GlyphAsc.
@@ -175,26 +175,34 @@ func (m model) treeTitle(st theme.Styles, w int) string {
 const SortPicID = 0x1A6100
 
 // sortPicKey — ключ картинки стрелки: размер клетки, цвет и направление.
-func (m model) sortPicKey(down bool) string {
-	return fmt.Sprint("sort", m.cw, m.ch, m.st.Row.GetForeground(), down)
+func (m model) sortPicKey(st *theme.Styles, down bool) string {
+	r := '↑'
+	if down {
+		r = '↓'
+	}
+	return m.arrowKey(st.Row.GetForeground(), r)
 }
 
 // syncSortPics — передать терминалу картинки стрелок, которых у него ещё
-// нет. Только когда цвет фона известен (как логотип, logo.go): к этому
+// нет. Только когда терминал ответил (как логотип, logo.go): к этому
 // времени программа уже в полноэкранном режиме, а картинки обычного
 // экрана kitty в нём не показывает.
 func (m model) syncSortPics() tea.Cmd {
-	if !m.open || !m.bgKnown || m.cw <= 0 || m.ch <= 0 || m.sortPics == nil {
+	if !m.open || !m.ready || m.cw <= 0 || m.ch <= 0 || m.sortPics == nil {
 		return nil
 	}
-	cw, ch, c := m.cw, m.ch, m.st.Row.GetForeground()
+	cw, ch := m.cw, m.ch
 	var specs []theme.PicSpec
-	for _, down := range []bool{true, false} {
-		specs = append(specs, theme.PicSpec{Key: m.sortPicKey(down), Cols: 1, Rows: 1,
-			Draw: func() []byte { return theme.SortArrow(cw, ch, c, down) }})
+	st := &m.st
+	c := st.Row.GetForeground()
+	for _, c := range []color.Color{c, st.Cursor.GetForeground(), st.Header.GetForeground()} {
+		for _, r := range hintArrows { // в подписях, ряду клавиш (hintrow.go)
+			specs = append(specs, theme.PicSpec{Key: m.arrowKey(c, r), Cols: 1, Rows: 1,
+				Draw: func() []byte { return theme.Arrow(cw, ch, c, r) }})
+		}
 	}
 	if t := m.shownTable(); t != nil { // стрелки у столбца таблицы (tableview.go)
-		specs = append(specs, theme.PicSpec{Key: m.sortPairKey(), Cols: sortMarkW, Rows: 1,
+		specs = append(specs, theme.PicSpec{Key: m.sortPairKey(st), Cols: sortMarkW, Rows: 1,
 			Draw: func() []byte { return theme.SortPair(cw, ch, c) }})
 	}
 	line := m.st.Line
@@ -215,8 +223,8 @@ func (m model) syncSortPics() tea.Cmd {
 // иначе жирным знаком.
 func (m model) sortArrow(st theme.Styles) string {
 	down := !m.sortAsc()
-	if m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(m.sortPicKey(down)) {
-		return theme.PlaceholderRow(m.sortPics.ID(m.sortPicKey(down)), 0, 1)
+	if m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(m.sortPicKey(&st, down)) {
+		return theme.PlaceholderRow(m.sortPics.ID(m.sortPicKey(&st, down)), 0, 1)
 	}
 	g := theme.GlyphDesc
 	if !down {

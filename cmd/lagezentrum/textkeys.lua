@@ -84,7 +84,7 @@ function moves.down()
 	local l2, c2 = pos()
 	if l == l2 and c == c2 then go(l, #line(l)) end
 end
-function moves.top() go(1, 0) end
+function moves.top() go(lagezentrum_first(), 0) end -- title.lua
 function moves.bottom() go(fn.line('$'), #line(fn.line('$'))) end
 function moves.pageup() normal('<C-b>') end
 function moves.pagedown() normal('<C-f>') end

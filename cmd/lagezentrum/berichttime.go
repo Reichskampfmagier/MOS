@@ -164,11 +164,8 @@ func stampHints() []theme.KeyHint {
 
 // ——— Вид ———
 
-// pads — край листа и зазор между ним и временем, когда слева от текста n клеток.
-func (s stampLook) pads(n int) (pad, gap int) {
-	pad = min(PagePad, max(n-s.w-1, 0))
-	return pad, max(min(StampGap, n-pad-s.w), 0)
-}
+// gap — зазор между временем и текстом, когда слева от текста n клеток.
+func (s stampLook) gap(n int) int { return max(min(StampGap, n-s.w), 0) }
 
 // stampX — столбец экрана, с которого стоит время у колонки l; from — где
 // начинается место слева от неё.
@@ -177,8 +174,7 @@ func (l layout) stampX() (x, from int) {
 	if l.two && l.textX > l.sep {
 		from = l.sep + 1
 	}
-	pad, gap := l.look.pads(l.textX - from)
-	return max(l.textX-pad-gap-l.look.w, from), from
+	return max(l.textX-l.look.gap(l.textX-from)-l.look.w, from), from
 }
 
 // stampPlace — где поле, от угла редактора: минуты стоят там же, где стояли в

@@ -247,6 +247,8 @@ local function wrap(text, width)
 	return n
 end
 
+_G.lagezentrum_wrap = wrap
+
 -- title — заголовок h строки row словами: без #, без скрытых знаков.
 local function title(buf, r, row, h)
 	local l = api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ''

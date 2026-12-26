@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"image/color"
+	"strconv"
+	"strings"
 
 	"magicos/internal/theme"
 )
@@ -11,9 +13,8 @@ import (
 // подсветки теряют цвета и оставляют только жирность, курсив и
 // подчёркивание, а нужные группы получают цвета из internal/theme. Текст
 // оформляется яркостью серого, жирным и курсивом; цвет — только
-// состояние (ошибка — коралловым). Под текстом — лист
-// (PageBg), и фоны внутри него считаются от листа, а не от фона терминала:
-// иначе код на нём не виден. Оттенки ещё не выбраны: они все здесь, в hlGroups.
+// состояние (ошибка — коралловым). Оттенки ещё не выбраны: они все здесь, в
+// hlGroups.
 
 // highlightLua — снять цвета со всех групп (ссылки на другие группы
 // остаются), потом задать свои: первый аргумент — таблица имя → вид.
@@ -37,16 +38,15 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 	fg := func(c color.Color) map[string]any { return map[string]any{"fg": hex(c)} }
 	with := func(m map[string]any, k string, v any) map[string]any { m[k] = v; return m }
 	g := st.Gray
-	page := theme.NewPalette(st.PageBg)
 	groups := map[string]map[string]any{
-		"Normal":     fg(g[3]),                       // текст
-		"Title":      with(fg(g[3]), "bold", true),   // заголовки
-		"Comment":    with(fg(g[1]), "italic", true), // комментарии
-		"NonText":    fg(g[0]),                       // служебные знаки
+		"Normal":     fg(g[3]),                         // текст
+		"Title":      with(fg(st.Title), "bold", true), // заголовки
+		"Comment":    with(fg(g[1]), "italic", true),   // комментарии
+		"NonText":    fg(g[0]),                         // служебные знаки
 		"Whitespace": fg(g[0]),
 		"LineNr":     fg(g[0]),
 		"Visual":     {"bg": hex(selBg(st))}, // выделение
-		"Search":     {"bg": hex(selBg(st)), "fg": hex(g[3])},
+		"Search":     {"bg": hex(selBg(st)), "fg": hex(st.Bright)},
 		"CurSearch":  {"bg": hex(st.SelBg), "fg": hex(st.SelFg)},
 		"IncSearch":  {"bg": hex(st.SelBg), "fg": hex(st.SelFg)},
 		"MatchParen": with(fg(g[3]), "bold", true),
@@ -60,7 +60,7 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 		// Форматирование (format.lua): знаки разметки там, где они видны, —
 		// тусклее текста; код и маркер — серым фоном, маркер ярче.
 		"LagezentrumSyntax":    fg(g[1]),
-		"LagezentrumHighlight": {"bg": hex(page.ButtonBgOn[theme.Inactive])},
+		"LagezentrumHighlight": {"bg": hex(st.ButtonBgOn[theme.Inactive])},
 		// Ссылки [[…]] (links.go). Подчёркнуто только то, что открывается щелчком:
 		// обычные ссылки Markdown — нет.
 		"@markup.link":                {},
@@ -68,7 +68,7 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 		"@markup.link.url":            {},
 		"LagezentrumLink":             {"underline": true},
 		"LagezentrumLinkMissing":      with(fg(g[1]), "underline", true),
-		"@markup.raw.markdown_inline": {"bg": hex(page.ButtonBg[theme.Inactive])},
+		"@markup.raw.markdown_inline": {"bg": hex(st.ButtonBg[theme.Inactive])},
 		"LagezentrumBold":             {"bold": true},
 		"LagezentrumItalic":           {"italic": true},
 		"LagezentrumStrike":           {"strikethrough": true},
@@ -78,7 +78,7 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 
 		// Метки Lagezentrum (marks.go). Проба: цвет состояния «активно».
 		"LagezentrumMark":     fg(st.Palette.Active),
-		"LagezentrumFragment": {"bg": hex(page.Tint[theme.Active]), "fg": hex(g[3])},
+		"LagezentrumFragment": {"bg": hex(st.Tint[theme.Active]), "fg": hex(g[3])},
 
 		// Граница блока журнала (bericht.go).
 		"LagezentrumBlock": {"sp": fmt.Sprintf("#%06x", blockMark)},
@@ -88,19 +88,28 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 	}
 	// Заголовки: жирные; ###### — тусклее. sp — уровень для heads.go.
 	for n := 1; n <= 6; n++ {
-		h := with(fg(g[3]), "bold", true)
+		h := with(fg(st.Title), "bold", true)
 		if n == 6 {
 			h = with(fg(g[2]), "bold", true)
 		}
 		h["sp"] = fmt.Sprintf("#%06x", headMark+n)
 		groups[fmt.Sprint("LagezentrumH", n)] = h
 	}
+	for i := range titleCodes { // строки над текстом (title.lua)
+		groups[fmt.Sprint("LagezentrumTitle", i)] = map[string]any{"sp": fmt.Sprintf("#%06x", titleMark+i)}
+	}
 	return groups
 }
 
-// selBg — фон выделения и найденного на листе.
+// hexNum — «#rrggbb» числом, как цвета у Neovim.
+func hexNum(s string) int {
+	n, _ := strconv.ParseInt(strings.TrimPrefix(s, "#"), 16, 32)
+	return int(n)
+}
+
+// selBg — фон выделения и найденного.
 func selBg(st theme.Styles) color.Color {
-	return theme.Mix(st.PageBg, st.Gray[3], theme.MarkAmount)
+	return theme.Mix(st.Bg, st.Gray[3], theme.MarkAmount)
 }
 
 // hex — цвет в виде #rrggbb.

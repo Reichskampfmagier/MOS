@@ -709,9 +709,9 @@ func (m model) fieldBox(st theme.Styles, treeW int) []string {
 	title := f.what
 	icon := ""
 	if f.what == "folder" {
-		icon = m.markCells(markFolded, m.foldStyle(st.List.File))
+		icon = m.markCells(markShut, st.Header)
 	} else if t, ok := typeOf(f.old + f.ext); ok { // новое — по окончанию, прежнее — по имени
-		icon = m.markCells(t.mark, m.iconStyle(t, st.List.File))
+		icon = m.markCells(t.mark, st.Header.Foreground(iconColor(&st, t)))
 	}
 	inner := max(min(FieldW, treeW-2), len(title)+4)
 	room := max(inner-3-2*btoi(icon != ""), 2) // пробелы по краям, каретка, значок

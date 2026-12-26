@@ -103,7 +103,7 @@ func newGraphLive(t *testing.T) *live {
 	t.Helper()
 	lv := newLinks(t, "[[а]] и [[б]], снова [[а|она]], [[n]], [[нет такой]]\n", "фото.png", "Папка/один.md")
 	put(t, lv.m.base, "б.md", "[[в]] [[n]]\n")
-	lv.m.cw, lv.m.ch, lv.m.bgKnown = 10, 20, true
+	lv.m.cw, lv.m.ch, lv.m.ready = 10, 20, true
 	lv.press1("ctrl+y")
 	lv.m.graph.boot = false // запуск — graphboot_test.go
 	lv.calm()
@@ -306,7 +306,7 @@ func TestGraphMoves(t *testing.T) {
 // Терминал не умеет картинок — слово, а не пустое место.
 func TestGraphNoPics(t *testing.T) {
 	lv := newLinks(t, "x\n")
-	lv.m.cw, lv.m.ch, lv.m.bgKnown = 0, 0, true
+	lv.m.cw, lv.m.ch, lv.m.ready = 0, 0, true
 	lv.press1("ctrl+y")
 	if s := ansi.Strip(lv.m.render()); !strings.Contains(s, "no graphics") {
 		t.Error(s)

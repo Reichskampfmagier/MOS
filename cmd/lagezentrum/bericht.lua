@@ -207,6 +207,7 @@ for key, plain in pairs({
 }) do
 	map('i', key, function() -- в самом начале блока
 		local b, l, c = here()
+		if c == 0 and lagezentrum_covered(l) then return "<Cmd>lua lagezentrum_move('left')<CR>" end -- title.lua
 		if not b or c > 0 or not b.skip[l - 1] then return plain end
 		if not b.at[l - 1] then return '' end -- выше — свойства
 		return ('<Cmd>lua lagezentrum_unblock(%d)<CR>'):format(l - 1)
@@ -223,6 +224,12 @@ map('i', '<C-CR>', function() return here() and '<Cmd>lua lagezentrum_block()<CR
 map('s', '<C-CR>', function() return here() and '<Esc><Cmd>lua lagezentrum_block()<CR>' or '<C-CR>' end, {expr = true})
 
 ------------------------------------------------------------------ вид
+
+-- lagezentrum_block_top — сколько строк в начале журнала не видно (title.lua).
+function _G.lagezentrum_block_top(buf)
+	local b = marks(buf)
+	return b.at[b.head] and b.head + 1 or b.head
+end
 
 -- hide — свойства и граница первого блока не видны: над ней ничего нет, и разделять
 -- нечего. Настройки сменились — о них узнаёт Lagezentrum: до кадра, где они видны.

@@ -66,11 +66,6 @@ const (
 	IconDarkAmount  = 0.78
 	IconLightAmount = 0.5
 
-	// PageAmount — лист под текстом заметки (PageBg): доля самого яркого
-	// серого на фоне терминала. Чуть светлее фона: светлый текст на чистом
-	// чёрном режет глаз.
-	PageAmount = 0.08
-
 	// MeterOffAmount — яркость пустой части шкалы (MeterOff): доля самого
 	// яркого серого на фоне терминала.
 	MeterOffAmount = 0.10
@@ -113,8 +108,8 @@ type Palette struct {
 	// Оттенок пробный.
 	SortKey color.Color
 
-	// OpenFile — знак открытого файла в дереве (lagezentrum).
-	OpenFile color.Color
+	// OpenBg — подложка открытого файла в дереве (lagezentrum).
+	OpenBg color.Color
 
 	// IconNote, IconBericht, IconSuper, IconBoard, IconData, IconPass — значки типов файлов
 	// (lagezentrum): не состояние, а тип, поэтому тусклые. Пробные.
@@ -196,9 +191,21 @@ type Palette struct {
 	// (MeterOffAmount).
 	MeterOff color.Color
 
-	// PageBg — лист под текстом для долгого чтения (редактор lagezentrum):
-	// чуть светлее фона терминала (PageAmount). Оттенок пробный.
-	PageBg color.Color
+	// Title — название и заголовки текста, Bright — подпись ярче остальных: строка
+	// под курсором, раздел. Обычно оба — самый яркий серый; у страницы для
+	// чтения (ForPage) — ярче текста.
+	Title, Bright color.Color
+
+	// Action — что делает клавиша, в ряду клавиш: тусклее самой клавиши.
+	Action color.Color
+
+	// Rule — тонкая линия внутри текста: между блоками журнала, под названием.
+	// Обычно — как рамка.
+	Rule color.Color
+
+	// Inverse — светлое под тёмными буквами: текущая вкладка, подпись панели с
+	// фокусом.
+	Inverse color.Color
 
 	// Bg — фон терминала (настоящий или запасной).
 	Bg color.Color
@@ -211,7 +218,11 @@ var fallbackBg = lipgloss.Color("#000000")
 // bg — настоящий цвет фона (может быть nil, тогда берётся чёрный).
 //
 // ОТТЕНКИ ЕЩЁ НЕ ВЫБРАНЫ — это временные значения. Менять их только здесь.
-func NewPalette(bg color.Color) Palette {
+func NewPalette(bg color.Color) Palette { return newPalette(bg, nil) }
+
+// newPalette — палитра под фон bg; tune меняет её основные цвета до того, как от них
+// посчитаны остальные.
+func newPalette(bg color.Color, tune func(*Palette)) Palette {
 	c := lipgloss.Color
 	p := Palette{
 		Active:   c("#7FD18B"),
@@ -232,10 +243,10 @@ func NewPalette(bg color.Color) Palette {
 	// Рамка — серая. Первый акцент — насыщенный и чуть темнее, чем «активно».
 	p.Line = p.Gray[1]
 	p.Accent = c("#2BB04F")
-	p.Accent2 = c("#E35FE8")     // маджента-орхидея (пробный)
-	p.Notice = c("#5C9DFF")      // синий (пробный)
-	p.SortKey = c("#F2A65A")     // оранжевый (пробный) — как Progress
-	p.OpenFile = c("#F2A65A")    // оранжевый — как SortKey
+	p.Accent2 = c("#E35FE8") // маджента-орхидея (пробный)
+	p.Notice = c("#5C9DFF")  // синий (пробный)
+	p.SortKey = c("#F2A65A") // оранжевый (пробный) — как Progress
+	p.OpenBg = c("#2E2E2E")
 	p.IconNote = c("#9A8F78")    // тусклый песочный
 	p.IconBericht = c("#A8794A") // тусклый оранжевый
 	p.IconSuper = c("#4A9A94")   // тусклый бирюзовый
@@ -251,13 +262,16 @@ func NewPalette(bg color.Color) Palette {
 	p.LogoShine = c("#FFFFFF")   // блик — белый
 	p.BusyDeep = c("#6528D8")    // тёмный насыщенный фиолетовый (пробный)
 	p.MapInk = p.Gray[2]         // приглушённые тайлы (пробный)
+	p.Title, p.Bright, p.Inverse, p.Rule, p.Action = p.Gray[3], p.Gray[3], p.Gray[3], p.Line, p.Gray[1]
+	if tune != nil {
+		tune(&p)
+	}
 	if bg == nil {
 		bg = fallbackBg
 	}
 	p.Bg = bg
 	p.Map = newMapColors(p) // от фона: Bg уже есть
 	p.Night = Mix(bg, p.Busy, NightAmount)
-	p.PageBg = Mix(bg, p.Gray[3], PageAmount)
 	p.MeterOff = Mix(bg, p.Gray[3], MeterOffAmount)
 	p.Day = Mix(bg, c("#E8DCA8"), DayAmount) // бледный солнечный (пробный)
 	for st := range nStates {

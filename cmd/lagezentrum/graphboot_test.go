@@ -36,7 +36,7 @@ func TestGraphQueue(t *testing.T) {
 // же вкладку — без запуска, закрыли и открыли — с ним. Клавиша показывает всё сразу.
 func TestGraphBoot(t *testing.T) {
 	lv := newLinks(t, "[[а]] и [[б]]\n", "в.md", "г.md", "д.md")
-	lv.m.cw, lv.m.ch, lv.m.bgKnown = 10, 20, true
+	lv.m.cw, lv.m.ch, lv.m.ready = 10, 20, true
 	lv.press1("ctrl+y")
 	g := lv.m.graph
 	n, steps := -1, 0

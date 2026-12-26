@@ -185,12 +185,26 @@ func FoldMark(w, h int, c color.Color, open bool) []byte {
 	})
 }
 
-// Chevron — уголок «>» картинкой на две клетки w×h пикселей (PNG, 2w×h):
-// курсор дерева; double — «>>», перемещение. Без картинок — GlyphRight,
-// GlyphMove.
-func Chevron(w, h int, c color.Color, double bool) []byte {
+// Chevron — знак папки в дереве картинкой на две клетки w×h пикселей (PNG,
+// 2w×h): тонкий уголок, вправо у свёрнутой, вниз (open) у раскрытой. Без картинок
+// — GlyphFold, GlyphUnfold.
+func Chevron(w, h int, c color.Color, open bool) []byte {
+	cx, cy, side := float64(w)*MarkMidX, float64(h)*MarkMid, markSide(w, h)
+	a, t := side*ChevronOne, math.Max(side*ChevronThin, 1.2)/2 // половина высоты уголка и его линии
+	return triangle(2*w, h, c, 0, 0, float64(2*w), float64(h), func(x, y float64) bool {
+		u, v := x-cx, y-cy
+		if open {
+			u, v = v, u
+		}
+		return segDist(u, math.Abs(v), a/2, 0, -a/2, a) <= t
+	})
+}
+
+// MoveMark — «>>» картинкой на две клетки w×h пикселей (PNG, 2w×h): сюда отпустят
+// перетаскиваемое. Без картинок — GlyphMove.
+func MoveMark(w, h int, c color.Color) []byte {
 	p := NewPicture(2*w, h)
-	drawChevron(p, float64(w)*MarkMidX, float64(h)*MarkMid, markSide(w, h), c, double)
+	drawChevron(p, float64(w)*MarkMidX, float64(h)*MarkMid, markSide(w, h), c)
 	return encode(p)
 }
 
@@ -214,40 +228,19 @@ func UpArrow(w, h int, c color.Color) []byte {
 func DropLine(w, h, cells, from int, c color.Color) []byte {
 	p := NewPicture(w*cells, h)
 	side, cy := markSide(w, h), float64(h)/2
-	drawChevron(p, float64(w)*MarkMidX, cy, side, c, true)
+	drawChevron(p, float64(w)*MarkMidX, cy, side, c)
 	p.Line(float64(w*from), cy, float64(w*cells), cy, math.Max(side*MarkStroke, 1.2), 0, c)
 	return encode(p)
 }
 
-// drawChevron кладёт на p уголок «>» (double — два подряд) серединой в
-// (cx, cy).
-func drawChevron(p *Picture, cx, cy, side float64, c color.Color, double bool) {
+// drawChevron кладёт на p «>>» серединой в (cx, cy).
+func drawChevron(p *Picture, cx, cy, side float64, c color.Color) {
 	t := math.Max(side*MarkStroke, 1.2) / 2
 	a := side * ChevronSize // половина высоты и ширина уголка
-	shift := 0.0            // от середины до каждого из двух
-	if double {
-		shift = side * 0.22
-	}
+	shift := side * 0.22    // от середины до каждого из двух
 	fillShape(p, c, 0, 0, float64(p.W), float64(p.H), func(x, y float64) bool {
 		u, v := x-cx, math.Abs(y-cy)
 		return segDist(u-shift, v, a/2, 0, -a/2, a) <= t || segDist(u+shift, v, a/2, 0, -a/2, a) <= t
-	})
-}
-
-// OpenMark — знак открытого файла картинкой на две клетки w×h пикселей
-// (PNG, 2w×h): ⧋, повёрнутый остриём вправо, — черта и контур
-// треугольника.
-func OpenMark(w, h int, c color.Color) []byte {
-	side := markSide(w, h)
-	cx, cy := float64(w)*MarkMidX, float64(h)*MarkMid
-	t := math.Max(side*MarkStroke, 1.2) / 2
-	a := side/2 - t
-	bar, tip := cx-side/2+t, cx+side/2-t
-	base := bar + 4.2*t
-	return triangle(2*w, h, c, 0, 0, float64(2*w), float64(h), func(x, y float64) bool {
-		v := math.Abs(y - cy)
-		return segDist(x, v, base, 0, base, a) <= t || segDist(x, v, base, a, tip, 0) <= t ||
-			segDist(x, v, bar, 0, bar, a) <= t
 	})
 }
 
@@ -267,6 +260,8 @@ const (
 	UpArrowHead = 0.36
 	ChevronSize = 0.34
 	FoldSize    = 0.8
+	ChevronOne  = 0.36
+	ChevronThin = 0.1
 )
 
 // segDist — расстояние от точки до отрезка.

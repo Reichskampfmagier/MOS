@@ -15,7 +15,7 @@ import (
 // graphic — окно, как в kitty: клетка 10×20, картинки доходят сразу.
 func graphic(lv *live) {
 	lv.m.open = true
-	lv.m.cw, lv.m.ch, lv.m.bgKnown = 10, 20, true
+	lv.m.cw, lv.m.ch, lv.m.ready = 10, 20, true
 	lv.m.ed.lua(highlightLua, hlGroups(lv.m.st))
 }
 
@@ -54,10 +54,10 @@ func TestNvimBigHeads(t *testing.T) {
 	lv.press("down right right right")
 	lv.pump("курсор на 4-й букве", func(m model) bool {
 		c := m.cursor()
-		return m.pos == [2]int{2, 6} && c != nil && c.X == l.textX+6 && c.Y == 1+2
+		return m.pos == [2]int{2, 6} && c != nil && c.X == l.textX+5 && c.Y == 1+2
 	})
-	// Клик в букву крупного заголовка: 5-я буква — столбцы 8 и 9.
-	ms := tea.Mouse{X: l.textX + 9, Y: 2, Button: tea.MouseLeft}
+	// Клик в букву крупного заголовка: 5-я буква — столбцы 7 и 8.
+	ms := tea.Mouse{X: l.textX + 8, Y: 2, Button: tea.MouseLeft}
 	lv.update(tea.MouseClickMsg(ms))
 	lv.update(tea.MouseReleaseMsg(ms))
 	lv.pump("клик", func(m model) bool { return m.pos == [2]int{2, 7} })
@@ -95,7 +95,7 @@ func TestNvimBigHeadsWrap(t *testing.T) {
 		var all []string
 		for i, x := range b.lines {
 			all = append(all, b.text(i))
-			if c := headCols(b.chars[x[0]:x[1]], level); c > TextWMax {
+			if c := headCols(b.chars[x[0]:x[1]], HeadScales[level-1]); c > TextWMax {
 				t.Errorf("уровень %d: строка шириной %d", level, c)
 			}
 		}
@@ -157,7 +157,7 @@ func TestNvimBigHeadsScroll(t *testing.T) {
 func TestDrawHead(t *testing.T) {
 	for level := 1; level <= len(HeadScales); level++ {
 		chars := headChars("Щётка  Jgy")
-		cols := headCols(chars, level)
+		cols := headCols(chars, HeadScales[level-1])
 		img, err := png.Decode(bytes.NewReader(drawHead(chars, HeadScales[level-1], cols, 10, 20, sized(settings{}, 80, 20).st.Gray[3])))
 		if err != nil || img.Bounds().Dx() != cols*10 || img.Bounds().Dy() != 40 {
 			t.Fatalf("уровень %d: %v %v", level, img.Bounds(), err)
@@ -214,8 +214,8 @@ func TestNvimClickNoSelect(t *testing.T) {
 		x, y, dx int
 		want     [2]int
 	}{
-		{20, 1, 0, [2]int{2, 13}}, // # Большой заголовок: 11-я буква
-		{20, 4, 1, [2]int{4, 17}}, // ## Второй уровень: мышь дрогнула
+		{17, 1, 0, [2]int{2, 13}}, // # Большой заголовок: 11-я буква
+		{17, 4, 1, [2]int{4, 17}}, // ## Второй уровень: мышь дрогнула
 		{10, 10, 0, [2]int{9, 13}},
 	} {
 		lv.press("ctrl+home")

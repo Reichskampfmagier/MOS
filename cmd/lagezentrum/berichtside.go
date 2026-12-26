@@ -276,7 +276,7 @@ func (s stampLook) fit(room int) stampLook {
 }
 
 // lead — место слева от текста с обычными зазорами, tight — в тесноте.
-func (s stampLook) lead() int  { return 1 + s.w + StampGap + PagePad }
+func (s stampLook) lead() int  { return 1 + s.w + StampGap }
 func (s stampLook) tight() int { return s.w + 2 }
 
 // text — время stamp («2026-12-26 10:42» или noStamp) шириной s.w.

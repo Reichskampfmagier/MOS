@@ -37,6 +37,17 @@ func TestLatency(t *testing.T) {
 	latency(t, lv)
 }
 
+// То же с названием и фактами, ссылки в каждом абзаце.
+func TestLatencyTitle(t *testing.T) {
+	text := "---\nсезон: осень\n---\n\n" + strings.Repeat("## Раздел\n\nОбычный абзац со [[Вода|ссылкой]] и ещё одной — [[Цвет]], достаточно длинный, чтобы переноситься по ширине колонки.\n\n", 2000)
+	lv := titled(t, "Щука.md", text, 220, 60)
+	lv.pump("текст", screenHas("Обычный абзац"))
+	lv.typ(ctrlI)
+	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" })
+	lv.settle()
+	latency(t, lv)
+}
+
 // То же в двойной вкладке: рядом такая же длинная заметка.
 func TestLatencySplit(t *testing.T) {
 	lv := newSplit(t, 220, 60)

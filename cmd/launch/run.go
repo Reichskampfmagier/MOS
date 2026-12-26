@@ -107,10 +107,14 @@ func start(a app) error {
 
 // command — что запускать: Exec, а для Terminal=true — Exec в окне kitty.
 // У такого окна app_id — id приложения: так лаунчер узнаёт его среди
-// других окон kitty (windowsOf).
+// других окон kitty (windowsOf). CellH — высота строки, только у этого окна.
 func command(a app) []string {
 	if a.Terminal {
-		return append([]string{"kitty", "--class", strings.TrimSuffix(a.ID, ".desktop")}, a.Exec...)
+		argv := []string{"kitty", "--class", strings.TrimSuffix(a.ID, ".desktop")}
+		if a.CellH != "" {
+			argv = append(argv, "-o", "modify_font=cell_height "+a.CellH)
+		}
+		return append(argv, a.Exec...)
 	}
 	return a.Exec
 }

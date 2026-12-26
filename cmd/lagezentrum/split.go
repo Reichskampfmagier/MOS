@@ -88,6 +88,14 @@ func (m model) halfFile(k int) string {
 	return m.tabs[i]
 }
 
+// paneFile — файл в колонке текста k.
+func (m model) paneFile(k int) string {
+	if m.split {
+		return m.halfFile(k)
+	}
+	return m.file
+}
+
 // openFiles — все открытые файлы.
 func (m model) openFiles() []string {
 	var out []string

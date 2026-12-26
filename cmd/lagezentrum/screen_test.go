@@ -139,7 +139,7 @@ func TestRenderRow(t *testing.T) {
 		ev("hl_attr_define", []any{2, map[string]any{"foreground": 0xff0000, "bold": true}, map[string]any{}, []any{}}),
 		ev("grid_line", []any{1, 0, 0, cells([]any{"a", 2}, []any{"日", 0}, []any{""}, []any{"😀"}, []any{""}, []any{"b"}, []any{"c"}, []any{"日"}), false}))
 	for _, w := range []int{8, 7, 10, 3, 2} {
-		r := s.rows(w, 2, nil)
+		r := s.rows(w, 2)
 		for i, row := range r {
 			if got := lipgloss.Width(row); got != w {
 				t.Errorf("ширина %d, строка %d: %d %q", w, i, got, ansi.Strip(row))
@@ -147,60 +147,25 @@ func TestRenderRow(t *testing.T) {
 		}
 	}
 	// Широкий знак у самого края не влезает — пробел.
-	if got := ansi.Strip(s.rows(8, 1, nil)[0]); got != "a日😀bc " {
+	if got := ansi.Strip(s.rows(8, 1)[0]); got != "a日😀bc " {
 		t.Errorf("строка %q", got)
 	}
-	if got := ansi.Strip(s.rows(2, 1, nil)[0]); got != "a " {
+	if got := ansi.Strip(s.rows(2, 1)[0]); got != "a " {
 		t.Errorf("узкая строка %q", got)
 	}
 	// Оформление: красный жирный — только у a.
-	if row := s.rows(8, 1, nil)[0]; !strings.HasPrefix(row, "\x1b[38;2;255;0;0;1ma") && !strings.HasPrefix(row, "\x1b[1;38;2;255;0;0ma") {
+	if row := s.rows(8, 1)[0]; !strings.HasPrefix(row, "\x1b[38;2;255;0;0;1ma") && !strings.HasPrefix(row, "\x1b[1;38;2;255;0;0ma") {
 		t.Errorf("нет оформления у a: %q", row)
 	}
 }
 
-// Лист под текстом: фон у каждой клетки, но свой фон (код, выделение) главнее.
-func TestRenderPage(t *testing.T) {
-	s := newScreen()
-	applyOK(t, s, ev("grid_resize", []any{1, 4, 1}),
-		ev("hl_attr_define", []any{1, map[string]any{"background": 0x112233}, map[string]any{}, []any{}}),
-		ev("grid_line", []any{1, 0, 0, cells([]any{"a", 0}, []any{"b", 1}), false}))
-	page := ansi.Style{}.BackgroundColor(ansi.TrueColor(0x141414)).String()
-	rows := s.rows(6, 2, ansi.TrueColor(0x141414))
-	if !strings.HasPrefix(rows[0], page+"a") || !strings.Contains(rows[0], "48;2;17;34;51mb") || !strings.HasSuffix(rows[0], page+"  \x1b[m") {
-		t.Errorf("строка %q", rows[0])
-	}
-	if rows[1] != page+"      \x1b[m" {
-		t.Errorf("пустая строка %q", rows[1])
-	}
-}
-
-// Сбоку от текста лист шириной PagePad, дальше — фон терминала; тесно — лист до края.
-func TestPageSide(t *testing.T) {
-	page := ansi.TrueColor(0x101010)
-	sheet := func(n int) string { return ansi.Style{}.BackgroundColor(page).Styled(strings.Repeat(" ", n)) }
-	for _, c := range []struct {
-		n    int
-		left bool
-		want string
-	}{
-		{PagePad + 3, true, "   " + sheet(PagePad)},
-		{PagePad + 3, false, sheet(PagePad) + "   "},
-		{2, true, sheet(2)},
-		{0, false, ""},
-	} {
-		if got := pageSide(c.n, c.left, page); got != c.want {
-			t.Errorf("%d, слева %v: %q, нужно %q", c.n, c.left, got, c.want)
-		}
-	}
-}
-
+// Фокус не в тексте: цвета тусклее, фон и жирность прежние.
 // Правая половина широкого знака без левой (Neovim перерисовал часть
 // строки) — пробел, ширина та же.
 func TestRenderOrphan(t *testing.T) {
 	s := newScreen()
 	applyOK(t, s, ev("grid_resize", []any{1, 4, 1}), ev("grid_line", []any{1, 0, 0, cells([]any{""}, []any{"a"}, []any{"b"}, []any{"c"}), false}))
-	if got := ansi.Strip(s.rows(4, 1, nil)[0]); got != " abc" {
+	if got := ansi.Strip(s.rows(4, 1)[0]); got != " abc" {
 		t.Errorf("строка %q", got)
 	}
 }

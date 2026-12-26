@@ -88,7 +88,7 @@ func (s Styles) TabRow(tabs []Tab, cur int) string {
 // кто строит строку (superfetch).
 func (s Styles) TabName(name string, current bool) string {
 	if current {
-		return lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3]).Render(name)
+		return lipgloss.NewStyle().Foreground(s.Bg).Background(s.Inverse).Render(name)
 	}
 	return lipgloss.NewStyle().Foreground(s.Gray[1]).Render(name)
 }
@@ -97,7 +97,7 @@ func (s Styles) TabName(name string, current bool) string {
 // тусклым серым, имя — серым или цветом состояния.
 func (s Styles) tab(t Tab, current bool) string {
 	if current && t.Pair != "" {
-		on := lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3])
+		on := lipgloss.NewStyle().Foreground(s.Bg).Background(s.Inverse)
 		first, second := on, on.Foreground(s.Gray[1])
 		if t.Right {
 			first, second = second, first
@@ -105,7 +105,7 @@ func (s Styles) tab(t Tab, current bool) string {
 		return on.Render(" "+t.Key) + first.Render(t.Name) + on.Foreground(s.Gray[1]).Render(TabPair) + second.Render(t.Pair) + on.Render(" ")
 	}
 	if current {
-		return lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3]).Render(" " + t.Key + t.Name + " ")
+		return lipgloss.NewStyle().Foreground(s.Bg).Background(s.Inverse).Render(" " + t.Key + t.Name + " ")
 	}
 	if t.Pair != "" {
 		t.Name += TabPair + t.Pair

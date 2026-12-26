@@ -9,3 +9,5 @@ Exec=lagezentrum
 Terminal=true
 Categories=Utility;TextEditor;
 X-MagicOS-Mode=full
+# Строка на 3 пикселя выше обычной: в базе читают подолгу. Только в этом окне (launch передаёт kitty).
+X-MagicOS-CellHeight=3px

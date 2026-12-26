@@ -164,8 +164,8 @@ type sepAt struct {
 // sortMark — две маленькие стрелки у столбца, по которому идёт сортировка.
 // Картинкой, если она уже у терминала.
 func (m model) sortMark(st theme.Styles) string {
-	if m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(m.sortPairKey()) {
-		return theme.PlaceholderRow(m.sortPics.ID(m.sortPairKey()), 0, sortMarkW)
+	if key := m.sortPairKey(&st); m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(key) {
+		return theme.PlaceholderRow(m.sortPics.ID(key), 0, sortMarkW)
 	}
 	return st.Row.Render(theme.GlyphAsc + theme.GlyphDesc)
 }
@@ -173,8 +173,8 @@ func (m model) sortMark(st theme.Styles) string {
 const sortMarkW = 2
 
 // sortPairKey — ключ картинки стрелок: размер клетки и цвет.
-func (m model) sortPairKey() string {
-	return fmt.Sprint("pair", m.cw, m.ch, m.st.Row.GetForeground())
+func (m model) sortPairKey(st *theme.Styles) string {
+	return fmt.Sprint("pair", m.cw, m.ch, st.Row.GetForeground())
 }
 
 // tableHeader — имена столбцов; у тех, по которым идёт сортировка, — стрелки.

@@ -36,10 +36,10 @@ import (
 // терминал без графики, картинка ещё в пути, знака нет в шрифте, часть
 // заголовка за краем экрана, на нём выделение, найденное или (в write) курсор.
 
-// HeadScales — во сколько раз заголовок крупнее текста: #, ##, ###, ####.
-// ##### и ###### — обычного размера (жирный и он же тусклее). Больше 2 не
-// влезет: под строку заголовка отведено две строки.
-var HeadScales = []float64{2, 1.7, 1.45, 1.2}
+// HeadScales — во сколько раз заголовок крупнее текста: #, ##, ###. Остальные —
+// обычного размера (жирный, ###### — тусклее). Больше 2 не влезет: под строку
+// заголовка отведено две строки, а вдвое крупнее текста — название (title.go).
+var HeadScales = []float64{1.7, 1.5, 1.25}
 
 // HeadPicID — первый номер картинок заголовков у терминала.
 const HeadPicID = 0x1B0000
@@ -229,7 +229,7 @@ type headText struct {
 
 // bigHeads — рисовать ли заголовки крупно: терминал показывает картинки,
 // известны фон и размер клетки.
-func (m model) bigHeads() bool { return m.cw > 0 && m.ch > 0 && m.bgKnown && m.headPics != nil }
+func (m model) bigHeads() bool { return m.cw > 0 && m.ch > 0 && m.ready && m.headPics != nil }
 
 // headsOn — заголовки, которые сейчас видны картинками.
 func (m model) headsOn(l layout) []bigHead {
@@ -240,7 +240,8 @@ func (m model) headsOn(l layout) []bigHead {
 	for _, b := range m.scr.part(l).heads(l.textW, l.h, m.busyBg()) {
 		ready := true
 		for i := range b.lines {
-			ready = ready && m.headPics.pics.Sent(m.headKey(b.level, b.part(i)))
+			_, ok := m.headPic(b.scale(), b.part(i))
+			ready = ready && ok
 		}
 		if ready {
 			out = append(out, b)
@@ -259,8 +260,17 @@ func (m model) busyBg() map[int]bool {
 	return out
 }
 
+// headPic — картинка крупной строки, если она уже у терминала.
+func (m model) headPic(scale float64, chars []headChar) (id uint32, ok bool) {
+	key := m.headKey(scale, chars, m.st.Title)
+	if !m.headPics.pics.Sent(key) {
+		return 0, false
+	}
+	return m.headPics.pics.ID(key), true
+}
+
 // headKey — ключ картинки: всё, от чего зависит её вид.
-func (m model) headKey(level int, chars []headChar) string {
+func (m model) headKey(scale float64, chars []headChar, fg color.Color) string {
 	var s strings.Builder
 	for _, c := range chars {
 		s.WriteString(c.text)
@@ -268,16 +278,16 @@ func (m model) headKey(level int, chars []headChar) string {
 			s.WriteByte(0)
 		}
 	}
-	return fmt.Sprint("head", m.cw, m.ch, m.st.Gray[3], level, s.String())
+	return fmt.Sprint("head", m.cw, m.ch, fg, scale, s.String())
 }
 
 // headCols — ширина картинки в клетках.
-func headCols(chars []headChar, level int) int {
+func headCols(chars []headChar, scale float64) int {
 	w := 0
 	for _, c := range chars {
 		w += c.w
 	}
-	return int(math.Ceil(float64(w) * HeadScales[level-1]))
+	return int(math.Ceil(float64(w) * scale))
 }
 
 // syncHeads — передать терминалу картинки заголовков, которых у него нет, и
@@ -299,24 +309,30 @@ func (m model) syncHeads() tea.Cmd {
 	}
 	p.turn++
 	var specs []theme.PicSpec
-	add := func(level int, chars []headChar) {
-		b := bigHead{level: level, lines: [][2]int{{0, len(chars)}}, chars: chars}
-		text := b.text(0)
-		if !theme.TermHas(true, text) {
+	fg := m.st.Title
+	add := func(scale float64, chars []headChar) {
+		b := bigHead{lines: [][2]int{{0, len(chars)}}, chars: chars}
+		if !theme.TermHas(true, b.text(0)) {
 			return
 		}
-		key := m.headKey(level, chars)
+		cw, ch, cols := m.cw, m.ch, headCols(chars, scale)
+		key := m.headKey(scale, chars, fg)
 		p.used[key] = p.turn
-		cw, ch, fg, cols := m.cw, m.ch, m.st.Gray[3], headCols(chars, level)
 		specs = append(specs, theme.PicSpec{Key: key, Cols: cols, Rows: 2,
-			Draw: func() []byte { return drawHead(chars, HeadScales[level-1], cols, cw, ch, fg) }})
+			Draw: func() []byte { return drawHead(chars, scale, cols, cw, ch, fg) }})
 	}
 	if m.file != "" || l.two {
 		for k := range 1 + btoi(l.two) {
 			p := l.on(k)
+			if m.ed != nil && m.ed.title { // название — и пока его не видно: к нему вернутся
+				chars := headChars(noteName(m.paneFile(k)))
+				for _, x := range wrapHead(chars, int(float64(p.textW)/TitleScale)) {
+					add(TitleScale, chars[x[0]:x[1]])
+				}
+			}
 			for _, b := range m.scr.part(p).heads(p.textW, p.h, nil) {
 				for _, x := range b.lines {
-					add(b.level, b.chars[x[0]:x[1]])
+					add(b.scale(), b.chars[x[0]:x[1]])
 				}
 			}
 		}
@@ -326,7 +342,7 @@ func (m model) syncHeads() tea.Cmd {
 			}
 			chars := headChars(h.text)
 			for _, x := range wrapHead(chars, headWidth(l.textW, h.level)) {
-				add(h.level, chars[x[0]:x[1]])
+				add(HeadScales[h.level-1], chars[x[0]:x[1]])
 			}
 		}
 	}
@@ -353,6 +369,23 @@ func (p *headPics) drop(which func(key string) bool) tea.Cmd {
 	return tea.Raw(p.pics.Drop(keys))
 }
 
+// gridFace — шрифт в scale раз крупнее текста терминала. Строка бывает выше, чем
+// нужно шрифту (modify_font cell_height), поэтому размер — такой, чтобы буквы
+// встали на свои клетки, а не наезжали друг на друга.
+func gridFace(bold bool, scale float64, cw, ch int) font.Face {
+	px := math.Round(scale * float64(ch))
+	face := theme.TermFace(bold, px)
+	if face == nil {
+		return nil
+	}
+	if a, ok := face.GlyphAdvance('0'); ok && a > 0 {
+		if k := scale * float64(cw) * 64 / float64(a); k < 0.98 {
+			return theme.TermFace(bold, math.Round(px*k))
+		}
+	}
+	return face
+}
+
 // headFont — лицо шрифта нельзя использовать из двух горутин сразу.
 var headFont sync.Mutex
 
@@ -363,7 +396,7 @@ func drawHead(chars []headChar, scale float64, cols, cw, ch int, fg color.Color)
 	img := image.NewNRGBA(image.Rect(0, 0, cols*cw, 2*ch))
 	headFont.Lock()
 	defer headFont.Unlock()
-	if face := theme.TermFace(true, math.Round(scale*float64(ch))); face != nil {
+	if face := gridFace(true, scale, cw, ch); face != nil {
 		d := font.Drawer{Dst: img, Src: image.NewUniform(fg), Face: face}
 		y := fixed.I(2*ch) - face.Metrics().Descent
 		x := 0
@@ -390,13 +423,13 @@ func drawHead(chars []headChar, scale float64, cols, cw, ch int, fg color.Color)
 func (m model) drawHeads(l layout, rows []string) {
 	for _, b := range m.headsOn(l) {
 		for i := range b.rows {
-			rows[b.row+i] = pageGap(l.textW, m.st.PageBg)
+			rows[b.row+i] = spaces(l.textW)
 		}
 		for i, x := range b.lines {
-			cols := headCols(b.chars[x[0]:x[1]], b.level)
-			id := m.headPics.pics.ID(m.headKey(b.level, b.part(i)))
+			cols := headCols(b.chars[x[0]:x[1]], b.scale())
+			id, _ := m.headPic(b.scale(), b.part(i))
 			for j := range 2 {
-				rows[b.row+2*i+j] = onPage(theme.PlaceholderRow(id, j, cols)+strings.Repeat(" ", max(l.textW-cols, 0)), m.st.PageBg)
+				rows[b.row+2*i+j] = theme.PlaceholderRow(id, j, cols) + spaces(l.textW-cols)
 			}
 		}
 	}
@@ -454,6 +487,7 @@ func (e *editor) setBig(on bool) {
 		scales = HeadScales
 	}
 	e.lua("lagezentrum_big(...)", scales)
+	e.lua("lagezentrum_title(...)", map[bool]float64{true: TitleScale}[on])
 }
 
 // parseHeads — список заголовков из уведомления Neovim.

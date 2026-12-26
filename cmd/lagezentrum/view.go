@@ -15,10 +15,6 @@ import (
 // Sway и панелям.
 const WindowTitle = "Lagezentrum"
 
-// HelpKey — подпись внизу вместо строки подсказок, которая не влезла
-// (theme.HintsKey, но помощь здесь — Ctrl+H: буквы принадлежат тексту).
-const HelpKey = "ctrl+h help"
-
 // View — кадр.
 func (m model) View() tea.View {
 	v := tea.NewView(m.render())
@@ -28,6 +24,7 @@ func (m model) View() tea.View {
 	v.WindowTitle = WindowTitle
 	v.ReportFocus = true // уход фокуса из окна — автосохранение (BlurMsg)
 	v.Cursor = m.cursor()
+	v.BackgroundColor = theme.PageColor // всё окно серое, вместе с полями терминала; при выходе — его цвет
 	return v
 }
 
@@ -186,9 +183,9 @@ func (m model) topLine(st theme.Styles, l layout) string {
 	return m.treeTitle(st, l.treeW) + m.barJoint(st, "┬", m.drag) + tabs
 }
 
-// bottomLine — нутро нижней линии: под деревом — линия, под редактором —
-// открытый файл, режим Neovim, строка и столбец курсора; справа —
-// короткое сообщение Neovim или ошибка. Неизвестное — прочерк. Открыта
+// bottomLine — нутро нижней линии: под деревом — выделенное, под текстом — режим и
+// раздел, где курсор, у правого края текста — сколько пройдено; ещё правее не
+// бывает ничего, кроме сообщения Neovim или ошибки, которым не хватило места. Открыта
 // командная строка — она на всю ширину под редактором (cmdview.go).
 func (m model) bottomLine(st theme.Styles, l layout) string {
 	var tree string
@@ -202,44 +199,52 @@ func (m model) bottomLine(st theme.Styles, l layout) string {
 		}
 	}
 	left, right := m.statusItems(st)
-	return tree + items(st, left, right, l.editW)
+	from, to := m.axis(l)-1, l.editW-1
+	if m.onText() {
+		p := l
+		if l.two {
+			p = l.on(1)
+		}
+		to = min(p.textX+p.textW-l.editX+1, to)
+	}
+	return tree + itemsAt(st, left, right, l.editW, from, to)
 }
 
-// statusItems — подписи нижней линии: слева — файл, режим, позиция;
-// справа — сообщение (если влезает в строку) или ошибка.
+// onText — на экране текст, а не таблица или граф.
+func (m model) onText() bool { return m.file != "" && m.table() == "" && !m.graphOn() && m.scr != nil }
+
+// SectionMax — длиннее раздел в нижней линии обрезается.
+const SectionMax = 40
+
+// statusItems — подписи нижней линии: слева — режим и раздел, справа — сообщение
+// (если влезает в строку), ошибка, сколько пройдено.
 func (m model) statusItems(st theme.Styles) (left, right []string) {
-	item := func(s string) string { return " " + st.Row.Render(s) + " " }
-	file, mode, pos := "—", "—", "—"
-	if m.scr != nil {
-		if m.file != "" {
-			file = m.file
-		}
-		mode = m.modeLabel()
-		if m.pos[0] > 0 {
-			pos = posText(m.pos[0], m.pos[1])
-		}
-	}
-	// Короткий режим добирается линией после подписи, а не пробелами в ней:
-	// отступы у всех подписей одинаковые, а позиция не прыгает.
-	fill := ""
-	if mode != "—" {
-		fill = st.FrameLine(max(ModeW-ansi.StringWidth(mode), 0))
-	}
-	left = []string{item(file), item(mode) + fill, item(pos)}
-	if m.table() != "" {
+	switch {
+	case m.table() != "":
 		left = m.tableItems(st)
-	}
-	if m.graphOn() {
+	case m.graphOn():
 		left = m.graphItems(st)
+	default:
+		mode := "—"
+		if m.scr != nil {
+			mode = m.modeLabel()
+		}
+		left = []string{" " + lipgloss.NewStyle().Foreground(st.Bright).Render(mode) + " "}
+		if m.onText() && m.section != "" {
+			left = append(left, " "+st.Row.Render(ansi.Truncate(plainText(safeName(m.section)), SectionMax, "…"))+" ")
+		}
 	}
 	if msg, ok := m.msgInLine(st, left); ok {
 		return left, []string{msg}
 	}
-	if m.err != "" {
-		right = []string{" " + st.Error.Render(theme.GlyphError+" "+m.err) + " "}
+	if m.onText() && m.pos[0] > 0 && m.part >= 0 {
+		right = []string{" " + st.Row.Render(fmt.Sprintf("%d %%", m.part)) + " "}
 	}
 	if m.inConflict() {
-		right = append(right, " "+st.Chip(theme.Paused, "changed on disk")+" ")
+		right = append([]string{" " + st.Chip(theme.Paused, "changed on disk") + " "}, right...)
+	}
+	if m.err != "" {
+		right = append([]string{" " + st.Error.Render(theme.GlyphError+" "+m.err) + " "}, right...)
 	}
 	return left, right
 }
@@ -260,9 +265,6 @@ func (m model) msgInLine(st theme.Styles, left []string) (string, bool) {
 	}
 	return msg, used+1+lipgloss.Width(msg)+1 <= m.layout().editW
 }
-
-// ModeW — ширина слова режима: соседние подписи не прыгают.
-const ModeW = len("command")
 
 // modeWord — режим Neovim (mode_change) коротким словом.
 // word — режим Neovim словом (modeWord), select — по слову Neovim
@@ -294,11 +296,6 @@ func modeWord(mode string) string {
 	return "normal" // normal, operator и служебные (more, showmatch…)
 }
 
-// posText — строка и столбец курсора. Без пробелов для ровной ширины:
-// позиция — последняя подпись слева, после неё только линия, двигать
-// нечего.
-func posText(line, col int) string { return fmt.Sprintf("%d:%d", line, col) }
-
 // editorRows — редактор: l.h строк по l.editW знаков — экран Neovim
 // колонкой посередине (layout.go).
 // Поверх — меню Alt+V или подсказки сеткой. Файла нет — серое «no file».
@@ -316,19 +313,19 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = m.graphRows(st, l) // graph.go
 	} else if m.scr != nil && (m.file != "" || l.two) {
 		rows = make([]string, l.h)
-		page := st.PageBg // лист под текстом: колонка и края по бокам
 		x := l.editX
 		for k := range 1 + btoi(l.two) { // у двойной вкладки две колонки
 			p := l.on(k)
-			text := m.scr.part(p).rows(p.textW, l.h, page)
-			m.drawHeads(p, text) // крупные заголовки (heads.go)
+			text := m.scr.part(p).rows(p.textW, l.h)
+			m.drawHeads(p, text)                    // крупные заголовки (heads.go)
+			m.drawTitle(st, p, m.paneFile(k), text) // название и факты (title.go)
 			blocks := m.scr.blocks(p, !l.two || p.textX == l.textX)
 			drawBlocks(st, p, text, blocks, m.sepOf(k) == sepLine) // журнал (bericht.go)
 			before, n := "", p.textX-x
 			if k == 1 {
-				before, n = pageSide(l.sep-x, false, page)+joint(st, "│"), p.textX-l.sep-1
+				before, n = spaces(l.sep-x)+joint(st, "│"), p.textX-l.sep-1
 			}
-			left := before + pageSide(n, true, page)
+			left := before + spaces(n)
 			for i := range rows {
 				if blocks != nil {
 					left = before + stampSide(st, n, p.look, blocks[i])
@@ -337,7 +334,7 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			}
 			x = p.textX + p.textW
 		}
-		right := pageSide(l.editX+l.editW-x, false, page)
+		right := spaces(l.editX + l.editW - x)
 		for i := range rows {
 			rows[i] += right
 		}
@@ -369,16 +366,6 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)
 	}
 	return rows
-}
-
-// hintRow — строка под рамкой: подсказки клавиш или, если не влезли,
-// HelpKey.
-func (m model) hintRow(st theme.Styles) string {
-	bar, fits := theme.HintBar(m.hints(), m.width-4)
-	if !fits {
-		bar = HelpKey
-	}
-	return ansi.Truncate("  "+st.Hint.Render(bar), m.width, "…")
 }
 
 // title — подпись панели в линии рамки шириной w; у панели с фокусом —
@@ -449,8 +436,14 @@ func overlay(rows, box []string, x, y, w int) []string {
 }
 
 // items — линия рамки шириной w: left — слева, right — справа, через «─».
-// Не влезают — сначала убираются левые из right, потом последние из left.
 func items(st theme.Styles, left, right []string, w int) string {
+	return itemsAt(st, left, right, w, 1, w-1)
+}
+
+// itemsAt — то же, но подписи — в столбцах [from, to). Между ними не влезают —
+// расходятся до краёв линии; и так тесно — убираются последние из left, кроме первой,
+// потом последние из right.
+func itemsAt(st theme.Styles, left, right []string, w, from, to int) string {
 	join := func(it []string) string {
 		var b string
 		for i, s := range it {
@@ -463,16 +456,21 @@ func items(st theme.Styles, left, right []string, w int) string {
 	}
 	for {
 		l, r := join(left), join(right)
-		gap := w - lipgloss.Width(l) - lipgloss.Width(r) - 2
-		if gap >= 0 || (len(left) == 0 && len(right) == 0) {
-			return fillLine(st, st.FrameLine(1)+l+st.FrameLine(gap)+r+st.FrameLine(1), w)
+		lw, rw := lipgloss.Width(l), lipgloss.Width(r)
+		need := lw + rw + btoi(rw > 0)
+		if from+need > to {
+			to = w - 1
 		}
-		if len(right) > 0 {
-			right = right[1:]
-		} else if len(left) > 1 {
+		if from+need > to {
+			from = max(min(from, to-need), 1)
+		}
+		if from+need <= to || len(right) == 0 && len(left) <= 1 {
+			return fillLine(st, st.FrameLine(from)+l+st.FrameLine(max(to-from-lw-rw, 0))+r+st.FrameLine(max(w-to, 0)), w)
+		}
+		if len(left) > 1 {
 			left = left[:len(left)-1]
 		} else {
-			return fillLine(st, st.FrameLine(1)+l, w)
+			right = right[:len(right)-1]
 		}
 	}
 }

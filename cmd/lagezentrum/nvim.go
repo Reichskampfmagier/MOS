@@ -49,8 +49,12 @@ type nvimExitedMsg struct{ ed *editor }
 // nvimSelectMsg — выделение — select (набранное заменяет его), не visual.
 type nvimSelectMsg bool
 
-// nvimCursorMsg — курсор в тексте: строка и столбец в знаках, с 1.
-type nvimCursorMsg struct{ line, col int }
+// nvimCursorMsg — курсор в тексте: строка и столбец в знаках, с 1; part — сколько
+// пройдено, в процентах (-1 — неизвестно), section — в каком он разделе.
+type nvimCursorMsg struct {
+	line, col, part int
+	section         string
+}
 
 // nvimErrMsg — запрос к Neovim не выполнился.
 type nvimErrMsg struct{ err error }
@@ -64,13 +68,14 @@ type editor struct {
 	cuts  [][]any // то же — знаки под «<<<» (topcut.go)
 
 	big     bool // Neovim оставляет место под крупные заголовки (heads.go)
+	title   bool // и под название с фактами (title.go)
 	once    sync.Once
 	running atomic.Bool   // очередь запросов работает (Neovim запущен)
 	done    chan struct{} // очередь закрыта, Neovim завершён
 }
 
 func newEditor() *editor {
-	return &editor{reqs: make(chan func(*nvim.Nvim) error, QueueLen), done: make(chan struct{})}
+	return &editor{title: true, reqs: make(chan func(*nvim.Nvim) error, QueueLen), done: make(chan struct{})}
 }
 
 // errLost — очередь запросов полна: Neovim не отвечает.
@@ -128,6 +133,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(berichtLua, nil) },
 			func() error { return v.ExecLua(formatLua, nil) },
 			func() error { return v.ExecLua(linksLua, nil) },
+			func() error { return v.ExecLua(titleLua, nil, e.title) },
 			func() error { return v.ExecLua(topcutLua, nil) },
 			func() error { return v.ExecLua(splitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
@@ -189,8 +195,14 @@ func (e *editor) redraw(updates ...[]any) {
 
 // notify — свои уведомления из init.lua и сторожей: rpcnotify(0, 'lagezentrum', …).
 func (e *editor) notify(args ...any) {
-	if len(args) == 3 && args[0] == "cursor" {
-		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2])})
+	if len(args) == 5 && args[0] == "cursor" {
+		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2]), part: toInt(args[3]), section: toStr(args[4])})
+	}
+	if len(args) == 3 && args[0] == "title" {
+		e.send(nvimTitleMsg{toStr(args[1]), toStr(args[2])})
+	}
+	if len(args) == 3 && args[0] == "words" {
+		e.send(nvimWordsMsg{toStr(args[1]), toInt(args[2])})
 	}
 	if len(args) == 4 && args[0] == "file" {
 		e.send(nvimFileMsg{toStr(args[1]), toInt(args[2]), toInt(args[3])})

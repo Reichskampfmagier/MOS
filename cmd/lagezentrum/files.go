@@ -23,6 +23,7 @@ type baseFiles struct {
 	dirs  map[string][]string // папка → имена файлов в ней
 	names map[string][]string // имя, как в ссылке (linkKey), → пути
 	all   []linkFile          // по алфавиту
+	count map[string]int      // папка → сколько файлов в ней, со вложенными папками
 }
 
 // linkFile — файл: путь и он же для поиска (linkKey) — имя и путь без «.md».
@@ -47,7 +48,7 @@ type filesLoad struct {
 // watch слушает папку раньше, чем она читается: изменение не пропадёт.
 func readFiles(base string, old *baseFiles, dirs []string, watch *treeWatch) tea.Cmd {
 	return func() tea.Msg {
-		f := &baseFiles{dirs: map[string][]string{}, names: map[string][]string{}}
+		f := &baseFiles{dirs: map[string][]string{}, names: map[string][]string{}, count: map[string]int{}}
 		if old == nil {
 			dirs = []string{""}
 		} else {
@@ -92,6 +93,9 @@ func readFiles(base string, old *baseFiles, dirs []string, watch *treeWatch) tea
 		for d, list := range f.dirs {
 			for _, n := range list {
 				f.put(filepath.Join(d, n))
+			}
+			for up := d; up != ""; up = parentOf(up) {
+				f.count[up] += len(list)
 			}
 		}
 		slices.SortFunc(f.all, func(a, b linkFile) int { return cmp.Compare(a.path, b.path) })
@@ -148,6 +152,9 @@ func (m model) filesRead(msg filesReadMsg) (model, tea.Cmd) {
 	m.files, m.fileLoad.busy = msg.files, false
 	m.graph.stale = true // и ссылки могли измениться
 	m.tellMissing()
+	if webs := m.readWebs(); webs != nil { // читает и все ссылки базы
+		warm = webs
+	}
 	if len(m.fileLoad.dirs) == 0 {
 		return m, warm
 	}

@@ -93,8 +93,8 @@ func TestTreeMarks(t *testing.T) {
 		w, h := size[0], size[1]
 		for name, data := range map[string][]byte{
 			"folded": FoldMark(w, h, color.White, false), "unfolded": FoldMark(w, h, color.White, true),
-			"right": Chevron(w, h, color.White, false), "move": Chevron(w, h, color.White, true),
-			"up": UpArrow(w, h, color.White), "open": OpenMark(w, h, color.White),
+			"shut": Chevron(w, h, color.White, false), "open": Chevron(w, h, color.White, true),
+			"move": MoveMark(w, h, color.White), "up": UpArrow(w, h, color.White),
 			"icon": IconMark(w, h, color.White, Icon{Box: 20, Stroke: 1.5, Straight: true, Lines: [][][2]float64{{{1, 4}, {19, 4}, {19, 16}, {1, 16}, {1, 4}}}}),
 		} {
 			img, err := png.Decode(bytes.NewReader(data))

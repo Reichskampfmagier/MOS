@@ -30,15 +30,14 @@ type model struct {
 	width, height int
 	set           settings
 	focus         focus
-	hover         focus                // панель, над которой мышь была последней; noPanel — ни над какой
-	mouseY        int                  // строка терминала, где мышь была в прошлый раз (motion)
-	lit           map[string]time.Time // файлы, чей знак ещё тусклый: когда открылись (treemarks.go)
-	menu          bool                 // меню Alt+V (какие панели видны) открыто
-	menuSel       int                  // выбранный пункт меню
-	help          bool                 // подсказки сеткой (Ctrl+H зажата)
-	releases      bool                 // терминал сообщает об отпускании клавиш
-	drag          bool                 // мышь тянет границу между деревом и редактором
-	dragSide      bool                 // или между таблицей и боковым меню
+	hover         focus // панель, над которой мышь была последней; noPanel — ни над какой
+	mouseY        int   // строка терминала, где мышь была в прошлый раз (motion)
+	menu          bool  // меню Alt+V (какие панели видны) открыто
+	menuSel       int   // выбранный пункт меню
+	help          bool  // подсказки сеткой (Ctrl+H зажата)
+	releases      bool  // терминал сообщает об отпускании клавиш
+	drag          bool  // мышь тянет границу между деревом и редактором
+	dragSide      bool  // или между таблицей и боковым меню
 	err           string
 
 	base      string          // путь к базе (base.go); "" — без неё (тесты)
@@ -51,7 +50,7 @@ type model struct {
 	sortPics  *theme.Pics     // стрелки сортировки у терминала (sort.go)
 	markPics  *theme.Pics     // метки дерева у терминала (treemarks.go)
 	dropPic   *dropLine       // линия перемещения у терминала (treemarks.go)
-	bgKnown   bool            // цвет фона известен (или ждать его больше нечего): можно слать логотип
+	ready     bool            // терминал ответил (или ждать его больше нечего): можно слать картинки
 	cw, ch    int             // размер знака в пикселях; 0 — неизвестен (логотип — словом)
 	now       time.Time       // время последнего тика: мигание каретки
 	checked   bool            // базу уже проверяли: до этого экран пуст, а не «sealed»
@@ -75,6 +74,9 @@ type model struct {
 	scr         *screen                 // экран Neovim (screen.go); nil — ещё не нарисован
 	nvimDown    bool                    // Neovim не запустился или завершился
 	pos         [2]int                  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
+	part        int                     // сколько текста пройдено, в процентах (title.lua)
+	section     string                  // в каком разделе курсор
+	facts       map[string]*noteFacts   // факты открытых файлов (title.go)
 	asked       [2]int                  // размер сетки, который у Neovim уже попросили
 	restarts    []time.Time             // когда Neovim перезапускали (quit.go)
 	pressed     bool                    // левую кнопку нажали в тексте: движение — выделение в Neovim
@@ -105,7 +107,8 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, graph: newGraph()}
+	st := theme.ForPage()
+	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph()}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -116,8 +119,7 @@ func (m model) Init() tea.Cmd {
 	if m.out == nil { // тесты: без программы и без базы
 		return tea.RequestBackgroundColor
 	}
-	// База на месте — Neovim запускается (baseCheck). Цвета — пока по
-	// запасному фону, придёт настоящий — заново.
+	// База на месте — Neovim запускается (baseCheck).
 	return tea.Batch(tea.RequestBackgroundColor, m.watchBase(), bgTimeout())
 }
 
@@ -194,16 +196,8 @@ func (m model) save() tea.Cmd {
 // Update — после любого сообщения сетка Neovim подгоняется под место
 // редактора.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	was, tabs, open := m.focus, m.openFiles(), m.open
+	was := m.focus
 	m, cmd := m.update(msg)
-	var flick tea.Cmd
-	if open { // при открытии базы вкладки восстанавливаются сразу яркими
-		var moves [][2]string
-		if op, ok := msg.(treeOpMsg); ok {
-			moves = op.moves
-		}
-		m, flick = m.lightUp(tabs, moves)
-	}
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
@@ -214,7 +208,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
 	m, graph := m.syncGraph()
-	return m.syncSize(), tea.Batch(cmd, flick, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
+	return m.syncSize(), tea.Batch(cmd, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
 }
 
 // isAlt — сама клавиша Alt.
@@ -222,15 +216,8 @@ func isAlt(k tea.Key) bool { return k.Code == tea.KeyLeftAlt || k.Code == tea.Ke
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.Color)
-		m.bgKnown = true
-		if m.ed != nil {
-			m.ed.lua(highlightLua, hlGroups(m.st)) // оттенки — от настоящего фона
-		}
-
-	case bgTimeoutMsg:
-		m.bgKnown = true // терминал не ответил: логотип — с запасными цветами
+	case tea.BackgroundColorMsg, bgTimeoutMsg:
+		m.ready = true // цвет не нужен, фон у окна свой: важно, что терминал ответил
 
 	case tea.BlurMsg:
 		m.ed.save() // окно терминала потеряло фокус — автосохранение
@@ -307,8 +294,6 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.mountsChanged(msg) // base.go
 	case baseCheckMsg:
 		return m.baseCheck()
-	case flickMsg:
-		return m.flick(time.Time(msg)) // treemarks.go
 	case blinkMsg:
 		return m.blink(time.Time(msg))
 	case treeReadMsg:
@@ -386,7 +371,13 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.scr.selecting = bool(msg)
 		}
 	case nvimCursorMsg:
-		m.pos = [2]int{msg.line, msg.col}
+		m.pos, m.part, m.section = [2]int{msg.line, msg.col}, msg.part, msg.section
+	case nvimTitleMsg:
+		return m.titleProps(msg) // title.go
+	case nvimWordsMsg:
+		return m.titleWords(msg), nil
+	case webMsg:
+		return m.webRead(msg), nil // noteweb.go
 	case nvimErrMsg:
 		if !m.nvimDown {
 			m.err = "nvim: " + msg.err.Error()
@@ -562,23 +553,23 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	return m, nil
 }
 
-// hints — подсказки клавиш: при открытом меню — его, иначе — панели с
-// фокусом и общие.
-func (m model) hints() []theme.KeyHint {
+// actions — действия панели с фокусом: они — в ряду под рамкой (hintrow.go). whole —
+// открыто меню или задан вопрос: кроме этих, никакие другие клавиши не работают.
+func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if !m.open {
 		if m.setup.shown && !m.locked {
-			return m.setupHints()
+			return m.setupHints(), true
 		}
-		return []theme.KeyHint{{Key: "ctrl+q", Do: "quit"}}
+		return []theme.KeyHint{{Key: "ctrl+q", Do: "quit"}}, true
 	}
 	if m.menu {
-		return m.menuHints()
+		return m.menuHints(), true
 	}
 	if m.format.open {
-		return formatHints()
+		return formatHints(), true
 	}
 	if m.stamp != nil {
-		return stampHints()
+		return stampHints(), true
 	}
 	var h []theme.KeyHint
 	if m.inConflict() && m.focus == focusEditor {
@@ -586,10 +577,10 @@ func (m model) hints() []theme.KeyHint {
 	}
 	if m.focus == focusTree && m.layout().tree {
 		if m.tree.menu {
-			return m.sortHints()
+			return m.sortHints(), true
 		}
 		if h, ok := m.opsHints(); ok {
-			return h
+			return h, true
 		}
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
 			theme.KeyHint{Key: "space", Do: "select"},
@@ -603,7 +594,7 @@ func (m model) hints() []theme.KeyHint {
 	if t := m.shownTable(); m.focus == focusSide && t != nil {
 		sh, own := m.sideHints(t) // side.go
 		if own {
-			return sh
+			return sh, true
 		}
 		h = append(h, sh...)
 	}
@@ -613,7 +604,7 @@ func (m model) hints() []theme.KeyHint {
 	if m.focus == focusEditor && m.table() != "" {
 		th, own := m.tableHints()
 		if own {
-			return th
+			return th, true
 		}
 		h = append(h, th...)
 	}
@@ -627,6 +618,18 @@ func (m model) hints() []theme.KeyHint {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})
 	}
+	if m.table() == "" && !m.graphOn() {
+		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)})
+	}
+	return h, false
+}
+
+// hints — все клавиши, что сейчас работают: сетка помощи.
+func (m model) hints() []theme.KeyHint {
+	h, whole := m.actions()
+	if whole {
+		return h
+	}
 	if l := m.layout(); l.tree || l.side {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
 	}
@@ -639,6 +642,8 @@ func (m model) hints() []theme.KeyHint {
 	if len(m.tabs) > 0 {
 		h = append(h, theme.KeyHint{Key: "ctrl+w", Do: "close"})
 	}
-	return append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)},
-		theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
+	if m.table() != "" || m.graphOn() {
+		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)})
+	}
+	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
 }

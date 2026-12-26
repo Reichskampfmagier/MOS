@@ -191,7 +191,7 @@ func (m model) exited(msg nvimExitedMsg) (model, tea.Cmd) {
 	old := m.ed
 	go old.stop() // очередь старого — закрыть, его процесса уже нет
 	ed := newEditor()
-	ed.send = old.send
+	ed.send, ed.title = old.send, old.title
 	m.ed = ed
 	return m, m.startEditor()
 }

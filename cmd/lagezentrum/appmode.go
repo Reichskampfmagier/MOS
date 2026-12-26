@@ -46,6 +46,7 @@ function _G.lagezentrum_mode(m)
 	vim.o.virtualedit = m == 'write' and 'onemore' or ''
 	lagezentrum_arrows(m == 'write') -- textkeys.lua
 	lagezentrum_format_mode(m == 'write') -- format.lua
+	lagezentrum_title_mode(m == 'write') -- title.lua
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do apply(b) end
 	if m == 'write' and named(0) then
 		if vim.fn.mode() == 'n' then vim.cmd('startinsert') end

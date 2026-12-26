@@ -65,7 +65,7 @@ func TestTreeCreate(t *testing.T) {
 	}
 	m = dkeys(t, m, txt("новая")...)
 	// Поле — окном под строкой курсора, строки дерева на месте.
-	if got := treeText(m); got[0] != " ▾ Папка" || !strings.HasPrefix(got[1], "┌─ note ─") || !strings.HasPrefix(got[2], "│   новая▏") {
+	if got := treeText(m); got[0] != " ⌄ Папка" || !strings.HasPrefix(got[1], "┌─ note ─") || !strings.HasPrefix(got[2], "│   новая▏") {
 		t.Fatalf("поле не окном у строки: %q", got)
 	}
 	m = dkeys(t, m, enterKey)
@@ -391,7 +391,7 @@ func TestTreeKeysFromEditor(t *testing.T) {
 // ширины, у курсора — фон под картинкой.
 func TestTreeMarkPictures(t *testing.T) {
 	m := treeModel(t, treeBase(t))
-	m.cw, m.ch, m.bgKnown = 10, 20, true
+	m.cw, m.ch, m.ready = 10, 20, true
 	cmd := m.syncMarkPics()
 	if cmd == nil {
 		t.Fatal("метки не уходят")
@@ -400,6 +400,19 @@ func TestTreeMarkPictures(t *testing.T) {
 	rows := m.treeRows(m.st, m.layout())
 	if !strings.Contains(rows[0], "\U0010EEEE") || strings.ContainsAny(rows[0], "▸→") {
 		t.Fatalf("не картинкой: %q", rows[0])
+	}
+	// Картинка есть у каждой строки в любом её виде: обычной, с курсором, открытой.
+	for _, r := range m.tree.rows {
+		if _, ok := typeOf(r.e.name); !ok && !r.e.dir {
+			continue
+		}
+		on := m
+		on.tabs = append(slices.Clone(m.tabs), r.path)
+		for k, line := range []string{m.treeLine(m.st, r, 30, false), m.treeLine(m.st, r, 30, true), on.treeLine(m.st, r, 30, false)} {
+			if !strings.Contains(line, "\U0010EEEE") {
+				t.Errorf("%s, вид %d: не картинкой: %q", r.path, k, line)
+			}
+		}
 	}
 	lines := strings.Split(m.render(), "\n")
 	for i, line := range lines[:len(lines)-1] {

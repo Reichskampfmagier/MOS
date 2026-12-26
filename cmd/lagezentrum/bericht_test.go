@@ -120,7 +120,7 @@ func TestBerichtView(t *testing.T) {
 	lv := newBericht(t, berichtText("10:42 один|ещё", "11:15 два"), 130, 16)
 	lv.settle()
 	l := lv.m.layout()
-	cut := func(r int) string { return ansi.Cut(lv.frameRows()[r], l.textX-PagePad-StampGap-StampW, l.textX+6) }
+	cut := func(r int) string { return ansi.Cut(lv.frameRows()[r], l.textX-StampGap-StampW, l.textX+6) }
 	for r, want := range map[int]string{1: "10:42      один  ", 2: "           ещё   ", 3: "           ──────", 4: "11:15      два   "} {
 		if got := cut(r); got != want {
 			t.Errorf("строка %d: %q, нужно %q", r, got, want)
@@ -129,8 +129,8 @@ func TestBerichtView(t *testing.T) {
 	if strings.Contains(strings.Join(lv.frameRows(), "\n"), "######") {
 		t.Error("видна граница")
 	}
-	if !strings.Contains(lv.frameRows()[l.h+1], " 1:1 ") {
-		t.Error("номер строки считает границы:", lv.frameRows()[l.h+1])
+	if lv.m.pos != [2]int{1, 1} {
+		t.Error("номер строки считает границы:", lv.m.pos)
 	}
 	mine := func() (out []int) {
 		for r, b := range lv.m.scr.blocks(lv.m.layout(), true) {

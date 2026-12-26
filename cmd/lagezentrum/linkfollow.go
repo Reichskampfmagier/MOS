@@ -166,6 +166,7 @@ func partLinks(s string, off int) []linkSpan {
 // не перечитывая всю базу. Заметка узнаётся по самому файлу, а не по имени:
 // переехала — читать её снова не нужно.
 type linkCache struct {
+	turn  sync.Mutex // читают по одному: второму достаётся прочитанное первым
 	mu    sync.Mutex
 	base  string // открытая база; после закрытия имён не остаётся
 	notes map[noteID][]string
@@ -187,6 +188,8 @@ func (c *linkCache) reset(base string) {
 
 // load — имена в ссылках заметок files; нечитаемые пропускаются.
 func (c *linkCache) load(base string, files []string) map[string][]string {
+	c.turn.Lock()
+	defer c.turn.Unlock()
 	c.mu.Lock()
 	old := c.notes
 	c.mu.Unlock()

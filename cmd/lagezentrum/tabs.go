@@ -457,7 +457,10 @@ func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 	}
 	var b strings.Builder
 	var spans []tabSpan
-	x := 0
+	// Имя первой вкладки — над первой буквой текста, номер — левее (axis, hintrow.go).
+	x := m.axis(m.layout()) - 2 - ansi.StringWidth(tab(from, room).Key)
+	x = max(min(x, w-width(from, to, room)), 0)
+	b.WriteString(st.FrameLine(x))
 	for i := from; i <= to; i++ {
 		t := tab(i, room)
 		s := st.TabRow([]theme.Tab{t}, map[bool]int{true: 0, false: -1}[i == cur])

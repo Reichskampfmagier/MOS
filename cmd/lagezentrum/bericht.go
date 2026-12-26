@@ -11,7 +11,7 @@ import (
 )
 
 // Журнал .brht: текст разбит на блоки, у каждого — своё время. Время стоит слева
-// от листа, между блоками — линия. Новый блок — Ctrl+Enter, встаёт на своё место
+// от текста, между блоками — линия. Новый блок — Ctrl+Enter, встаёт на своё место
 // по времени; Backspace в самом начале блока приклеивает его к предыдущему.
 //
 // Блоки живут в тексте Neovim (bericht.lua): граница — строка «###### дата
@@ -33,12 +33,12 @@ const blockEvent = "lagezentrum_block"
 const (
 	noStamp = "--:--" // у текста нет времени
 
-	// StampW — ширина времени без даты слева от листа, StampGap — зазор между ними.
+	// StampW — ширина времени без даты слева от текста, StampGap — зазор между ними.
 	StampW   = len(noStamp)
-	StampGap = 2
+	StampGap = 6
 
 	// StampTextMin — меньше стольких знаков тексту не оставляем: сначала
-	// сужаются зазор и край листа.
+	// сужается зазор.
 	StampTextMin = 40
 
 	// StampWideMin — если рядом с датой тексту осталось бы меньше, время —
@@ -104,11 +104,18 @@ func (s *screen) blocks(l layout, cursor bool) []blockLine {
 	isSep := func(r int) bool {
 		return r < len(p.cells) && len(p.cells[r]) > 0 && s.attrs[p.cells[r][0].hl].sp == blockMark
 	}
-	at := 0 // начало блока с курсором
-	for r := 0; r < l.h; r++ {
+	from := 0 // над текстом — название (title.go)
+	for from < l.h-1 {
+		if _, ok := p.titleRow(from); !ok {
+			break
+		}
+		from++
+	}
+	at := from // начало блока с курсором
+	for r := from; r < l.h; r++ {
 		if !isSep(r) {
-			if r == 0 {
-				out[0].stamp = stampText(top)
+			if r == from {
+				out[r].stamp = stampText(top)
 			}
 			continue
 		}
@@ -138,23 +145,22 @@ func drawBlocks(st theme.Styles, l layout, rows []string, lines []blockLine, lin
 		if !b.sep {
 			continue
 		}
-		rows[i] = pageGap(l.textW, st.PageBg)
+		rows[i] = spaces(l.textW)
 		if b.line && line {
-			rows[i] = onPage(tableSep(st, false).Render(strings.Repeat("─", l.textW)), st.PageBg)
+			rows[i] = lipgloss.NewStyle().Foreground(st.Rule).Render(strings.Repeat("─", l.textW))
 		}
 	}
 }
 
-// stampSide — n клеток слева от строки текста: время блока и край листа.
+// stampSide — n клеток слева от строки текста: время блока.
 func stampSide(st theme.Styles, n int, look stampLook, b blockLine) string {
-	pad, gap := look.pads(n) // berichttime.go
-	left := pageGap(n-pad-gap-look.w, nil)
-	if b.stamp == "" || n < pad+gap+look.w {
-		return pageGap(n-pad, nil) + pageGap(pad, st.PageBg)
+	gap := look.gap(n) // berichttime.go
+	if b.stamp == "" || n < gap+look.w {
+		return spaces(n)
 	}
 	style := lipgloss.NewStyle().Foreground(st.Gray[1])
 	if b.mine {
 		style = style.Foreground(st.Gray[3])
 	}
-	return left + style.Render(look.text(b.stamp)) + pageGap(gap, nil) + pageGap(pad, st.PageBg)
+	return spaces(n-gap-look.w) + style.Render(look.text(b.stamp)) + spaces(gap)
 }

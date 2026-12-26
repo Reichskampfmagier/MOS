@@ -3,10 +3,7 @@ package main
 import (
 	"fmt"
 	"image/color"
-	"maps"
-	"slices"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -15,34 +12,29 @@ import (
 	"magicos/internal/theme"
 )
 
-// Метки в строках дерева. Слева — поле в две клетки, в нём одно из трёх, по
-// старшинству: «>>» — сюда отпустят перетаскиваемое, «>» — курсор, ⧐ —
-// файл открыт в одной из вкладок (оранжевый; открылся — сначала тусклый).
-// Перед именем — ещё две: треугольник у папки или значок типа файла
-// (icons.go), тусклее имени; у слоя перед значком — ↑ (к файлу над ним).
+// Метки в строках дерева. Слева — клетка выделения, перед именем — две: уголок у
+// папки или значок типа файла (icons.go), тусклее имени; у слоя перед значком — ↑
+// (к файлу над ним). Сюда отпустят перетаскиваемое — на их месте «>>». Курсор и
+// открытые файлы — подложкой (treeLine).
 //
-// Каждая метка — картинка kitty на две клетки (theme.FoldMark, Chevron,
-// UpArrow, OpenMark, IconMark): знаки из шрифта мелкие и разной величины. Картинки
+// Каждая метка — картинка kitty на две клетки (theme.Chevron, MoveMark,
+// UpArrow, IconMark): знаки из шрифта мелкие и разной величины. Картинки
 // передаются терминалу один раз на размер клетки и цвет; пока их нет или
 // терминал не kitty — знаком.
 
-// TreeGutter — поле слева от строк дерева: клетка выделения («▌»,
-// select.go) и две клетки метки.
-const (
-	SelectW    = 1
-	TreeGutter = SelectW + 2
-)
+// SelectW — поле слева от строк дерева: клетка выделения («▌», select.go).
+const SelectW = 1
 
 // mark — метка строки.
 type mark int
 
 const (
-	markFolded mark = iota
+	markFolded mark = iota // раздел бокового меню (sideview.go)
 	markUnfolded
-	markCursor
+	markShut // папка дерева
+	markOpened
 	markMove
 	markLayer
-	markOpen
 	markNote // типы файлов (icons.go)
 	markBericht
 	markSuper
@@ -54,22 +46,19 @@ const (
 
 // glyph — метка знаком.
 func (k mark) glyph() string {
-	return [nMarks]string{theme.GlyphFolded, theme.GlyphUnfolded, theme.GlyphRight,
-		theme.GlyphMove, theme.GlyphUp, theme.GlyphOpenFile,
+	return [nMarks]string{theme.GlyphFolded, theme.GlyphUnfolded, theme.GlyphFold, theme.GlyphUnfold, theme.GlyphMove, theme.GlyphUp,
 		theme.GlyphNote, theme.GlyphBericht, theme.GlyphSuperfile, theme.GlyphBoard, theme.GlyphData, theme.GlyphPass}[k]
 }
 
 // draw — метка картинкой на две клетки w×h.
 func (k mark) draw(w, h int, c color.Color) []byte {
 	switch k {
-	case markCursor:
-		return theme.Chevron(w, h, c, false)
+	case markShut, markOpened:
+		return theme.Chevron(w, h, c, k == markOpened)
 	case markMove:
-		return theme.Chevron(w, h, c, true)
+		return theme.MoveMark(w, h, c)
 	case markLayer:
 		return theme.UpArrow(w, h, c)
-	case markOpen:
-		return theme.OpenMark(w, h, c)
 	case markNote, markBericht, markSuper, markBoard, markData, markPass:
 		return theme.IconMark(w, h, c, icons[k])
 	}
@@ -85,27 +74,28 @@ func (m model) markKey(k mark, fg color.Color) string { return fmt.Sprint("mark"
 // syncMarkPics — передать терминалу картинки меток (как стрелки
 // сортировки, sort.go): каждую — в цветах строк, где она бывает.
 func (m model) syncMarkPics() tea.Cmd {
-	if !m.open || !m.bgKnown || m.cw <= 0 || m.ch <= 0 || m.markPics == nil {
+	if !m.open || !m.ready || m.cw <= 0 || m.ch <= 0 || m.markPics == nil {
 		return nil
 	}
 	cw, ch := m.cw, m.ch
 	var specs []theme.PicSpec
+	add := func(k mark, fg color.Color) {
+		specs = append(specs, theme.PicSpec{Key: m.markKey(k, fg), Cols: 2, Rows: 1,
+			Draw: func() []byte { return k.draw(cw, ch, fg) }})
+	}
+	light := m.st.Bg // на светлой подложке курсора — тёмным
 	for k := range markNote {
-		for _, s := range []lipgloss.Style{m.st.List.File, m.cursorStyle(m.st), m.st.Row, m.st.Header, m.st.Dim} {
-			fg := s.GetForeground()
-			specs = append(specs, theme.PicSpec{Key: m.markKey(k, fg), Cols: 2, Rows: 1,
-				Draw: func() []byte { return k.draw(cw, ch, fg) }})
+		add(k, light)
+		for _, c := range m.st.Gray {
+			add(k, c)
 		}
+		add(k, m.st.Bright)
 	}
-	for _, fg := range []color.Color{m.st.Palette.OpenFile, m.st.Faint(m.st.Palette.OpenFile)} { // горит и погас
-		specs = append(specs, theme.PicSpec{Key: m.markKey(markOpen, fg), Cols: 2, Rows: 1,
-			Draw: func() []byte { return markOpen.draw(cw, ch, fg) }})
+	for _, t := range fileTypes {
+		add(t.mark, iconColor(&m.st, t))
+		add(t.mark, light)
 	}
-	for _, t := range fileTypes { // у значка типа цвет один
-		fg := m.iconStyle(t, m.st.Row).GetForeground()
-		specs = append(specs, theme.PicSpec{Key: m.markKey(t.mark, fg), Cols: 2, Rows: 1,
-			Draw: func() []byte { return t.mark.draw(cw, ch, fg) }})
-	}
+	add(markNote, m.st.Gray[2]) // у открытой заметки
 	return m.markPics.Sync(specs)
 }
 
@@ -127,128 +117,61 @@ func (m model) markCells(k mark, s lipgloss.Style) string {
 }
 
 // treeMarks — метки строки r в стиле s: поле слева, отступ и место перед
-// именем.
-func (m model) treeMarks(r treeRow, s lipgloss.Style, cursor bool) string {
+// именем. fold — цвет уголка и стрелки.
+func (m model) treeMarks(r treeRow, s lipgloss.Style, fold color.Color, icon func(fileType) color.Color) string {
 	sel := s.Render(strings.Repeat(" ", SelectW))
 	if m.tree.marked[r.path] {
 		sel = s.Foreground(m.st.List.SelectMark.GetForeground()).Render(theme.GlyphSelect)
 	}
-	gutter, before := s.Render(strings.Repeat(" ", TreeGutter-SelectW)), s.Render("  ")
-	switch d := m.dropTo(); {
+	before := s.Render("  ")
+	fs := s.Foreground(fold)
+	d := m.dropTo()
+	switch t, ok := typeOf(r.e.name); {
 	case d.kind == dropInto && d.path == r.path:
-		gutter = m.markCells(markMove, s)
-	case cursor:
-		gutter = m.markCells(markCursor, s)
-	case m.isOpen(r):
-		gutter = m.markCells(markOpen, m.openStyle(s, r.path))
-	}
-	switch {
+		before = m.markCells(markMove, s)
+	case r.e.dir && m.tree.open[r.path]:
+		before = m.markCells(markOpened, fs)
 	case r.e.dir:
-		k := markFolded
-		if m.tree.open[r.path] {
-			k = markUnfolded
-		}
-		before = m.markCells(k, m.foldStyle(s))
-	default:
-		if t, ok := typeOf(r.e.name); ok {
-			before = m.markCells(t.mark, m.iconStyle(t, s))
-		}
-		if r.layer {
-			before = m.markCells(markLayer, s) + before
-		}
+		before = m.markCells(markShut, fs)
+	case ok:
+		before = m.markCells(t.mark, s.Foreground(icon(t)))
 	}
-	return sel + gutter + s.Render(strings.Repeat("  ", r.depth)) + before
+	if !r.e.dir {
+		before += s.Render(" ")
+	}
+	if r.layer {
+		before = m.markCells(markLayer, fs) + before
+	}
+	return sel + s.Render(strings.Repeat("  ", r.depth)) + before
 }
 
-// iconStyle — значок типа t в строке стиля s: тусклый цвет типа, фон
-// строки.
-func (m model) iconStyle(t fileType, s lipgloss.Style) lipgloss.Style {
+// marksW — ширина treeMarks: где начинается имя строки r.
+func marksW(r treeRow) int {
+	return SelectW + 2*r.depth + 2 + btoi(!r.e.dir) + 2*btoi(r.layer)
+}
+
+// iconColor — цвет значка типа t.
+func iconColor(st *theme.Styles, t fileType) color.Color {
 	switch t.kind {
 	case kindText:
-		return s.Foreground(m.st.Palette.IconBericht)
+		return st.IconBericht
 	case kindSuper:
-		return s.Foreground(m.st.Palette.IconSuper)
+		return st.IconSuper
 	case kindBoard:
-		return s.Foreground(m.st.Palette.IconBoard)
+		return st.IconBoard
 	case kindData:
-		return s.Foreground(m.st.Palette.IconData)
+		return st.IconData
 	case kindPass:
-		return s.Foreground(m.st.Palette.IconPass)
+		return st.IconPass
 	}
-	return s.Foreground(m.st.Palette.IconNote)
-}
-
-// foldStyle — треугольник папки в строке стиля s: тусклее имени, фон
-// строки.
-func (m model) foldStyle(s lipgloss.Style) lipgloss.Style {
-	return s.Foreground(m.st.Header.GetForeground())
+	return st.IconNote
 }
 
 // isOpen — файл строки r открыт в какой-нибудь вкладке.
 func (m model) isOpen(r treeRow) bool { return !r.e.dir && m.tabAt(r.path) >= 0 }
 
-// openStyle — знак открытого файла p в строке стиля s: оранжевый; только
-// что открытого — сначала тёмный того же цвета, потом горит.
-func (m model) openStyle(s lipgloss.Style, p string) lipgloss.Style {
-	c := m.st.Palette.OpenFile
-	if since, ok := m.lit[p]; ok && !theme.Appeared(m.now, since) {
-		c = m.st.Faint(c)
-	}
-	return s.Foreground(c)
-}
-
-// flickMsg — кадр загорания.
-type flickMsg time.Time
-
-func flickTick() tea.Cmd {
-	return tea.Tick(theme.PulseFrame, func(t time.Time) tea.Msg { return flickMsg(t) })
-}
-
-// lightUp — файлы, которых не было во вкладках (was), загораются;
-// переехавшие (moves) — не открыты, а переименованы.
-func (m model) lightUp(was []string, moves [][2]string) (model, tea.Cmd) {
-	var opened []string
-	for _, p := range m.openFiles() {
-		moved := slices.ContainsFunc(moves, func(mv [2]string) bool { return p == mv[1] || strings.HasPrefix(p, mv[1]+"/") })
-		if p != "" && !moved && !slices.Contains(was, p) {
-			opened = append(opened, p)
-		}
-	}
-	if len(opened) == 0 {
-		return m, nil
-	}
-	ticking := len(m.lit) > 0
-	m.now = time.Now()
-	lit := map[string]time.Time{}
-	maps.Copy(lit, m.lit)
-	for _, p := range opened {
-		lit[p] = m.now
-	}
-	m.lit = lit
-	if ticking {
-		return m, nil
-	}
-	return m, flickTick()
-}
-
-// flick — следующий кадр; все горят — кадры кончаются.
-func (m model) flick(t time.Time) (model, tea.Cmd) {
-	m.now = t
-	lit := map[string]time.Time{}
-	for p, since := range m.lit {
-		if !theme.Appeared(t, since) {
-			lit[p] = since
-		}
-	}
-	m.lit = lit
-	if len(lit) == 0 {
-		return m, nil
-	}
-	return m, flickTick()
-}
-
 // Перемещение мышью. Над папкой (или с Alt над файлом — вложить слоем) «>>»
-// стоит у неё самой; над файлом и ниже строк — между строками: «>>»
+// стоит у неё самой, на месте уголка; над файлом и ниже строк — между строками: «>>»
 // в поле слева и белая линия до края дерева, с отступом папки, куда
 // ляжет файл. Линия — картинка поверх кадра, серединой на границе строк; без
 // картинок — подчёркнутая строка над границей. Так же тянут столбец в боковом
@@ -339,7 +262,7 @@ func (p dropPayload) String() string { return p.data }
 
 // graphics — картинки в строках уже показываются: линия — тоже картинкой.
 func (m model) graphics() bool {
-	return m.cw > 0 && m.ch > 0 && m.markPics != nil && m.markPics.Sent(m.markKey(markMove, m.st.List.File.GetForeground()))
+	return m.cw > 0 && m.ch > 0 && m.markPics != nil && m.markPics.Sent(m.markKey(markMove, m.st.Gray[3]))
 }
 
 // dropSpot — где сейчас быть линии.
@@ -358,7 +281,7 @@ func (m model) dropSpot() dropSpot {
 	// Первая строка дерева — в строке 1 терминала: граница над строкой gap
 	// — под строкой терминала gap-top.
 	row := max(min(d.gap-m.tree.top, l.h), 0)
-	return dropSpot{row: row, col: 1 + SelectW, cells: l.treeW - SelectW, from: min(TreeGutter-SelectW+2*d.depth, l.treeW-SelectW-1), cw: m.cw, ch: m.ch}
+	return dropSpot{row: row, col: 1 + SelectW, cells: l.treeW - SelectW, from: min(2+2*d.depth, l.treeW-SelectW-1), cw: m.cw, ch: m.ch}
 }
 
 // syncDrop — показать линию там, где ей быть, или убрать.

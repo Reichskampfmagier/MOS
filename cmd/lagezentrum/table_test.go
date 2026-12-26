@@ -370,7 +370,7 @@ func TestSortPairPicture(t *testing.T) {
 	if s := ansi.Strip(m.render()); !strings.Contains(s, "⇑⇓") {
 		t.Fatal(s)
 	}
-	m.cw, m.ch, m.bgKnown = 10, 24, true
+	m.cw, m.ch, m.ready = 10, 24, true
 	m.sortPics.Delivered(m.syncSortPics()().(tea.RawMsg))
 	s := m.render()
 	if strings.ContainsAny(ansi.Strip(s), "⇑⇓┼") {

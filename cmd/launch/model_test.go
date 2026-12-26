@@ -144,6 +144,9 @@ func TestTerminalCommand(t *testing.T) {
 	if got := command(app{ID: "htop.desktop", Exec: []string{"htop"}, Terminal: true}); !slices.Equal(got, []string{"kitty", "--class", "htop", "htop"}) {
 		t.Errorf("terminal app = %q", got)
 	}
+	if got := command(app{ID: "a.desktop", Exec: []string{"a"}, Terminal: true, CellH: "3px"}); !slices.Equal(got, []string{"kitty", "--class", "a", "-o", "modify_font=cell_height 3px", "a"}) {
+		t.Errorf("terminal app with cell height = %q", got)
+	}
 }
 
 func slotsModel() model {

@@ -467,7 +467,7 @@ func (m model) syncGraph() (model, tea.Cmd) {
 // wantGraph — какой кадр нужен сейчас; ok — false: рисовать нечего или некак.
 func (m model) wantGraph(l layout) (graphFrame, bool) {
 	g := m.graph
-	if m.cw <= 0 || m.ch <= 0 || !m.bgKnown || l.small || len(g.pos) == 0 || len(g.pos) != len(g.paths) {
+	if m.cw <= 0 || m.ch <= 0 || !m.ready || l.small || len(g.pos) == 0 || len(g.pos) != len(g.paths) {
 		return graphFrame{}, false
 	}
 	f := graphFrame{cols: l.editW, rows: min(l.h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, at: g.at, gen: g.gen, rev: g.rev, here: g.here, late: len(g.paths) - g.booted(), sectors: g.sectors, bg: m.st.Bg, gray: m.st.Gray}
@@ -569,7 +569,7 @@ func (m model) graphRows(st theme.Styles, l layout) []string {
 	g, f := m.graph, m.graph.shown
 	word := ""
 	switch {
-	case m.bgKnown && (m.cw <= 0 || m.ch <= 0):
+	case m.ready && (m.cw <= 0 || m.ch <= 0):
 		word = "no graphics in this terminal"
 	case g.gen > 0 && len(g.paths) == 0:
 		word = "no files"
