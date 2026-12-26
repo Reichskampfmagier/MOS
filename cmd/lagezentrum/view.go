@@ -96,16 +96,15 @@ func (m model) frame(st theme.Styles, l layout) string {
 			bottom = lineJoint(st, bottom, "┴", l.sep-1)
 		}
 	}
-	rule := -1 // линия под заголовком таблицы входит в рамку, а линии столбцов — в неё
+	rule := -1 // линия под заголовком таблицы входит в рамку, а линии столбцов — в неё и в нижнюю
 	if t := m.drawnTable(); t != nil {
 		rule = tableHead - 1
 		at := t.seps(l.editW)
 		for i := range at {
 			at[i].x += l.editX - 1
 		}
-		top = m.tableCross(st, top, "┬", at)
 		if m.scr == nil || !m.scr.cmdLineOn() {
-			if t.count()-t.top >= l.h-tableHead { // строки доходят до низа
+			if t.lines()-t.top >= t.body(l.h) { // строки доходят до низа
 				bottom = m.tableCross(st, bottom, "┴", at)
 			}
 		}

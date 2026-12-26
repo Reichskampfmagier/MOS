@@ -62,6 +62,7 @@ const (
 	GlyphBoard     = "▦"
 	GlyphData      = "▥"
 	GlyphPass      = "⚿"
+	GlyphRecord    = "▫" // запись базы данных: файла у неё нет
 
 	// GlyphCheck — проверь перед действием: не та раскладка, Caps Lock
 	// (меню авторизации neugier-guard). Оранжевый.

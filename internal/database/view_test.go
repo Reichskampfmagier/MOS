@@ -1,6 +1,7 @@
 package database
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,11 @@ func TestRows(t *testing.T) {
 	see := func(want string, all int, keep ...string) []Row {
 		t.Helper()
 		must(t, db.check())
-		rows, total := db.Rows(0, notes, keep...)
+		rows, left := db.Rows(0, notes, keep...)
+		total := left[0]
+		if left[len(left)-1] != len(rows) || len(left) != 1+len(db.Steps(0)) {
+			t.Fatal(left, len(rows))
+		}
 		if names(rows) != want || total != all {
 			t.Fatalf("%s (%d), нужно %s (%d)", names(rows), total, want, all)
 		}
@@ -243,5 +248,57 @@ func BenchmarkRows(b *testing.B) {
 	}
 	for b.Loop() {
 		db.Rows(0, notes)
+	}
+}
+
+// Свободное место: записано в виде, идёт за столбцом, а без него — снова всем.
+func TestFree(t *testing.T) {
+	db, _ := books(t)
+	text, err := db.Format()
+	must(t, err)
+	if strings.Contains(text, "free") {
+		t.Fatal(text)
+	}
+	must(t, db.SetFree(0, Free{Field: "автор"}))
+	must(t, db.RenameColumn("автор", "кто", false))
+	text, err = db.Format()
+	must(t, err)
+	if !strings.Contains(text, `"free":{"field":"кто"}`) {
+		t.Fatal(text)
+	}
+	back, err := Parse(text)
+	must(t, err)
+	if back.Views[0].Free.Field != "кто" {
+		t.Fatal(back.Views[0].Free)
+	}
+	must(t, db.RemoveColumn("кто", false))
+	if db.Views[0].Free != (Free{}) {
+		t.Fatal(db.Views[0].Free)
+	}
+	must(t, db.SetFree(0, Free{Last: true}))
+	must(t, db.SetFree(0, Free{Field: FileName}))
+	if db.SetFree(0, Free{Field: "нет"}) == nil {
+		t.Fatal("нет такого столбца")
+	}
+	if _, err := Parse(`{"version":1,"views":[{"name":"all","free":{"field":"нет"}}]}`); err == nil {
+		t.Fatal("непонятное место")
+	}
+}
+
+// Сколько строк осталось после каждого условия; недописанные не в счёт.
+func TestSteps(t *testing.T) {
+	db := New()
+	must(t, db.AddColumn(Column{Name: "n", Kind: Number}, 0))
+	for i := range 10 {
+		must(t, db.Set(db.AddRecord(string(rune('a'+i)), 0), "n", string(rune('0'+i))))
+	}
+	db.Views[0].Filter = []Rule{{Field: "n", Op: More, Value: "3"}, {Field: "n", Op: Is}, {Group: Any, Rules: []Rule{{Field: "n", Op: Is, Value: "5"}, {Field: "n", Op: Is, Value: "7"}}}}
+	rows, left := db.Rows(0, nil)
+	if len(rows) != 2 || !slices.Equal(left, []int{10, 6, 2}) {
+		t.Fatal(len(rows), left)
+	}
+	_, left = db.Rows(0, nil, "#"+db.Records[0].ID) // только что созданная видна мимо условий
+	if !slices.Equal(left, []int{10, 7, 3}) {
+		t.Fatal(left)
 	}
 }

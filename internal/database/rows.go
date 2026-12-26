@@ -24,18 +24,25 @@ func (r Row) Key() string {
 }
 
 // Rows — строки вида view: записи и заметки из источников, прошедшие фильтр, в
-// порядке сортировки. total — сколько их без фильтра. keep — ключи строк,
-// которые фильтр не прячет: только что созданная не должна исчезнуть.
-func (db Database) Rows(view int, notes []Note, keep ...string) (rows []Row, total int) {
+// порядке сортировки. left — сколько строк остаётся: сначала без фильтра, потом
+// после каждого из условий Steps. keep — ключи строк, которые фильтр не прячет:
+// только что созданная не должна исчезнуть.
+func (db Database) Rows(view int, notes []Note, keep ...string) (rows []Row, left []int) {
 	v, fields := db.Views[view], db.Fields(view)
 	kinds := make([]Kind, len(v.Sort))
 	for i, l := range v.Sort {
 		kinds[i] = db.kind(l.Field)
 	}
+	steps := db.Steps(view)
+	left = make([]int, 1+len(steps))
 	add := func(r Row) {
-		total++
-		if !match(v.Filter, lookup{r.get, db.kind}) && !slices.Contains(keep, r.Key()) {
-			return
+		left[0]++
+		l, kept := lookup{r.get, db.kind}, slices.Contains(keep, r.Key())
+		for i, s := range steps {
+			if !kept && !s.match(l) {
+				return
+			}
+			left[i+1]++
 		}
 		r.Values = map[string]Value{}
 		for _, f := range fields {
@@ -69,7 +76,12 @@ func (db Database) Rows(view int, notes []Note, keep ...string) (rows []Row, tot
 		}
 		return 0
 	})
-	return rows, total
+	return rows, left
+}
+
+// Steps — условия вида, которые действуют, по порядку.
+func (db Database) Steps(view int) []Rule {
+	return slices.DeleteFunc(slices.Clone(db.Views[view].Filter), func(r Rule) bool { return !r.Active() })
 }
 
 // locked — какие столбцы в этой заметке не правятся.

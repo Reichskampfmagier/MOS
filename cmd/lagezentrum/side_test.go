@@ -116,12 +116,13 @@ func TestSideView(t *testing.T) {
        читаю
        + option
      + add
+     free space           all
  ▸ source               Книги`, "\n")
 	if got := menuText(m); got != want {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
 	}
 	f := strings.Split(ansi.Strip(m.render()), "\n")
-	if !strings.HasSuffix(f[0], "┐") || !strings.Contains(f[0], " table ") || strings.Count(f[2], "┤") != 1 {
+	if !strings.HasSuffix(f[0], "┐") || !strings.Contains(f[0], " table ") || strings.Count(f[3], "┤") != 1 {
 		t.Fatal(strings.Join(f, "\n"))
 	}
 	m = tkeys(t, m, "esc")
@@ -620,7 +621,7 @@ func TestSideNvim(t *testing.T) {
 	idle := func(m model) bool { t := m.shownTable(); return t != nil && t.ready && t.pending == 0 && !m.load.busy }
 	lv.pump("таблица", idle)
 	on(t, lv.m, "Дюна", "")
-	lv.typ(enterKey)
+	lv.typ(ctrlEnter)
 	lv.pump("заметка", tabsAre("Книги/Дюна.md", "Полка.database", "Книги/Дюна.md"))
 	lv.settle()
 	asked := lv.m.asked

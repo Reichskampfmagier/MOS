@@ -12,10 +12,17 @@ import (
 	"magicos/internal/theme"
 )
 
-// Вид таблицы: заголовок, линия, строки. Между столбцами и строками — линии
+// Вид таблицы: строка запроса (viewtabs.go), заголовок, линия, строки, под ними
+// «+ add». Между столбцами и строками — линии
 // тусклее рамки. Линия под строкой — подчёркивание: места она не занимает.
-// Имя заметки ярче остального, имя записи внутри базы —
-// нет: у неё нет файла.
+// Под иконкой её нет: картинка kitty занимает там и цвет линии. Имя файла ярче остального, имя записи —
+// нет. Ячейка под курсором — чёрным по белому.
+
+// nameIconW — место иконки перед именем, NameIconMin — уже столбец — её нет.
+const (
+	nameIconW   = 3
+	NameIconMin = 8
+)
 
 // nameTitle — заголовок столбца с именем.
 const nameTitle = "name"
@@ -68,23 +75,21 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 		return center(st.Error.Render(ansi.Truncate(theme.GlyphError+" "+t.err, w-2, "…")))
 	}
 	spans := t.spans(w)
-	rows := []string{m.tableHeader(st, t, spans, w), m.tableCross(st, st.FrameLine(w), "┼", t.seps(w))}
-	if len(t.rows) == 0 {
+	rows := []string{t.queryLine(st, w), m.tableHeader(st, t, spans, w), m.tableCross(st, st.FrameLine(w), "┼", t.seps(w))}
+	for i := t.top; i < t.lines() && len(rows) < l.h; i++ {
+		under := len(rows) < l.h-1 // у нижней строки окна линия — сама рамка
+		rows = append(rows, m.tableLine(st, t, spans, w, i, m.focus == focusEditor && t.picked && !t.head && i == t.row, under))
+	}
+	if len(t.rows) == 0 && !t.adding() {
 		word := "empty"
-		if t.total > 0 {
+		if t.left[0] > 0 {
 			word = "no matches"
 		}
 		word = " " + st.Dim.Render(word)
 		if m.set.Write {
 			word += st.Hint.Render(" · ctrl+a new")
 		}
-		if !t.adding() {
-			rows = append(rows, word)
-		}
-	}
-	for i := t.top; i < t.count() && len(rows) < l.h; i++ {
-		under := len(rows) < l.h-1 // у нижней строки окна линия — сама рамка
-		rows = append(rows, t.line(st, spans, w, i, m.focus == focusEditor && t.picked && i == t.row, under))
+		rows = append(rows, word)
 	}
 	return m.cellOverlay(st, t, l, fitRows(rows, w, l.h))
 }
@@ -162,12 +167,20 @@ type sepAt struct {
 }
 
 // sortMark — две маленькие стрелки у столбца, по которому идёт сортировка.
-// Картинкой, если она уже у терминала.
-func (m model) sortMark(st theme.Styles) string {
+// Картинкой, если она уже у терминала. on — на заголовке курсор.
+func (m model) sortMark(st theme.Styles, on bool) string {
 	if key := m.sortPairKey(&st); m.cw > 0 && m.sortPics != nil && m.sortPics.Sent(key) {
-		return theme.PlaceholderRow(m.sortPics.ID(key), 0, sortMarkW)
+		pic := theme.PlaceholderRow(m.sortPics.ID(key), 0, sortMarkW)
+		if on {
+			pic = ansi.Style{}.BackgroundColor(st.SelBg).Styled(pic)
+		}
+		return pic
 	}
-	return st.Row.Render(theme.GlyphAsc + theme.GlyphDesc)
+	s := st.Row
+	if on {
+		s = st.List.Cursor
+	}
+	return s.Render(theme.GlyphAsc + theme.GlyphDesc)
 }
 
 const sortMarkW = 2
@@ -181,7 +194,7 @@ func (m model) sortPairKey(st *theme.Styles) string {
 // За краем есть ещё столбцы — «‹» и «›».
 func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) string {
 	var b strings.Builder
-	used := 0
+	used, wide := 0, t.wide(w)
 	for i, s := range spans {
 		if i > 0 {
 			b.WriteString(tableSep(st, t.lit(spans[i-1].col, s.col)).Render("│"))
@@ -191,16 +204,20 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		if s.col > 0 {
 			title = fieldTitle(t.fields[s.col-1].Name)
 		}
+		on := m.focus == focusEditor && t.picked && t.head && s.col == t.col
 		arrow := ""
 		for _, l := range t.db.Views[t.view].Sort {
 			if t.column(l.Field) == s.col {
-				arrow = m.sortMark(st)
+				arrow = m.sortMark(st, on)
 			}
 		}
 		if s.w < sortMarkW+4 { // столбец виден краешком
 			arrow = ""
 		}
 		head := st.Header
+		if on {
+			head = st.List.Cursor
+		}
 		if s.col > 0 && s.col == t.pulled() { // его двигают
 			head = st.Selected.Background(st.MarkBg[theme.Inactive])
 		}
@@ -215,10 +232,10 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		used += s.w
 	}
 	line := b.String() + strings.Repeat(" ", max(w-used, 0))
-	if last := spans[len(spans)-1]; last.col < len(t.fields) || last.w < t.widths[last.col]+2 && last.col > 0 {
+	if last := spans[len(spans)-1]; last.col < len(t.fields) || last.w < wide[last.col]+2 && last.col > 0 {
 		line = ansi.Truncate(line, w-1, "") + st.Dim.Render("›")
 	}
-	if t.left > 0 {
+	if t.first > 0 {
 		x := spans[0].w - 1
 		line = ansi.Truncate(line, x, "") + st.Dim.Render("‹") + ansi.TruncateLeft(line, x+1, "")
 	}
@@ -238,9 +255,9 @@ func (t *table) place(s string, at tableSpan) string {
 	return ansi.Truncate(" "+s+" ", at.w, "")
 }
 
-// line — строка таблицы. Строка курсора — на тусклом фоне, его ячейка — на
-// фоне поярче. under — под ней линия.
-func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under bool) string {
+// tableLine — строка таблицы. Строка курсора — на тусклом фоне, его ячейка —
+// чёрным по белому. under — под ней линия. Строка за последней — «+ add».
+func (m model) tableLine(st theme.Styles, t *table, spans []tableSpan, w, i int, cursor, under bool) string {
 	var b strings.Builder
 	lined := func(s lipgloss.Style) lipgloss.Style {
 		if under {
@@ -250,8 +267,12 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under
 	}
 	used := 0
 	var r database.Row // строка новой записи пуста
-	if i < len(t.rows) {
+	last := i >= len(t.rows)
+	if !last {
 		r = t.rows[i]
+	}
+	if last && !t.adding() {
+		under = false
 	}
 	for j, s := range spans {
 		if j > 0 {
@@ -263,8 +284,10 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under
 			used++
 		}
 		text, odd := "", false
-		if i < len(t.rows) {
+		if !last {
 			text, odd = t.cell(r, s.col)
+		} else if s.col == 0 && !t.adding() {
+			text, odd = "+ add", true
 		}
 		style := st.Row
 		switch {
@@ -276,8 +299,17 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under
 		if cursor {
 			style = style.Background(st.Tint[theme.Inactive])
 			if s.col == t.col {
-				style = st.Selected.Background(st.MarkBg[theme.Inactive])
+				style = st.List.Cursor
 			}
+		}
+		if s.col == 0 && !last && s.w >= NameIconMin {
+			b.WriteString(m.nameIcon(st, r, style, cursor && t.col == 0))
+			at := s
+			at.w -= nameIconW + 1
+			name := t.place(text, tableSpan{0, 0, at.w + 1})
+			b.WriteString(lined(style).Render(strings.TrimPrefix(name, " ")))
+			used += s.w
+			continue
 		}
 		b.WriteString(lined(style).Render(t.place(text, s)))
 		used += s.w
@@ -289,12 +321,25 @@ func (t *table) line(st theme.Styles, spans []tableSpan, w, i int, cursor, under
 	return b.String() + lined(rest).Render(strings.Repeat(" ", max(w-used, 0)))
 }
 
+// nameIcon — поле ячейки и иконка перед именем: файл какого вида или запись. on —
+// под курсором.
+func (m model) nameIcon(st theme.Styles, r database.Row, s lipgloss.Style, on bool) string {
+	k, c := markRecord, st.Gray[1]
+	if ft, ok := typeOf(r.File); ok && r.File != "" {
+		k, c = ft.mark, iconColor(&st, ft)
+	}
+	if on {
+		c = st.Bg
+	}
+	return s.Render(" ") + m.markCells(k, s.Foreground(c)) + s.Render(" ")
+}
+
 // tableItems — подписи нижней линии: файл, вид, сколько строк видно из всех.
 func (m model) tableItems(st theme.Styles) []string {
 	item := func(s string) string { return " " + st.Row.Render(s) + " " }
 	left := []string{item(safeName(filepath.Clean(m.table())))}
 	if t := m.shownTable(); t != nil && t.ready && t.err == "" {
-		left = append(left, item(modeName(m.set.Write)), item(safeName(t.db.Views[t.view].Name)), item(fmt.Sprintf("%d / %d", len(t.rows), t.total)))
+		left = append(left, item(modeName(m.set.Write)), item(safeName(t.db.Views[t.view].Name)), item(fmt.Sprintf("%d / %d", len(t.rows), t.left[0])))
 	}
 	return left
 }

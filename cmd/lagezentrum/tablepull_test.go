@@ -23,7 +23,7 @@ func headX(t *testing.T, m model, field string) int {
 
 func pullMouse(t *testing.T, m model, kind string, x int) model {
 	t.Helper()
-	ms := tea.Mouse{X: x, Y: 1, Button: tea.MouseLeft}
+	ms := tea.Mouse{X: x, Y: tableHead - 1, Button: tea.MouseLeft}
 	switch kind {
 	case "press":
 		return drive(t, m, tea.MouseClickMsg(ms))
@@ -126,8 +126,8 @@ func TestTablePullEdge(t *testing.T) {
 	for range 12 {
 		m = pullMouse(t, m, "move", l.editX+1)
 	}
-	if got := shownFields(m); got != "автор оценка куплено прочитано статус жанр folder" || m.shownTable().left != 0 {
-		t.Fatal(got, m.shownTable().left)
+	if got := shownFields(m); got != "автор оценка куплено прочитано статус жанр folder" || m.shownTable().first != 0 {
+		t.Fatal(got, m.shownTable().first)
 	}
 	m = pullMouse(t, m, "release", l.editX+1)
 	if get(t, m.base, "Полка.database") != shelfText {
@@ -293,13 +293,13 @@ func TestTableLitJoints(t *testing.T) {
 	}
 	s := m.shownTable().spans(m.layout().editW)[1]
 	x := m.layout().editX + s.x + s.w
-	for _, y := range []int{0, 1, 2} {
+	for _, y := range []int{2, 3} {
 		if lit(y, x) {
 			t.Fatal("яркая без причины", y)
 		}
 	}
 	m = drive(t, m, tea.MouseClickMsg{X: x, Y: 3, Button: tea.MouseLeft})
-	for _, y := range []int{0, 1, 2} {
+	for _, y := range []int{2, 3} {
 		if !lit(y, x) {
 			t.Fatalf("строка %d не яркая: %q", y, ansi.Cut(strings.Split(m.render(), "\n")[y], x-1, x+2))
 		}

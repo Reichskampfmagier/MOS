@@ -57,6 +57,9 @@ type sideState struct {
 	top   int             // первая видимая строка
 	ask   bool            // у строки курсора вопрос «delete?»
 	input *sideInput
+
+	led     string // столбец, раскрытый заголовком под курсором (lead)
+	ledOpen bool   // раскрыл его он, а не человек
 }
 
 // newTable — таблица базы данных p: вид и раскрытые разделы — с прошлого раза.
@@ -71,6 +74,36 @@ func (m model) newTable(p string) *table {
 		t.side.open[k] = true
 	}
 	return t
+}
+
+// lead — курсор таблицы на заголовке: в меню раскрыт раздел столбцов и этот столбец.
+// Ушли — столбец свёрнут снова, если его раскрыл заголовок. Спрятанного меню это
+// не показывает.
+func (t *table) lead() {
+	s, want := &t.side, ""
+	if t.ready && t.err == "" && t.picked && t.head {
+		want = "c:" + t.fieldName(t.col)
+	}
+	if want == s.led {
+		return
+	}
+	if s.ledOpen {
+		delete(s.open, s.led)
+	}
+	s.led, s.ledOpen = want, false
+	if want != "" {
+		s.ledOpen = !s.open[want]
+		s.open[sideColumns], s.open[want] = true, true
+		s.cur = want
+		s.close()
+	}
+}
+
+// touched — в меню что-то нажали: в таблице больше ничего не выбрано. Столбец,
+// раскрытый заголовком, остаётся: в нём и нажимают.
+func (t *table) touched() {
+	t.side.led, t.side.ledOpen = "", false
+	t.unpick()
 }
 
 // remember — запомнить вид и раскрытые разделы таблицы на экране.
@@ -108,6 +141,7 @@ const (
 	rowSource   // папка-источник
 	rowNewFiles // где создавать файлы записей
 	rowNewType  // и какие
+	rowFree     // кому свободное место
 	rowAdd      // «+ add»; name — раздел
 	rowItem     // пункт открытого списка
 	rowAsk      // вопрос над ним
@@ -233,11 +267,23 @@ func (t *table) sideRows(write bool) []sideRow {
 			column(f.Name, !f.Hidden, f.Width)
 		}
 		plus(sideColumns, "", 1, 5)
+		add(sideRow{kind: rowFree, key: "free", name: sideColumns, depth: 1, pad: 5, text: "free space", value: freeTitle(v.Free)})
 	}
 	if section(sideSource, t.sourcesTotal()) {
 		t.sourceRows(add, write)
 	}
 	return rows
+}
+
+// freeTitle — кому свободное место.
+func freeTitle(f database.Free) string {
+	switch {
+	case f.Last:
+		return "last"
+	case f.Field != "":
+		return fieldTitle(f.Field)
+	}
+	return "all"
 }
 
 // byTitle — список по алфавиту, как его читают люди; сверху — те, что on (nil —
@@ -338,6 +384,10 @@ func (s *sideState) fit(rows []sideRow, h int, pulled bool) {
 		if to-from >= h {
 			from = to
 		}
+	} else if s.led != "" && s.led == s.cur { // столбец раскрыл заголовок: видно и что внутри
+		for to+1 < len(rows) && rows[to+1].depth > rows[s.at].depth && to-from+1 < h {
+			to++
+		}
 	}
 	s.top = max(min(s.top, from, len(rows)-h), to-h+1, 0)
 }
@@ -392,6 +442,7 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 	if len(rows) == 0 {
 		return m, nil
 	}
+	t.touched()
 	i := s.index(rows)
 	r := rows[i]
 	if s.ask {
@@ -491,10 +542,38 @@ func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
 		return m.sideKinds(t, r)
 	case rowWidth:
 		return m.sideWidth(t, r)
+	case rowFree:
+		return m.sideFree(t, r)
 	case rowAdd:
 		return m.sideAdd(t, r)
 	}
 	return m, nil
+}
+
+// sideFree — выбрать, кому свободное место: всем, последнему столбцу или одному из
+// видимых.
+func (m model) sideFree(t *table, r sideRow) (model, tea.Cmd) {
+	now := t.db.Views[t.view].Free
+	free := []database.Free{{}, {Last: true}, {Field: database.FileName}}
+	for _, f := range t.fields {
+		free = append(free, database.Free{Field: f.Name})
+	}
+	in := &sideInput{at: r.key}
+	for i, f := range free {
+		if f == now {
+			in.sel = i
+		}
+		in.list = append(in.list, sideItem{name: strconv.Itoa(i), label: freeTitle(f), state: true, on: f == now})
+	}
+	in.done = func(m model, _, pick string) (model, tea.Cmd, bool) {
+		i, err := strconv.Atoi(pick)
+		if err != nil || free[i] == now {
+			return m, nil, true
+		}
+		m, cmd := m.viewDo(t, func(db *database.Database, v int) error { return db.SetFree(v, free[i]) })
+		return m, cmd, true
+	}
+	return m, m.openInput(t, in)
 }
 
 // showView — таблица показывает другой вид. Созданные строки, что ему не
@@ -1086,6 +1165,7 @@ func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 	if !ok || r.kind == rowLine {
 		return m, nil
 	}
+	t.touched()
 	t.side.moveTo(t.sideRows(m.set.Write), i)
 	if x := ms.X - m.layout().sideX - r.pad; (r.kind == rowColumn || r.kind == rowGroup) && x >= 0 && x < 2 {
 		return m.sideFold(t, r.key, !r.open)
@@ -1176,7 +1256,7 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		return nil, false
 	}
 	r := rows[s.index(rows)]
-	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowAdd: "add"}[r.kind]
+	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowAdd: "add"}[r.kind]
 	if do != "" && (m.set.Write || r.kind <= rowView || r.kind == rowSource) {
 		h = append(h, theme.KeyHint{Key: "enter", Do: do})
 	}

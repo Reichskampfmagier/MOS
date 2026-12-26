@@ -75,21 +75,22 @@ func TestTableView(t *testing.T) {
 	m := tableModel(t, 130, 14)
 	got := strings.TrimRight(strings.Join(tableText(m), "\n"), "\n")
 	want := strings.TrimPrefix(`
- name   ⇑⇓ │ автор   │ оценка ⇑⇓ │ куплено │ прочитано  │ жанр              │ folder
-───────────┼─────────┼───────────┼─────────┼────────────┼───────────────────┼────────────────────
- Дюна      │ Герберт │       9.5 │ ●       │ 24-12-1990 │ роман, фантастика │ Книги
- Солярис   │ Лем     │         8 │ ○       │ 24-12      │                   │
- Пикник    │ …       │     много │ ○       │            │                   │ Книги/СССР
- Без всего │         │           │ ○       │            │                   │`, "\n")
+ Книги 4
+ name       ⇑⇓ │ автор    │  оценка ⇑⇓ │ куплено  │ прочитано   │ жанр              │ folder
+───────────────┼──────────┼────────────┼──────────┼─────────────┼───────────────────┼────────────
+ ▯  Дюна       │ Герберт  │        9.5 │ ●        │ 24-12-1990  │ роман, фантастика │ Книги
+ ▫  Солярис    │ Лем      │          8 │ ○        │ 24-12       │                   │
+ ▯  Пикник     │ …        │      много │ ○        │             │                   │ Книги/СССР
+ ▫  Без всего  │          │            │ ○        │             │                   │`, "\n")
 	if got != want {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
 	}
 	frame := strings.Split(ansi.Strip(m.render()), "\n")
-	if !strings.Contains(frame[2], "├───") || !strings.HasSuffix(frame[2], "┤") {
-		t.Errorf("линия не входит в рамку: %q", frame[2])
+	if !strings.Contains(frame[3], "├───") || !strings.HasSuffix(frame[3], "┤") {
+		t.Errorf("линия не входит в рамку: %q", frame[3])
 	}
-	if !strings.Contains(frame[0], "─┬─") {
-		t.Errorf("линии столбцов не входят в рамку: %q", frame[0])
+	if !strings.HasSuffix(frame[0], "── reading ─┐") {
+		t.Errorf("вида нет в верхней линии: %q", frame[0])
 	}
 	if low := frame[len(frame)-2]; !strings.Contains(low, " Книги.database ─ read ─ reading ─ 4 / 4 ") {
 		t.Errorf("нижняя линия: %q", low)
@@ -98,7 +99,7 @@ func TestTableView(t *testing.T) {
 
 // Строки до самого низа — линии столбцов входят и в нижнюю линию рамки.
 func TestTableBottom(t *testing.T) {
-	for h, want := range map[int]bool{9: true, 14: false} {
+	for h, want := range map[int]bool{10: true, 14: false} {
 		f := strings.Split(ansi.Strip(tableModel(t, 130, h).render()), "\n")
 		if got := strings.Count(f[len(f)-2], "┴") > 1; got != want { // один стык — у дерева
 			t.Errorf("высота %d: %q", h, f[len(f)-2])
@@ -120,9 +121,9 @@ func TestTableSizes(t *testing.T) {
 					}
 				}
 				if !slices.ContainsFunc(tb.spans(l.editW), func(s tableSpan) bool { return s.col == tb.col }) {
-					t.Fatalf("%d×%d после %s: столбца %d не видно, left %d", w, h, k, tb.col, tb.left)
+					t.Fatalf("%d×%d после %s: столбца %d не видно, left %d", w, h, k, tb.col, tb.first)
 				}
-				if tb.row < tb.top || tb.row >= tb.top+l.h-tableHead {
+				if tb.row < tb.top || tb.row >= tb.top+tb.body(l.h) && !tb.head {
 					t.Fatalf("%d×%d после %s: строки %d не видно, top %d, высота %d", w, h, k, tb.row, tb.top, l.h)
 				}
 			}
@@ -173,13 +174,21 @@ func TestTableKeys(t *testing.T) {
 	}
 	// Мышь: клик по ячейке, колесо.
 	x := m.layout().editX
-	m = drive(t, m, tea.MouseClickMsg{X: x + 14, Y: 1 + tableHead + 2, Button: tea.MouseLeft})
+	m = drive(t, m, tea.MouseClickMsg{X: x + 18, Y: 1 + tableHead + 2, Button: tea.MouseLeft})
 	at(2, 1)
 	if m.focus != focusEditor {
 		t.Fatal("клик не перевёл фокус")
 	}
-	m = drive(t, m, tea.MouseClickMsg{X: x + 14, Y: 1, Button: tea.MouseLeft}) // заголовок — ничего
+	was := m.shownTable().db.Views[0].Sort
+	m = drive(t, m, tea.MouseClickMsg{X: x + 18, Y: 1, Button: tea.MouseLeft}) // строка запроса — ничего
 	at(2, 1)
+	if m.shownTable().head {
+		t.Fatal("строка запроса выбралась")
+	}
+	m = drive(t, m, tea.MouseClickMsg{X: x + 18, Y: 2, Button: tea.MouseLeft}) // заголовок — выбран
+	if at(0, 1); !m.shownTable().head || !slices.Equal(m.shownTable().db.Views[0].Sort, was) {
+		t.Fatal("щелчок по заголовку")
+	}
 }
 
 // Изменения на диске: строки новые, курсор на своей строке; файл испортили —
@@ -236,14 +245,14 @@ func TestTableTabs(t *testing.T) {
 	if lv.m.focus != focusEditor || !tabsIs(lv.m, db) {
 		t.Fatal(lv.m.focus, lv.m.tabs)
 	}
-	lv.typ(enterKey, tea.KeyPressMsg{Code: tea.KeyDown}, enterKey) // выбрать первую — Дюну; она — в новой вкладке
+	lv.typ(ctrlEnter, tea.KeyPressMsg{Code: tea.KeyDown}, ctrlEnter) // выбрать первую — Дюну; она — в новой вкладке
 	lv.pump("заметка", tabsAre("Книги/Дюна.md", db, "Книги/Дюна.md"))
 	lv.wants("заметка", "*Дюна.md")
 	lv.typ(ctrlDigit('1'))
 	lv.pump("снова таблица", shown)
 	lv.wants("снова пусто", "*")
 	lv.typ(txt("хdd")...) // буквы — никуда
-	lv.typ(enterKey)      // уже открыта — переход
+	lv.typ(ctrlEnter)     // уже открыта — переход
 	lv.pump("переход", tabsAre("Книги/Дюна.md", db, "Книги/Дюна.md"))
 
 	// Рядом с таблицей ничего не встаёт, и она — ни с чем.

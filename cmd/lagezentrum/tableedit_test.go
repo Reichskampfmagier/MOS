@@ -245,7 +245,7 @@ func TestTableTab(t *testing.T) {
 }
 
 func TestTableNewRow(t *testing.T) {
-	m := shelf(t, 130, 9)
+	m := shelf(t, 130, 10)
 	m = tkeys(t, m, "ctrl+a")
 	if s := strings.Join(tableText(m), "\n"); !strings.Contains(s, "▏") {
 		t.Fatalf("поля не видно:\n%s", s)
@@ -524,22 +524,26 @@ func TestTableWidth(t *testing.T) {
 		m = drive(t, m, tea.MouseMotionMsg{X: edge + d, Y: 4, Button: tea.MouseLeft})
 		m = drive(t, m, tea.MouseReleaseMsg{X: edge + d, Y: 4, Button: tea.MouseLeft})
 	}
-	was := append([]int(nil), m.shownTable().widths...)
+	wide := func() []int { return m.shownTable().wide(m.layout().editW) }
+	first := wide()
 	pull(1, 0)
 	if get(t, m.base, "Полка.database") != shelfText {
 		t.Fatal("щелчок по границе что-то записал")
 	}
-	pull(1, 5)
-	pull(0, 4)
-	pull(2, -50)
-	if w := m.shownTable().widths; w[0] != was[0]+4 || w[1] != was[1]+5 || w[2] != ColMin {
-		t.Fatal(was, w)
+	for col, d := range []int{4, 5} { // остальные делят, что осталось
+		at := wide()
+		if pull(col, d); wide()[col] != at[col]+d {
+			t.Fatal(at, wide())
+		}
 	}
-	if s := get(t, m.base, "Полка.database"); !strings.Contains(s, `"nameWidth":`) || !strings.Contains(s, fmt.Sprintf(`{"name":"автор","width":%d}`, was[1]+5)) {
+	if pull(2, -50); wide()[2] != ColMin {
+		t.Fatal(wide())
+	}
+	if s := get(t, m.base, "Полка.database"); !strings.Contains(s, `"nameWidth":`) || !strings.Contains(s, fmt.Sprintf(`{"name":"автор","width":%d}`, wide()[1])) {
 		t.Fatal(s)
 	}
 	m = tkeys(t, m, "ctrl+z ctrl+z ctrl+z")
-	if get(t, m.base, "Полка.database") != shelfText || fmt.Sprint(m.shownTable().widths) != fmt.Sprint(was) {
+	if get(t, m.base, "Полка.database") != shelfText || fmt.Sprint(wide()) != fmt.Sprint(first) {
 		t.Fatal("отмена ширины")
 	}
 }
@@ -659,7 +663,7 @@ func TestTableEditNvim(t *testing.T) {
 	idle := func(m model) bool { t := m.shownTable(); return t != nil && t.ready && t.pending == 0 && !m.load.busy }
 	lv.pump("таблица", idle)
 	on(t, lv.m, "Дюна", "")
-	lv.typ(enterKey)
+	lv.typ(ctrlEnter)
 	lv.pump("заметка", tabsAre("Книги/Дюна.md", "Полка.database", "Книги/Дюна.md"))
 	lv.settle()
 	lv.press("ctrl+a right 'ещё_строка")
@@ -746,7 +750,7 @@ func TestTableEditCRLF(t *testing.T) {
 	idle := func(m model) bool { t := m.shownTable(); return t != nil && t.ready && t.pending == 0 && !m.load.busy }
 	lv.pump("таблица", idle)
 	on(t, lv.m, "Дюна", "")
-	lv.typ(enterKey)
+	lv.typ(ctrlEnter)
 	lv.pump("заметка", tabsAre("Книги/Дюна.md", "Полка.database", "Книги/Дюна.md"))
 	lv.settle()
 	lv.typ(ctrlDigit('1'))
@@ -880,13 +884,13 @@ func TestTableUnpickScroll(t *testing.T) {
 		t.Fatal(l.small, len(tb.rows))
 	}
 	m = tkeys(t, m, "shift+down end")
-	top, left := tb.top, tb.left
+	top, left := tb.top, tb.first
 	if top == 0 || left == 0 {
 		t.Fatal(top, left)
 	}
 	m = tkeys(t, m, "esc")
-	if tb.top != top || tb.left != left {
-		t.Fatalf("esc прокрутил таблицу: %d:%d, было %d:%d", tb.top, tb.left, top, left)
+	if tb.top != top || tb.first != left {
+		t.Fatalf("esc прокрутил таблицу: %d:%d, было %d:%d", tb.top, tb.first, top, left)
 	}
 	x := m.layout().editX + 2
 	wheel := func(b tea.MouseButton) { m = drive(t, m, tea.MouseWheelMsg{X: x, Y: 1 + tableHead, Button: b}) }
@@ -894,12 +898,12 @@ func TestTableUnpickScroll(t *testing.T) {
 		wheel(tea.MouseWheelUp)
 		wheel(tea.MouseWheelLeft)
 	}
-	if tb.top != 0 || tb.left != 0 || tb.picked {
-		t.Fatal(tb.top, tb.left, tb.picked)
+	if tb.top != 0 || tb.first != 0 || tb.picked {
+		t.Fatal(tb.top, tb.first, tb.picked)
 	}
 	wheel(tea.MouseWheelDown)
 	wheel(tea.MouseWheelRight)
-	if tb.top != 3 || tb.left != 1 || tb.picked {
-		t.Fatal(tb.top, tb.left, tb.picked)
+	if tb.top != 3 || tb.first != 1 || tb.picked {
+		t.Fatal(tb.top, tb.first, tb.picked)
 	}
 }

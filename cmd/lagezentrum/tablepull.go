@@ -29,14 +29,8 @@ type colPull struct {
 // pullAt — столбец, за заголовок которого взялась мышь; 0 — ни за какой. Как и
 // ширину, порядок меняют только в write.
 func (m model) pullAt(x, y int) int {
-	t, l := m.drawnTable(), m.layout()
-	if t == nil || l.small || l.inSide(x) || m.menu || !m.set.Write || y != 1 || x < l.editX || x >= l.editX+l.editW {
-		return 0
-	}
-	for _, s := range t.spans(l.editW) {
-		if x >= l.editX+s.x && x < l.editX+s.x+s.w {
-			return s.col
-		}
+	if col, ok := m.headAt(x, y); ok && m.set.Write {
+		return col
 	}
 	return 0
 }
@@ -44,6 +38,7 @@ func (m model) pullAt(x, y int) int {
 // pullColumn — взялись за столбец col.
 func (t *table) pullColumn(col int) {
 	t.ask = ""
+	t.freeze()
 	t.pull = &colPull{field: t.fields[col-1].Name, from: col, at: col}
 }
 
@@ -53,22 +48,23 @@ func (t *table) pullColumn(col int) {
 func (m model) pullTo(t *table, x int) {
 	l, p := m.layout(), t.pull
 	x -= l.editX
+	wide := func(c int) int { return t.wide(l.editW)[c] }
 	name := t.spans(l.editW)[0].w + 1
 	start := name
-	for c := 1 + t.left; c < p.at; c++ {
-		start += t.widths[c] + 3
+	for c := 1 + t.first; c < p.at; c++ {
+		start += wide(c) + 3
 	}
-	w := t.widths[p.at] + 2
+	w := wide(p.at) + 2
 	for p.at < len(t.fields) && x > start+w {
-		next := t.widths[p.at+1] + 3
+		next := wide(p.at+1) + 3
 		if x < start+next {
 			break
 		}
 		t.shift(p.at, p.at+1)
 		start += next
 	}
-	for p.at > 1+t.left && x < start {
-		prev := start - t.widths[p.at-1] - 3
+	for p.at > 1+t.first && x < start {
+		prev := start - wide(p.at-1) - 3
 		if x >= prev+w {
 			break
 		}
@@ -76,7 +72,7 @@ func (m model) pullTo(t *table, x int) {
 		start = prev
 	}
 	switch { // у края — туда, что спрятано прокруткой: по столбцу за движение
-	case x < name && p.at == 1+t.left && t.left > 0:
+	case x < name && p.at == 1+t.first && t.first > 0:
 		t.shift(p.at, p.at-1)
 	case x >= l.editW-1 && p.at < len(t.fields):
 		t.shift(p.at, p.at+1)
@@ -133,7 +129,7 @@ func (m model) sidePlace(t *table) (to, gap int, ok bool) {
 func (m model) sideRelease(t *table) (model, tea.Cmd) {
 	p := t.pull
 	if !p.moved {
-		t.pull = nil
+		t.pull, t.froze = nil, nil
 		rows := t.sideRows(true)
 		if i := slices.IndexFunc(rows, func(r sideRow) bool { return r.key == "c:"+p.field }); i >= 0 {
 			return m.sideEnter(t, rows[i])
@@ -218,8 +214,11 @@ func (m model) pullUp(t *table) (model, tea.Cmd) {
 // dropColumn — столбец отпустили: место записывается в вид.
 func (m model) dropColumn(t *table) (model, tea.Cmd) {
 	p := t.pull
-	t.pull = nil
+	t.pull, t.froze = nil, nil
 	if p.at == p.from {
+		if !p.side && !p.moved { // просто щелчок
+			t.pickHead(p.at)
+		}
 		return m, nil
 	}
 	if t.picked && !p.side && !slices.ContainsFunc(t.spans(m.layout().editW), func(s tableSpan) bool { return s.col == t.col }) {

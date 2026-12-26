@@ -123,9 +123,13 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	if m.graphDown(ms) { // graph.go
 		return m, nil
 	}
+	if name, ok := m.viewAt(ms.X, ms.Y); ok { // viewtabs.go
+		return m.showView(m.shownTable(), name)
+	}
 	if col, w, ok := m.tableEdge(ms.X, ms.Y); ok { // table.go
 		t := m.shownTable()
-		t.drag, t.dragW, t.was = col+1, w, w
+		t.freeze()
+		t.drag, t.dragW, t.was, t.widths[col] = col+1, w, w, w
 		return m, nil
 	}
 	if col := m.pullAt(ms.X, ms.Y); col > 0 { // tablepull.go
@@ -133,7 +137,14 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	if row, col, ok := m.tableAt(ms.X, ms.Y); ok {
-		return m.tableClick(row, col) // table.go
+		return m.tableClick(row, col, ms.Mod) // table.go
+	}
+	if col, ok := m.headAt(ms.X, ms.Y); ok {
+		m.shownTable().pickHead(col)
+		return m, nil
+	}
+	if m.plusAt(ms.X, ms.Y) {
+		return m.newRow(m.shownTable())
 	}
 	if m.stampPick(ms) { // время блока журнала
 		return m, nil

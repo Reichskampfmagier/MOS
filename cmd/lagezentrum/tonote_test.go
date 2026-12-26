@@ -29,7 +29,7 @@ func noteShelf(t *testing.T, w, h int) model {
 func TestToNote(t *testing.T) {
 	m := noteShelf(t, 130, 26)
 	b := m.base
-	m = tkeys(t, on(t, m, "Мы", ""), "enter")
+	m = tkeys(t, on(t, m, "Мы", ""), "ctrl+enter")
 	if m.err != "" || get(t, b, "Книги/Мы.md") != "---\nжанр:\n  - роман\n---\n" && !strings.Contains(get(t, b, "Книги/Мы.md"), "роман") {
 		t.Fatal(m.err, get(t, b, "Книги/Мы.md"))
 	}
@@ -71,7 +71,7 @@ func TestToNoteUndoKeeps(t *testing.T) {
 		func(b string) { os.Remove(filepath.Join(b, "Книги/Мы.md")) },
 	} {
 		m := noteShelf(t, 130, 26)
-		m = tkeys(t, on(t, m, "Мы", ""), "enter")
+		m = tkeys(t, on(t, m, "Мы", ""), "ctrl+enter")
 		touch(m.base)
 		was := get(t, m.base, "Полка.database")
 		m = tkeys(t, m, "ctrl+z")
@@ -90,7 +90,7 @@ func TestToNoteErrors(t *testing.T) {
 		}
 		put(t, m.base, "Полка.database", text)
 		m = drive(t, m, tableChangedMsg{base: m.base})
-		m = tkeys(t, on(t, m, name, ""), "enter")
+		m = tkeys(t, on(t, m, name, ""), "ctrl+enter")
 		if !strings.Contains(m.err, want) || get(t, m.base, "Полка.database") != text || rowNames(m) == "" {
 			t.Fatalf("%q, нужно %q; %s", m.err, want, rowNames(m))
 		}
@@ -106,7 +106,7 @@ func TestToNoteErrors(t *testing.T) {
 	// read — ничего.
 	m := shelf(t, 130, 26)
 	m.set.Write = false
-	m = tkeys(t, on(t, m, "Мы", ""), "enter")
+	m = tkeys(t, on(t, m, "Мы", ""), "ctrl+enter")
 	if get(t, m.base, "Полка.database") != shelfText || has(t, filepath.Join(m.base, "Книги/Мы.md")) {
 		t.Fatal("read")
 	}
@@ -119,7 +119,7 @@ func TestToNoteAsk(t *testing.T) {
 		m := shelf(t, 130, 26)
 		put(t, m.base, "Полка.database", two)
 		m = drive(t, m, tableChangedMsg{base: m.base})
-		return tkeys(t, on(t, m, "Мы", ""), "enter")
+		return tkeys(t, on(t, m, "Мы", ""), "ctrl+enter")
 	}
 	m := start()
 	s := strings.Join(tableText(m), "\n")
@@ -131,7 +131,7 @@ func TestToNoteAsk(t *testing.T) {
 		t.Fatal("esc")
 	}
 	// Условие «равно» источника заполнилось само, иначе строка пропала бы.
-	m = tkeys(t, m, "enter down enter")
+	m = tkeys(t, m, "ctrl+enter down enter")
 	if s := get(t, m.base, "Папка/Мы.md"); !strings.Contains(s, "тип: книга") || !strings.Contains(s, "роман") || m.shownTable().key != "Папка/Мы.md" {
 		t.Fatal(s, m.err)
 	}
@@ -148,7 +148,7 @@ func TestToNoteAsk(t *testing.T) {
 	m = shelf(t, 130, 26)
 	put(t, m.base, "Полка.database", strings.Replace(two, "\"views\"", "\"newFiles\": \"Папка\",\n\"views\"", 1))
 	m = drive(t, m, tableChangedMsg{base: m.base})
-	m = tkeys(t, on(t, m, "Мы", ""), "enter")
+	m = tkeys(t, on(t, m, "Мы", ""), "ctrl+enter")
 	if m.editing() != nil || !has(t, filepath.Join(m.base, "Папка/Мы.md")) {
 		t.Fatal(m.err)
 	}
@@ -194,7 +194,7 @@ func TestToNoteNvim(t *testing.T) {
 	lv.pump("таблица", idle)
 	tabs := len(lv.m.tabs)
 	on(t, lv.m, "Мы", "")
-	lv.typ(enterKey, enterKey) // двойной Enter не открывает файл раньше, чем он есть
+	lv.typ(ctrlEnter, ctrlEnter) // двойной Ctrl+Enter не открывает файл раньше, чем он есть
 	lv.pump("заметка", func(m model) bool { return m.file == "Книги/Мы.md" })
 	lv.settle()
 	if n := len(strings.Split(lv.buf(), "\n")); lv.m.pos[0] != n || !strings.HasSuffix(lv.buf(), "---\n") {
@@ -208,7 +208,7 @@ func TestToNoteNvim(t *testing.T) {
 	}
 	lv.typ(keyed("ctrl+shift+z"))
 	lv.pump("возврат", func(m model) bool { return idle(m) && m.shownTable().rowAt("Книги/Мы.md") >= 0 })
-	lv.typ(enterKey)
+	lv.typ(ctrlEnter)
 	lv.pump("заметка", func(m model) bool { return m.file == "Книги/Мы.md" })
 	lv.settle()
 	// Набрали и всё стёрли отменой — лишний Ctrl+Z файл не уносит.
@@ -236,7 +236,7 @@ func TestToNoteNvim(t *testing.T) {
 	lv.typ(keyed("ctrl+shift+z"))
 	lv.pump("возврат", func(m model) bool { return idle(m) && m.shownTable().rowAt("Книги/Мы.md") >= 0 })
 	on(t, lv.m, "Мы", "")
-	lv.typ(enterKey)
+	lv.typ(ctrlEnter)
 	lv.pump("заметка", func(m model) bool { return m.file == "Книги/Мы.md" })
 	lv.settle()
 	lv.typ(txt("мысль")...)
@@ -256,7 +256,7 @@ func TestToNoteNvim(t *testing.T) {
 func TestToNoteType(t *testing.T) {
 	for i, want := range []string{"Книги/Мы.md", "Книги/Мы.board", "Книги/Мы.super"} {
 		m := shelf(t, 130, 26)
-		m = tkeys(t, on(t, m, "Мы", ""), "enter")
+		m = tkeys(t, on(t, m, "Мы", ""), "ctrl+enter")
 		if f := m.shownTable().field; f == nil || f.ask != askType || !strings.Contains(strings.Join(tableText(m), "\n"), "superfile") {
 			t.Fatal(strings.Join(tableText(m), "\n"))
 		}
@@ -274,11 +274,11 @@ func TestToNoteType(t *testing.T) {
 	m := shelf(t, 130, 26)
 	put(t, m.base, "Полка.database", two)
 	m = drive(t, m, tableChangedMsg{base: m.base})
-	m = tkeys(t, on(t, m, "Мы", ""), "enter down enter esc")
+	m = tkeys(t, on(t, m, "Мы", ""), "ctrl+enter down enter esc")
 	if m.editing() != nil || get(t, m.base, "Полка.database") != two {
 		t.Fatal("esc")
 	}
-	m = tkeys(t, m, "enter down enter 'бор")
+	m = tkeys(t, m, "ctrl+enter down enter 'бор")
 	m = tkeys(t, m, "ctrl+backspace 'boa enter")
 	if !has(t, filepath.Join(m.base, "Папка/Мы.board")) {
 		t.Fatal(m.err)
@@ -287,7 +287,7 @@ func TestToNoteType(t *testing.T) {
 	m = shelf(t, 130, 26)
 	put(t, m.base, "Полка.database", strings.Replace(shelfText, `"name":"Мы"`, `"name":"Мы/Они"`, 1))
 	m = drive(t, m, tableChangedMsg{base: m.base})
-	if m = tkeys(t, on(t, m, "Мы/Они", ""), "enter"); m.editing() != nil || !strings.Contains(m.err, "does not fit") {
+	if m = tkeys(t, on(t, m, "Мы/Они", ""), "ctrl+enter"); m.editing() != nil || !strings.Contains(m.err, "does not fit") {
 		t.Fatal(m.err)
 	}
 	// Виды файлов базы — те же, что в дереве.

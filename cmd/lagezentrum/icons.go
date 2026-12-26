@@ -62,14 +62,18 @@ var icons = loadIcons()
 // loadIcons — значки типов. Файлы вшиты в программу, поэтому негодный —
 // ошибка сборки: его ловит тест, а здесь — сразу стоп.
 func loadIcons() map[mark]theme.Icon {
-	out := map[mark]theme.Icon{}
+	names := map[mark]string{markRecord: "record"}
 	for _, t := range fileTypes {
-		data, err := iconFiles.ReadFile("icons/" + t.name + ".svg")
+		names[t.mark] = t.name
+	}
+	out := map[mark]theme.Icon{}
+	for k, name := range names {
+		data, err := iconFiles.ReadFile("icons/" + name + ".svg")
 		if err == nil {
-			out[t.mark], err = parseIcon(data)
+			out[k], err = parseIcon(data)
 		}
 		if err != nil {
-			panic(fmt.Sprintf("icon %s: %v", t.name, err))
+			panic(fmt.Sprintf("icon %s: %v", name, err))
 		}
 	}
 	return out

@@ -436,9 +436,9 @@ vim.keymap.set({'i', 'c'}, '<C-BS>', '<C-w>')
 // с mid начинается второй файл.
 type tabSpan struct{ i, x0, x1, mid int }
 
-// tabsLine — вкладки открытых файлов в линии шириной w и где каждая.
-// Вкладок нет — прочерк.
-func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
+// tabsPart — вкладки открытых файлов в линии шириной w и где каждая (вместе с
+// видами таблицы — tabsLine, viewtabs.go). Вкладок нет — прочерк.
+func (m model) tabsPart(st theme.Styles, w int) (string, []tabSpan) {
 	cur := m.curTab()
 	if len(m.tabs) == 0 || m.scr == nil {
 		return fillLine(st, st.Tabs([]theme.Tab{{Name: "—"}}, 0, w), w), nil

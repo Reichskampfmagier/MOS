@@ -14,7 +14,15 @@ type View struct {
 	Sort   []Level `json:"sort,omitempty"`
 	Filter []Rule  `json:"filter,omitempty"` // условия, все сразу
 
-	NameWidth int `json:"nameWidth,omitempty"` // ширина столбца с именем; 0 — по содержимому
+	NameWidth int  `json:"nameWidth,omitempty"` // ширина столбца с именем; 0 — по содержимому
+	Free      Free `json:"free,omitzero"`
+}
+
+// Free — кому в виде достаётся свободное место: никто не назван — поровну всем
+// столбцам, чью ширину не выбирали; Last — последнему; Field — ему одному.
+type Free struct {
+	Last  bool   `json:"last,omitempty"`
+	Field string `json:"field,omitempty"` // столбец, сведения о файле или FileName
 }
 
 // Field — столбец в виде: имя столбца базы либо сведения о файле (FileFolder,
@@ -74,9 +82,12 @@ func (db Database) checkViews() error {
 			}
 			seen[f.Name] = true
 		}
+		if f := v.Free; f.Last && f.Field != "" || f.Field != "" && !db.known(f.Field) {
+			return fmt.Errorf("view %q: bad free space", v.Name)
+		}
 		clear(seen)
 		for _, l := range v.Sort {
-			if db.column(l.Field) < 0 && l.Field != FileName && !slices.Contains(fileFields, l.Field) || seen[l.Field] {
+			if !db.known(l.Field) || seen[l.Field] {
 				return fmt.Errorf("view %q: bad sort by %q", v.Name, l.Field)
 			}
 			seen[l.Field] = true
@@ -86,6 +97,11 @@ func (db Database) checkViews() error {
 		}
 	}
 	return nil
+}
+
+// known — есть такое поле: столбец, имя строки или сведения о файле.
+func (db Database) known(field string) bool {
+	return field == FileName || slices.Contains(fileFields, field) || db.column(field) >= 0
 }
 
 // Fields — все столбцы вида i по порядку, и спрятанные: те, о которых вид ещё
@@ -118,6 +134,16 @@ func (db *Database) SetWidth(i int, field string, w int) error {
 		return nil
 	}
 	return db.setField(i, field, func(f *Field) { f.Width = w })
+}
+
+// SetFree — кому в виде i свободное место.
+func (db *Database) SetFree(i int, f Free) error {
+	if f.Field != "" && !db.known(f.Field) {
+		return fmt.Errorf("no column %q", f.Field)
+	}
+	db.Views = slices.Clone(db.Views)
+	db.Views[i].Free = f
+	return nil
 }
 
 // setField — изменить столбец field вида i. Вид, который о столбце ещё не знал,

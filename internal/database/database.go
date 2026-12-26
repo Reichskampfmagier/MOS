@@ -322,6 +322,9 @@ func (db *Database) renamed(from, to string, notes bool) {
 				v.Sort[j].Field = to
 			}
 		}
+		if v.Free.Field == from { // столбца нет — снова всем
+			v.Free.Field = to
+		}
 		v.Fields = slices.DeleteFunc(v.Fields, func(f Field) bool { return f.Name == "" })
 		v.Sort = slices.DeleteFunc(v.Sort, func(l Level) bool { return l.Field == "" })
 	}

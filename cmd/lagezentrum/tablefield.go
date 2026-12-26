@@ -122,14 +122,9 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 	var cmd tea.Cmd
 	switch k {
 	case "ctrl+a":
-		cmd = m.openCell(t, &cellField{name: database.FileName, back: t.key})
-		t.pick(len(t.rows), 0)
+		m, cmd = m.newRow(t)
 	case "ctrl+n":
-		if t.row < len(t.rows) {
-			r := t.rows[t.row]
-			cmd = m.openCell(t, &cellField{key: r.Key(), name: database.FileName, was: r.Name, text: []rune(r.Name)})
-			t.checkField()
-		}
+		m, cmd = m.renameRow(t)
 	case "x": // не буква: значение на x начинают с Enter
 		if t.row < len(t.rows) {
 			t.ask = "delete?"
@@ -154,6 +149,25 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 		m, cmd = m.editCell(t, msg.Text)
 	}
 	return m, cmd, true
+}
+
+// newRow — внизу поле с именем новой записи.
+func (m model) newRow(t *table) (model, tea.Cmd) {
+	cmd := m.openCell(t, &cellField{name: database.FileName, back: t.key})
+	t.ask = ""
+	t.pick(len(t.rows), 0)
+	return m, cmd
+}
+
+// renameRow — имя строки под курсором — в поле.
+func (m model) renameRow(t *table) (model, tea.Cmd) {
+	if t.row >= len(t.rows) {
+		return m, nil
+	}
+	r := t.rows[t.row]
+	cmd := m.openCell(t, &cellField{key: r.Key(), name: database.FileName, was: r.Name, text: []rune(r.Name)})
+	t.checkField()
+	return m, cmd
 }
 
 // fixed — столбец говорит о файле: не правится.
@@ -452,10 +466,7 @@ type tablePasteMsg struct {
 
 // pasteHere — вставка text туда, где сейчас курсор.
 func (t *table) pasteHere(text string) tablePasteMsg {
-	p := tablePasteMsg{t: t, key: t.key, name: database.FileName, text: text}
-	if t.col > 0 && t.col <= len(t.fields) {
-		p.name = t.fields[t.col-1].Name
-	}
+	p := tablePasteMsg{t: t, key: t.key, name: t.fieldName(t.col), text: text}
 	if t.field != nil {
 		p.key, p.name, p.field = t.field.key, t.field.name, true
 	}
