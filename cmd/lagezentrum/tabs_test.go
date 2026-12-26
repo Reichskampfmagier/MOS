@@ -170,6 +170,41 @@ func TestTabsEmptyVanishes(t *testing.T) {
 	lv.pump("клик — пустая пропала", func(m model) bool { return tabsAre("n.md", "n.md", "а.md")(m) && m.tab == 0 })
 }
 
+// Ctrl+Alt+←/→ — соседняя вкладка: из редактора, таблицы и графа; дальше края —
+// никуда, из дерева — тоже.
+func TestTabsNear(t *testing.T) {
+	lv := newLive(t, "первая\n", 100, 14)
+	writeBooks(t, lv.m.base)
+	const db = "Книги.database"
+	lv.pump("первая вкладка", tabsAre("n.md", "n.md"))
+	lv.m = lv.m.openNew(db)
+	table := func(m model) bool { x := m.shownTable(); return x != nil && x.ready && m.tab == 1 }
+	lv.pump("таблица", table)
+	lv.typ(keyed("ctrl+y"))
+	lv.pump("граф", func(m model) bool { return m.graphOn() && m.tab == 2 })
+	lv.typ(keyed("ctrl+alt+right"))
+	lv.settle()
+	if lv.m.tab != 2 {
+		t.Fatal("за последнюю", lv.m.tab)
+	}
+	lv.typ(keyed("ctrl+alt+left"))
+	lv.pump("из графа — таблица", table)
+	lv.typ(keyed("ctrl+alt+left"))
+	lv.pump("из таблицы — заметка", func(m model) bool { return m.file == "n.md" && m.tab == 0 })
+	lv.typ(keyed("ctrl+alt+left"))
+	lv.settle()
+	if lv.m.tab != 0 {
+		t.Fatal("за первую", lv.m.tab)
+	}
+	lv.typ(ctrlDigit('4'), keyed("ctrl+alt+left")) // пустая за собой не остаётся
+	lv.pump("из пустой — граф", func(m model) bool { return m.graphOn() && len(m.tabs) == 3 })
+	lv.m.focus = focusTree
+	lv.typ(keyed("ctrl+alt+left"))
+	if lv.settle(); lv.m.tab != 2 {
+		t.Fatal("из дерева", lv.m.tab)
+	}
+}
+
 // Ctrl+W при правке: правка сохраняется, вкладка закрывается.
 // Ctrl+Backspace в write стирает слово.
 func TestTabsCloseSaves(t *testing.T) {

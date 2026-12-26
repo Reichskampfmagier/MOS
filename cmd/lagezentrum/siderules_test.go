@@ -67,8 +67,8 @@ func TestFilter(t *testing.T) {
 		t.Fatal("Esc изменил условие", f)
 	}
 	m = tkeys(t, m, "enter ctrl+backspace 'прочит enter enter")
-	m = tkeys(t, m, "ctrl+backspace '24.12.1990 enter")
-	if f := disk(t, m).Views[0].Filter; f[0].Value != "1990-12-24" || !strings.Contains(section(m, "filter"), "24.12.1990") {
+	m = tkeys(t, m, "ctrl+backspace '24-12-1990 enter")
+	if f := disk(t, m).Views[0].Filter; f[0].Value != "1990-12-24" || !strings.Contains(section(m, "filter"), "24-12-1990") {
 		t.Fatal(f, section(m, "filter"))
 	}
 	// empty — без значения; галочка — из двух.

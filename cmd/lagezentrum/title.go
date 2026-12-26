@@ -131,8 +131,8 @@ func factValue(v database.Value) string {
 		if v[0] == "true" || v[0] == "false" {
 			return map[string]string{"true": "yes", "false": "no"}[v[0]]
 		}
-		if d, ok := database.ParseDate(v[0]); ok {
-			return d.String()
+		if s, ok := dateText(v[0]); ok {
+			return s
 		}
 	}
 	return v.String()
@@ -155,9 +155,9 @@ func factTime(t, now time.Time) string {
 	case n == 1:
 		return "yesterday " + t.Format("15:04")
 	case t.Year() == now.Year():
-		return t.Format("2 Jan 15:04")
+		return t.Format("02-01 15:04")
 	}
-	return t.Format("2006-01-02")
+	return t.Format("02-01-2006")
 }
 
 // drawTitle — название и факты файла p на своих местах среди строк rows колонки l.

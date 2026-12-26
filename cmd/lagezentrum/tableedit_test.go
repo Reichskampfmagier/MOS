@@ -422,7 +422,7 @@ func TestTableClipboard(t *testing.T) {
 	}
 	c.set("24.12.1990\n")
 	m = tkeys(t, on(t, m, "Мы", "прочитано"), "ctrl+v ctrl+c")
-	if val(t, m, "Мы", "прочитано") != "1990-12-24" || c.get() != "24.12.1990" {
+	if val(t, m, "Мы", "прочитано") != "1990-12-24" || c.get() != "24-12-1990" {
 		t.Fatal(val(t, m, "Мы", "прочитано"), c.get())
 	}
 	c.set("роман, поэма\nдрама")

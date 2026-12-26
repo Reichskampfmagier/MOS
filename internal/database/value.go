@@ -184,12 +184,13 @@ func ParseDate(s string) (Day, bool) {
 	return Day{}, false
 }
 
-// readDate — дата, как её набирают: ещё и 24.12.1990, 24.12.1990 18:30 и
-// 24.12 — без года.
+// readDate — дата, как её набирают: ещё и 24-12-1990, 24-12-1990 18:30 и
+// 24-12 — без года; вместо дефисов бывают и точки.
 func readDate(s string) (Day, bool) {
 	if d, ok := ParseDate(s); ok {
 		return d, true
 	}
+	s = strings.ReplaceAll(s, "-", ".")
 	if t, err := time.Parse("2.1.2006", strings.TrimSuffix(s, ".")+".2000"); err == nil && strings.Count(strings.TrimSuffix(s, "."), ".") == 1 {
 		return Day{Month: t.Month(), Day: t.Day()}, true
 	}

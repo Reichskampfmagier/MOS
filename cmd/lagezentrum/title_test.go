@@ -202,8 +202,8 @@ func TestFactTime(t *testing.T) {
 	for want, at := range map[string]time.Time{
 		"today 00:10":     now.Add(-20 * time.Minute),
 		"yesterday 23:50": now.Add(-40 * time.Minute),
-		"24 Dec 23:50":    now.Add(-24*time.Hour - 40*time.Minute),
-		"2025-12-31":      time.Date(2025, 12, 31, 5, 0, 0, 0, time.Local),
+		"24-12 23:50":     now.Add(-24*time.Hour - 40*time.Minute),
+		"31-12-2025":      time.Date(2025, 12, 31, 5, 0, 0, 0, time.Local),
 	} {
 		if got := factTime(at, now); got != want {
 			t.Errorf("%s, нужно %s", got, want)

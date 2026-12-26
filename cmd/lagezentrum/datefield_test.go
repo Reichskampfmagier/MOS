@@ -146,7 +146,7 @@ func TestDateCell(t *testing.T) {
 		}
 	}
 	// Цифра на ячейке начинает ввод с числа; «.» — к следующему блоку.
-	m = tkeys(t, on(t, m, "Мы", "прочитано"), "'24.12.1990")
+	m = tkeys(t, on(t, m, "Мы", "прочитано"), "'24-12-1990")
 	if x, y := find(t, m, "December 1990"); x == 0 || y == 0 || m.shownTable().field == nil {
 		t.Fatal("нет календаря")
 	}
@@ -171,7 +171,7 @@ func TestDateCell(t *testing.T) {
 	press("‹ ›", 2)
 	press("‹ ›", 2)
 	find(t, m, "January 1991")
-	find(t, m, "26.11.1990")
+	find(t, m, "26-11-1990")
 	press("Mo  Tu", 3) // мимо чисел — ничего
 	if m.shownTable().field == nil {
 		t.Fatal("поле закрылось")
@@ -180,16 +180,16 @@ func TestDateCell(t *testing.T) {
 	want("1991-01-15")
 	// Щелчок по блоку выбирает его, колесо над ним — меняет.
 	m = tkeys(t, m, "enter")
-	press("15.01.1991", 4)
+	press("15-01-1991", 4)
 	m = tkeys(t, m, "'3")
-	wheel("15.03.1991", 8, tea.MouseWheelUp)
-	find(t, m, "15.03.1992")
+	wheel("15-03-1991", 8, tea.MouseWheelUp)
+	find(t, m, "15-03-1992")
 	// Ушли щелчком мимо — сохранено.
 	press("Аэлита", 0)
 	want("1992-03-15")
 	// Буфер: дата целиком; не дата — ошибка, поле открыто.
 	m = tkeys(t, on(t, m, "Мы", "прочитано"), "enter ctrl+c")
-	if c.get() != "15.03.1992" {
+	if c.get() != "15-03-1992" {
 		t.Fatal(c.get())
 	}
 	c.set("5.6.2001 18:30\n")

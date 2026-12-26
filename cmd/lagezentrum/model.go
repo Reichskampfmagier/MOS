@@ -488,6 +488,13 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m, cmd := m.tabKey(k)                  // tabs.go
 		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
+	if d, ok := nearKey(k); ok {
+		if m.focus != focusEditor {
+			return m, nil
+		}
+		m = m.nearTab(d) // tabs.go
+		return m, m.saveTree()
+	}
 	if m.focus == focusEditor && m.table() != "" && (m.scr == nil || !m.scr.cmdLineOn()) {
 		if mm, cmd, ok := m.tableKey(msg, k); ok { // table.go; остальное — общее, а «:» — командная строка
 			return mm, cmd
@@ -638,6 +645,9 @@ func (m model) hints() []theme.KeyHint {
 	}
 	if len(m.tabs) > 1 {
 		h = append(h, theme.KeyHint{Key: "ctrl+1…9", Do: "tab"})
+		if m.focus == focusEditor {
+			h = append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "next tab"})
+		}
 	}
 	if len(m.tabs) > 0 {
 		h = append(h, theme.KeyHint{Key: "ctrl+w", Do: "close"})

@@ -248,17 +248,18 @@ func (m model) syncTable() (model, tea.Cmd) {
 	return m, cmd
 }
 
-// dateText — дата, как её читают: 24.12.1990, 24.12 (год неизвестен), со
-// временем — 24.12.1990 18:30.
+// dateText — дата, как её читают: 24-12-1990, 24-12 (год неизвестен), со
+// временем — 24-12-1990 18:30. Так везде, где её видит только человек; в файлах,
+// где по ней сортируют, — 1990-12-24.
 func dateText(s string) (string, bool) {
 	d, ok := database.ParseDate(s)
 	if !ok {
 		return s, false
 	}
 	t := time.Date(max(d.Year, 1), d.Month, d.Day, d.Hour, d.Minute, 0, 0, time.UTC)
-	layout := "02.01.2006"
+	layout := "02-01-2006"
 	if d.Year == 0 {
-		t, layout = time.Date(2000, d.Month, d.Day, 0, 0, 0, 0, time.UTC), "02.01"
+		t, layout = time.Date(2000, d.Month, d.Day, 0, 0, 0, 0, time.UTC), "02-01"
 	}
 	if d.Time {
 		layout += " 15:04"
