@@ -194,7 +194,7 @@ func TestTableHead(t *testing.T) {
 	if m.shownTable().head {
 		t.Fatal("shift+up")
 	}
-	m = tkeys(t, m, "pgup")
+	m = tkeys(t, m, "pageup")
 	if m.shownTable().head {
 		t.Fatal("pgup")
 	}

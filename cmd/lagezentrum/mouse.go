@@ -222,6 +222,12 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if m.shownBericht() != nil && m.layout().inSide(ms.X) {
 		return m, nil // меню короткое: листать нечего
 	}
+	if t := m.shownTable(); t != nil && t.field != nil && t.field.side { // поле в панели не уезжает
+		if t.field.date != nil {
+			m.dateWheel(t, ms)
+		}
+		return m, nil
+	}
 	if t := m.shownTable(); t != nil && m.layout().inSide(ms.X) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
 			m.sideWheel(t, ms.Button == tea.MouseWheelUp)

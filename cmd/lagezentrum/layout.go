@@ -31,7 +31,7 @@ const (
 	MinH = 8
 
 	// Боковое меню таблицы (side.go).
-	SideWDef = 30
+	SideWDef = 44
 	SideWMin = 18
 	// Таблице рядом с меню осталось бы меньше — меню ложится поверх неё.
 	SideTableMin = 40
@@ -69,7 +69,7 @@ type layout struct {
 	sideRoom int // сколько рядом с ним остаётся самое меньшее
 }
 
-// withSide — l с боковым меню шириной w (0 — по умолчанию). focus — фокус в нём.
+// withSide — l с боковым меню шириной w (0 — SideWDef). focus — фокус в нём.
 // Рядом с ним остаётся не меньше room, иначе оно — поверх. Колонка текста прежняя:
 // Neovim под таблицей незачем менять размер.
 func (l layout) withSide(w, room int, focus bool) layout {

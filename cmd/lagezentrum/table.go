@@ -59,6 +59,7 @@ type table struct {
 	froze  map[string]int // ширина столбцов, пока что-то тянут: свободное место ждёт, пока отпустят
 
 	side sideState // боковое меню (side.go)
+	card cardState // и его экран row (siderow.go)
 
 	log     tableLog // история правок (tableedit.go)
 	pending int      // сколько правок ещё пишется
@@ -107,7 +108,7 @@ func (t *table) fail(err error) {
 
 // build — строки, столбцы и их ширина для вида t.view.
 func (t *table) build() {
-	t.ready, t.err = true, ""
+	t.ready, t.err, t.card.stale = true, "", true
 	if i, err := t.db.FindView(t.name); err == nil {
 		t.view = i
 	}

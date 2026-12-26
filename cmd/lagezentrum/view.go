@@ -112,9 +112,11 @@ func (m model) frame(st theme.Styles, l layout) string {
 	var side []string
 	if l.open { // боковое меню: рядом с таблицей или поверх её края (side.go)
 		side = m.sideRows(st, l)
-		name := "table"
-		if m.shownBericht() != nil {
-			name = "bericht"
+		var name string
+		if t := m.shownTable(); t != nil {
+			name, _ = m.sideTitle(st, t, l.sideW) // siderow.go
+		} else {
+			name = title(st, "bericht", m.focus == focusSide, l.sideW)
 		}
 		left := l.sideX - 1 - l.editX
 		if l.tree {
@@ -123,7 +125,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 		cut := func(s, j, line string) string {
 			return ansi.Truncate(s, left, "") + m.barJoint(st, j, m.dragSide) + line
 		}
-		top = cut(top, "┬", title(st, name, m.focus == focusSide, l.sideW))
+		top = cut(top, "┬", name)
 		bottom = cut(bottom, "┴", st.FrameLine(l.sideW))
 		for i := range edit {
 			edit[i] = ansi.Truncate(edit[i], l.sideX-1-l.editX, "")

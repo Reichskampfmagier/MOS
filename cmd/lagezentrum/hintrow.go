@@ -141,7 +141,10 @@ func (m model) sideName() string {
 	if m.shownBericht() != nil {
 		return "bericht"
 	}
-	return "table"
+	if t := m.shownTable(); t != nil && t.side.row {
+		return sideTabs[0]
+	}
+	return sideTabs[1]
 }
 
 // lineBuf — строка, куда подписи кладутся по столбцам слева направо и справа налево.

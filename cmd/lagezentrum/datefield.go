@@ -605,7 +605,7 @@ func (m model) dateClick(t *table, l layout, x, y int) (model, tea.Cmd, bool) {
 // dateWheel — колесо: над календарём — месяцы, над блоком поля — он сам.
 func (m model) dateWheel(t *table, ms tea.Mouse) {
 	d := map[tea.MouseButton]int{tea.MouseWheelUp: -1, tea.MouseWheelDown: 1}[ms.Button]
-	l, f := m.layout(), t.field.date
+	l, f := m.fieldLayout(t), t.field.date
 	if _, _, ok := t.calSpot(l, ms.X-l.editX, ms.Y-1); ok {
 		f.scroll(d)
 	} else if part, ok := t.partAt(l, ms.X-l.editX, ms.Y-1); ok && d != 0 {
@@ -618,7 +618,7 @@ func (m model) dateWheel(t *table, ms tea.Mouse) {
 // dateHover — число под мышью.
 func (m model) dateHover(t *table, ms tea.Mouse) {
 	if f := t.field.date; f != nil {
-		l := m.layout()
+		l := m.fieldLayout(t)
 		f.hover, _, _ = t.calSpot(l, ms.X-l.editX, ms.Y-1)
 	}
 }

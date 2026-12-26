@@ -14,6 +14,7 @@ import (
 )
 
 // Боковое меню таблицы: справа от неё, разделы столбиком, раскрываются как папки.
+// Это экран table боковой панели; другой, row, — siderow.go.
 //
 //	▾ views             наборы настроек: у каждого свои столбцы и сортировка
 //	    ● reading
@@ -50,10 +51,12 @@ const (
 type savedTable struct {
 	View string   `json:"view,omitempty"`
 	Open []string `json:"open,omitempty"` // раскрытые разделы
+	Row  bool     `json:"row,omitempty"`  // в панели — экран row
 }
 
 // sideState — меню одной таблицы.
 type sideState struct {
+	row   bool            // открыт экран row (siderow.go), а не настройки
 	open  map[string]bool // раскрытые разделы и столбцы (по ключу строки)
 	cur   string          // ключ строки под курсором
 	at    int             // её номер: строка пропала — курсор остаётся на этом месте
@@ -72,7 +75,7 @@ func (m model) newTable(p string) *table {
 	if !ok {
 		s.Open = []string{sideViews, sideSort}
 	}
-	t.name = s.View
+	t.name, t.side.row = s.View, s.Row
 	for _, k := range s.Open {
 		t.side.open[k] = true
 	}
@@ -80,7 +83,7 @@ func (m model) newTable(p string) *table {
 }
 
 // lead — курсор таблицы на заголовке: в меню раскрыт раздел столбцов и этот столбец.
-// Ушли — столбец свёрнут снова, если его раскрыл заголовок. Спрятанного меню это
+// (экран table открывается сам). Ушли — столбец свёрнут снова, если его раскрыл заголовок. Спрятанного меню это
 // не показывает.
 func (t *table) lead() {
 	s, want := &t.side, ""
@@ -95,7 +98,7 @@ func (t *table) lead() {
 	}
 	s.led, s.ledOpen = want, false
 	if want != "" {
-		s.ledOpen = !s.open[want]
+		s.row, s.ledOpen = false, !s.open[want]
 		s.open[sideColumns], s.open[want] = true, true
 		s.cur = want
 		s.close()
@@ -114,7 +117,7 @@ func (m model) remember(t *table) tea.Cmd {
 	if m.tree.tables == nil {
 		return nil
 	}
-	s := savedTable{View: t.name}
+	s := savedTable{View: t.name, Row: t.side.row}
 	for _, k := range []string{sideViews, sideFilter, sideSort, sideColumns, sideTotals, sideSource} {
 		if t.side.open[k] {
 			s.Open = append(s.Open, k)
@@ -1223,6 +1226,12 @@ func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 	if t == nil {
 		return m, nil
 	}
+	if name, ok := m.sideTabAt(t, ms.X, ms.Y); ok {
+		return m.sideScreen(t, name == sideTabs[0])
+	}
+	if t.side.row {
+		return m.cardClick(t, ms)
+	}
 	t.side.ask = false
 	r, i, ok := m.sideAt(t, ms.X, ms.Y)
 	if !ok || r.kind == rowLine {
@@ -1260,6 +1269,12 @@ func (m model) sideHover(x, y int) {
 	if m.focus != focusSide || t == nil || t.side.ask || y == m.mouseY {
 		return
 	}
+	if t.side.row {
+		if line, ok := m.cardAt(t, x, y); ok {
+			t.card.cur = line.key
+		}
+		return
+	}
 	if r, i, ok := m.sideAt(t, x, y); ok && r.kind != rowLine {
 		t.side.moveTo(t.sideRows(m.set.Write), i)
 	}
@@ -1274,6 +1289,10 @@ func (m model) sideInputHover(t *table, ms tea.Mouse) {
 
 // sideWheel — колесо листает меню; курсор остаётся в видимом.
 func (m model) sideWheel(t *table, up bool) {
+	if t.side.row {
+		t.card.scroll(3-6*btoi(up), m.layout().h)
+		return
+	}
 	s, rows, h := &t.side, t.sideRows(m.set.Write), m.layout().h
 	if s.input != nil || s.ask {
 		return
@@ -1292,6 +1311,9 @@ func (m model) sideWheel(t *table, up bool) {
 
 // sideHints — подсказки меню; own — только они.
 func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
+	if t.side.row {
+		return m.cardHints(t)
+	}
 	s := &t.side
 	switch in := s.input; {
 	case t.pull != nil:
@@ -1318,6 +1340,7 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 	if len(rows) == 0 {
 		return nil, false
 	}
+	h = append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "screen"})
 	r := rows[s.index(rows)]
 	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowUnit: "change", rowTotal: "change", rowAdd: "add"}[r.kind]
 	if do != "" && (m.set.Write || r.kind <= rowView || r.kind == rowSource) {

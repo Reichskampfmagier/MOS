@@ -243,10 +243,15 @@ func (m model) syncTable() (model, tea.Cmd) {
 	}
 	l := m.layout()
 	m.tables[p].fit(l.editW, l.h, m.set.Write)
+	row := m.tables[p].side.row
 	m.tables[p].lead() // side.go
+	if m.tables[p].side.row != row {
+		cmd = tea.Batch(cmd, m.remember(m.tables[p]))
+	}
 	pull := m.tables[p].pull
 	m.tables[p].side.fit(m.tables[p].sideRows(m.set.Write), l.h, pull != nil && pull.side)
-	return m, cmd
+	m, card := m.syncCard(m.tables[p], l) // siderow.go
+	return m, tea.Batch(cmd, card)
 }
 
 // dateText — дата, как её читают: 24-12-1990, 24-12 (год неизвестен), со

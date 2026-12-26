@@ -19,7 +19,7 @@ import (
 func withMenu(t *testing.T, w, h int) model {
 	t.Helper()
 	m := shelf(t, w, h)
-	m.set.HideSide = false
+	m.set.HideSide, m.set.SideW = false, 30
 	m = tkeys(t, m, "alt+right")
 	if m.focus != focusSide {
 		t.Fatal("alt+right не привёл в меню")
@@ -542,7 +542,7 @@ func TestSideMouse(t *testing.T) {
 	m = drive(t, m, tea.MouseClickMsg{X: edge, Y: 5, Button: tea.MouseLeft})
 	m = drive(t, m, tea.MouseMotionMsg{X: edge - 7, Y: 5, Button: tea.MouseLeft})
 	m = drive(t, m, tea.MouseReleaseMsg{X: edge - 7, Y: 5, Button: tea.MouseLeft})
-	if m.set.SideW != SideWDef+7 || m.layout().sideW != SideWDef+7 || m.dragSide {
+	if m.set.SideW != 37 || m.layout().sideW != 37 || m.dragSide {
 		t.Fatal(m.set.SideW, m.layout().sideW)
 	}
 	m = drive(t, m, tea.MouseWheelMsg{X: m.layout().sideX + 3, Y: 5, Button: tea.MouseWheelDown})

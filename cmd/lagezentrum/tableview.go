@@ -41,8 +41,12 @@ func (t *table) cell(r database.Row, col int) (text string, odd bool) {
 	if col == 0 {
 		return safeName(r.Name), false
 	}
-	name, kind := t.fields[col-1].Name, t.kinds[col-1]
-	v := r.Values[name]
+	return t.show(r, t.fields[col-1].Name)
+}
+
+// show — то же у столбца name: он бывает и спрятан.
+func (t *table) show(r database.Row, name string) (text string, odd bool) {
+	kind, v := t.db.KindOf(name), r.Values[name]
 	switch {
 	case r.Locked[name]:
 		return "…", true
@@ -77,9 +81,11 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 	spans := t.spans(w)
 	rows := []string{t.queryLine(st, w), m.tableHeader(st, t, spans, w), m.tableCross(st, st.FrameLine(w), "┼", t.seps(w))}
 	low := min(tableHead+t.body(l.h), l.h) // ниже — итоги
+	// Строка видна и пока фокус в панели, где о ней экран row.
+	on := t.picked && !t.head && (m.focus == focusEditor || m.focus == focusSide && l.open && t.side.row)
 	for i := t.top; i < t.lines() && len(rows) < low; i++ {
 		under := len(rows) < l.h-1 // у нижней строки окна линия — сама рамка
-		rows = append(rows, m.tableLine(st, t, spans, w, i, m.focus == focusEditor && t.picked && !t.head && i == t.row, under))
+		rows = append(rows, m.tableLine(st, t, spans, w, i, on && i == t.row, under))
 	}
 	if len(t.rows) == 0 && !t.adding() {
 		word := "empty"
@@ -321,12 +327,12 @@ func (m model) tableLine(st theme.Styles, t *table, spans []tableSpan, w, i int,
 		}
 		if cursor {
 			style = style.Background(st.Tint[theme.Inactive])
-			if s.col == t.col {
+			if s.col == t.col && m.focus == focusEditor {
 				style = st.List.Cursor
 			}
 		}
 		if s.col == 0 && !last && s.w >= NameIconMin {
-			b.WriteString(m.nameIcon(st, r, style, cursor && t.col == 0))
+			b.WriteString(m.nameIcon(st, r, style, cursor && t.col == 0 && m.focus == focusEditor))
 			at := s
 			at.w -= nameIconW + 1
 			name := t.place(text, tableSpan{0, 0, at.w + 1})

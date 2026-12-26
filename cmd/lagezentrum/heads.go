@@ -346,6 +346,13 @@ func (m model) syncHeads() tea.Cmd {
 			}
 		}
 	}
+	if t := m.drawnTable(); t != nil && l.open && t.side.row { // имя в боковой панели (siderow.go)
+		if r, ok := t.onScreen(); ok {
+			for _, x := range m.cardName(r.Name, l.sideW) {
+				add(TitleScale, x)
+			}
+		}
+	}
 	var old tea.Cmd
 	if len(p.used) > HeadPicsMax {
 		old = p.drop(func(k string) bool { return p.used[k] < p.turn })

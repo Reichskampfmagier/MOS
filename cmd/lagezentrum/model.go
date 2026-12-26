@@ -2,6 +2,7 @@ package main
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"cmp"
 	"os"
 	"strings"
 	"time"
@@ -92,6 +93,7 @@ type model struct {
 	jobs        *jobs                   // запись правок таблиц, по порядку (tableedit.go)
 	files       *baseFiles              // все файлы базы (files.go); nil — ещё не прочитаны
 	fileLoad    filesLoad               // их чтение
+	backs       backLinks               // кто на какой файл ссылается (siderow.go)
 	filesWatch  *treeWatch              // inotify всех папок базы
 	links       []string                // на что ссылаются на экране и рядом (links.go)
 	missing     []string                // каких файлов из них нет
@@ -133,7 +135,7 @@ func (m model) layout() layout {
 		if !l.small && isBericht(m.file) {
 			look := m.lookOf(m.file)
 			if !m.set.HideSide && m.shownBericht() != nil { // berichtside.go
-				l = l.withSide(m.set.SideW, StampTextMin+look.lead(), m.focus == focusSide && !m.help)
+				l = l.withSide(cmp.Or(m.set.SideW, BerichtSideW), StampTextMin+look.lead(), m.focus == focusSide && !m.help)
 				if !l.over {
 					l = l.column()
 				}
@@ -306,6 +308,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.tableRead(msg) // tabledata.go
 	case tableDoneMsg:
 		return m.tableDone(msg) // tableedit.go
+	case cardMsg:
+		return m.cardDone(msg), nil // siderow.go
+	case backMsg:
+		return m.backRead(msg), nil
 	case tablePasteMsg:
 		return m.tablePaste(msg) // tablefield.go
 	case sideFoldersMsg:
@@ -489,6 +495,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
 	if d, ok := nearKey(k); ok {
+		if t := m.shownTable(); m.focus == focusSide && t != nil {
+			return m.sideScreen(t, d < 0) // siderow.go
+		}
 		if m.focus != focusEditor {
 			return m, nil
 		}
@@ -506,6 +515,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		}
 	}
 	if t := m.shownTable(); m.focus == focusSide && t != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+		if t.side.row {
+			return m.cardKey(t, msg, k) // siderow.go
+		}
 		return m.sideKey(t, k) // side.go
 	}
 	if b := m.shownBericht(); m.focus == focusSide && b != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {

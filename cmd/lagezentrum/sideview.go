@@ -28,6 +28,9 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 	if t == nil {
 		return fitRows(nil, l.sideW, l.h)
 	}
+	if t.side.row {
+		return m.cardRows(st, t, l) // siderow.go
+	}
 	_, gap, ok := m.sidePlace(t)
 	if !ok {
 		gap = -1

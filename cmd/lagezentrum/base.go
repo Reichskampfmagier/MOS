@@ -303,7 +303,7 @@ func (m model) baseClosed() model {
 	m.watch.Close()
 	m.watch = nil
 	m.filesWatch.Close()
-	m.filesWatch, m.files, m.fileLoad = nil, nil, filesLoad{}
+	m.filesWatch, m.files, m.fileLoad, m.backs = nil, nil, filesLoad{}, backLinks{}
 	m.links, m.missing, m.trails, m.link = nil, nil, nil, linkPress{}
 	m.facts, m.section = map[string]*noteFacts{}, ""
 	noteLinks.reset("")

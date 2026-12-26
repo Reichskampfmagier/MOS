@@ -39,6 +39,7 @@ type cellField struct {
 	pos    int
 	picked time.Time
 	back   string // новая запись: где был курсор
+	side   bool   // поле — в боковой панели (siderow.go), а не в ячейке
 
 	pick   bool     // список (choice, multi)
 	ask    string   // список — вопрос о новом файле записи: askWhere, askType (tonote.go)
@@ -73,11 +74,14 @@ func leavesCell(k string) bool {
 // checkField — строка или столбец поля пропали снаружи: вводить некуда.
 func (t *table) checkField() {
 	f := t.field
-	if f == nil || f.key != "" && t.rowAt(f.key) < 0 || t.column(f.name) < 0 {
+	if f == nil || f.key != "" && t.rowAt(f.key) < 0 || !f.side && t.column(f.name) < 0 ||
+		f.side && !slices.ContainsFunc(t.db.Columns, func(c database.Column) bool { return c.Name == f.name }) {
 		t.field = nil
 		return
 	}
-	if f.key != "" {
+	if f.side {
+		t.key = f.key
+	} else if f.key != "" {
 		t.key, t.col = f.key, t.column(f.name)
 	}
 }
@@ -175,20 +179,25 @@ func (t *table) fixed(col int) bool {
 	return col > 0 && strings.HasPrefix(t.fields[col-1].Name, database.FilePrefix)
 }
 
-// editCell — править значение под курсором: галочку — переключить, у choice и
-// multi — список, у остальных — поле. typed — с какой буквы начали: она заменяет
-// старое.
+// editCell — править значение под курсором. typed — с какой буквы начали: она
+// заменяет старое.
 func (m model) editCell(t *table, typed string) (model, tea.Cmd) {
-	if !m.set.Write || t.col == 0 || t.row >= len(t.rows) || t.fixed(t.col) {
+	return m.editValue(t, t.fieldName(t.col), typed, false)
+}
+
+// editValue — править значение name строки под курсором: галочку — переключить, у
+// choice и multi — список, у остальных — поле. side — в боковой панели.
+func (m model) editValue(t *table, name, typed string, side bool) (model, tea.Cmd) {
+	if !m.set.Write || t.row >= len(t.rows) || strings.HasPrefix(name, database.FilePrefix) {
 		return m, nil
 	}
-	r, name, kind := t.rows[t.row], t.fields[t.col-1].Name, t.kinds[t.col-1]
+	r, kind := t.rows[t.row], t.db.KindOf(name)
 	if r.Locked[name] {
 		m.err = errInTheNote.Error()
 		return m, nil
 	}
 	v := r.Values[name]
-	f := &cellField{key: r.Key(), name: name, kind: kind, text: []rune(typed)}
+	f := &cellField{key: r.Key(), name: name, kind: kind, text: []rune(typed), side: side}
 	switch kind {
 	case database.Check:
 		if typed != "" {
@@ -442,6 +451,10 @@ func (m model) tabCell(t *table, d int) (model, tea.Cmd) {
 	if t.row >= len(t.rows) {
 		return m, saved
 	}
+	if f.side {
+		m, cmd := m.tabCard(t, f.name, d) // siderow.go
+		return m, tea.Batch(saved, cmd)
+	}
 	for c := t.col + d; c >= 0 && c <= len(t.fields); c += d {
 		if t.fixed(c) || c > 0 && t.rows[t.row].Locked[t.fields[c-1].Name] {
 			continue
@@ -694,8 +707,21 @@ func (m model) pickBox(st theme.Styles, t *table, l layout) (box []string, x, y,
 	return box, x, y, first
 }
 
-// cellPlace — где поле в таблице: столбец, строка и ширина.
+// fieldLayout — место, от которого считается открытое поле: таблица или боковая
+// панель.
+func (m model) fieldLayout(t *table) layout {
+	l := m.layout()
+	if t.field != nil && t.field.side {
+		l.editX, l.editW = l.sideX, l.sideW
+	}
+	return l
+}
+
+// cellPlace — где поле в таблице или в панели: столбец, строка и ширина.
 func (t *table) cellPlace(l layout) (x, y, w int) {
+	if t.field.side {
+		return t.card.place(t.field.name, l.editW)
+	}
 	y = tableHead + t.row - t.top
 	for _, s := range t.spans(l.editW) {
 		if s.col == t.col && t.field.date != nil {
@@ -719,9 +745,14 @@ func (m model) cellOverlay(st theme.Styles, t *table, l layout, rows []string) [
 		x := max(min(t.spans(l.editW)[0].w, l.editW-w), 0)
 		return overlay(rows, []string{chip}, x, tableHead+t.row-t.top, l.editW)
 	}
-	if t.field == nil {
+	if t.field == nil || t.field.side {
 		return rows
 	}
+	return m.fieldOverlay(st, t, l, rows)
+}
+
+// fieldOverlay — поле, а под ним — список или календарь поверх строк rows места l.
+func (m model) fieldOverlay(st theme.Styles, t *table, l layout, rows []string) []string {
 	x, y, w := t.cellPlace(l)
 	if t.field.ask == "" || len(t.field.text) > 0 { // пока ответ не ищут, видно имя записи
 		rows = overlay(rows, []string{t.field.line(st, m.now, w)}, x, y, l.editW)
@@ -762,7 +793,7 @@ func (f *cellField) line(st theme.Styles, now time.Time, w int) string {
 // полю — ничего; мимо — набранное сохраняется, и щелчок идёт дальше (done —
 // false). Не подходит столбцу — поле остаётся.
 func (m model) clickCell(t *table, ms tea.Mouse) (_ model, _ tea.Cmd, done bool) {
-	l := m.layout()
+	l := m.fieldLayout(t)
 	x, y := ms.X-l.editX, ms.Y-1
 	if t.field.date != nil {
 		if m, cmd, ok := m.dateClick(t, l, x, y); ok { // datefield.go
