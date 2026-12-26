@@ -38,7 +38,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.focus != focusEditor || m.menu || m.format.open || m.help || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
+	if l.small || m.focus != focusEditor || m.menu || m.format.open || m.help || m.stamp != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
 		return nil
 	}
 	var c *tea.Cursor
@@ -354,6 +354,9 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		}
 	} else if m.inConflict() && !m.help {
 		rows = overlay(rows, m.conflictBox(st), 1, 0, l.editW) // conflict.go
+	}
+	if !m.help {
+		rows = m.stampOverlay(st, l, rows) // berichttime.go
 	}
 	if m.format.open && !m.help {
 		rows = m.formatOverlay(st, l, rows) // format.go

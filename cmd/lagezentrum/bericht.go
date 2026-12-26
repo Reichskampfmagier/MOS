@@ -149,8 +149,7 @@ func drawBlocks(st theme.Styles, l layout, rows []string, lines []blockLine) {
 
 // stampSide — n клеток слева от строки текста: время блока и край листа.
 func stampSide(st theme.Styles, n int, b blockLine) string {
-	pad := min(PagePad, max(n-StampW-1, 0))
-	gap := max(min(StampGap, n-pad-StampW), 0)
+	pad, gap := stampPads(n) // berichttime.go
 	left := pageGap(n-pad-gap-StampW, nil)
 	if b.stamp == "" || n < pad+gap+StampW {
 		return pageGap(n-pad, nil) + pageGap(pad, st.PageBg)

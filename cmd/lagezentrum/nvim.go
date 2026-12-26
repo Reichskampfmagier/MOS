@@ -201,6 +201,12 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "block" {
 		e.cuts = append(e.cuts, []any{blockEvent, args[1:]})
 	}
+	if len(args) == 4 && args[0] == "stamp" {
+		e.send(nvimStampMsg{toStr(args[1]), toInt(args[2]), toStr(args[3])})
+	}
+	if len(args) == 1 && args[0] == "stale" {
+		e.send(nvimStaleMsg{})
+	}
 	if len(args) == 2 && args[0] == "split" {
 		b, _ := args[1].(bool)
 		e.send(nvimSplitMsg(b))

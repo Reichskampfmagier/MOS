@@ -101,6 +101,7 @@ local function run(name)
 	lagezentrum_settle(name)
 end
 function _G.lagezentrum_move(name)
+	if name == 'left' and lagezentrum_stamp() then return end -- в журнале — во время блока
 	run(name)
 end
 function _G.lagezentrum_shift(name)

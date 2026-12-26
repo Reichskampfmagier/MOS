@@ -97,6 +97,7 @@ type model struct {
 	trails      map[int][]visit   // переходы по ссылкам, по номерам вкладок
 	steps       int               // номер последнего перехода
 	graph       *graph            // граф базы (graph.go)
+	stamp       *stampEdit        // меняют время блока журнала (berichttime.go)
 	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
@@ -199,6 +200,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
+	m = m.checkStamp()
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
@@ -352,6 +354,12 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	case nvimExitedMsg:
 		return m.exited(msg) // quit.go
+	case nvimStampMsg:
+		return m.stampOpen(msg) // berichttime.go
+	case nvimStaleMsg:
+		m.err = "time not set: the file has changed"
+	case stampPasteMsg:
+		return m.stampPaste(msg), nil
 	case nvimUnbornMsg:
 		return m.unborn(msg) // born.go
 	case nvimConflictMsg:
@@ -430,6 +438,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		mm, cmd := mm.key(msg)
 		return mm, tea.Batch(saved, cmd)
 	}
+	if m.stamp != nil && !m.help && leavesCell(k) { // то же со временем блока (berichttime.go)
+		m, _ = m.stampSave()
+	}
 	switch k {
 	case "ctrl+q":
 		return m, tea.Quit
@@ -456,6 +467,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if t := m.sideInput(); t != nil && !m.help { // в меню таблицы что-то вводят (side.go)
 		return m.sideInputKey(t, msg, k)
+	}
+	if m.stamp != nil && !m.help {
+		return m.stampKey(msg, k)
 	}
 	switch k {
 	case "ctrl+i":
@@ -549,6 +563,9 @@ func (m model) hints() []theme.KeyHint {
 	if m.format.open {
 		return formatHints()
 	}
+	if m.stamp != nil {
+		return stampHints()
+	}
 	var h []theme.KeyHint
 	if m.inConflict() && m.focus == focusEditor {
 		h = conflictHints()
@@ -588,7 +605,7 @@ func (m model) hints() []theme.KeyHint {
 	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
 		if isBericht(m.file) {
-			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"})
+			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"})
 		}
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})

@@ -65,6 +65,13 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		m.format.open = false
 		return m, nil
 	}
+	if m.stamp != nil {
+		mm, done := m.stampClick(ms) // berichttime.go
+		if done {
+			return mm, nil
+		}
+		m = mm // щёлкнули мимо: время сохранено
+	}
 	if l := m.layout(); m.open && !l.small && !m.menu && !m.help && ms.Y == 0 && ms.X >= l.editX && ms.X < l.editX+l.editW && !l.inSide(ms.X) {
 		if mm, ok := m.tabClick(ms, ms.X-l.editX); ok { // tabs.go
 			return mm, nil
@@ -124,6 +131,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if row, col, ok := m.tableAt(ms.X, ms.Y); ok {
 		return m.tableClick(row, col) // table.go
+	}
+	if m.stampPick(ms) { // время блока журнала
+		return m, nil
 	}
 	if l, row, col, ok := m.gridAt(ms.X, ms.Y); ok {
 		m.pressed = true
@@ -191,6 +201,10 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.stamp != nil {
+		m.stampWheel(ms) // berichttime.go
+		return m, nil
+	}
 	if t := m.shownTable(); t != nil && m.layout().inSide(ms.X) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
 			m.sideWheel(t, ms.Button == tea.MouseWheelUp)
@@ -252,6 +266,10 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if t := m.editing(); t != nil {
 		m.dateHover(t, ms) // datefield.go
 		return m, nil      // набирают в ячейке: фокус за мышью не уходит
+	}
+	if m.stamp != nil {
+		m.stampHover(ms) // berichttime.go
+		return m, nil
 	}
 	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
 		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil

@@ -61,6 +61,9 @@ func (m model) textKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 // набранный.
 func (m model) paste(text string) (model, tea.Cmd) {
 	cmdline := m.scr != nil && m.scr.cmdLineOn()
+	if m.stamp != nil {
+		return m.stampPaste(stampPasteMsg{m.stamp, text}), nil // berichttime.go
+	}
 	if t := m.sideInput(); t != nil {
 		return m.sidePaste(sidePasteMsg{in: t.side.input, text: text}) // side.go
 	}

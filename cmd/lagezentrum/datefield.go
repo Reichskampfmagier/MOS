@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ const (
 type dateField struct {
 	v     [dateParts]int
 	time  bool // со временем
+	iso   bool // части как в файле: год-месяц-число часы:минуты (berichttime.go)
 	state dateState
 	was   database.Day // что стояло; нулевая — ничего или не дата
 	full  bool         // что-то стояло
@@ -97,6 +99,14 @@ func (f *dateField) last() int {
 	return dateYear
 }
 
+// order — части слева направо.
+func (f *dateField) order() []int {
+	if f.iso {
+		return []int{dateYear, dateMonth, dateDay, dateHour, dateMinute}
+	}
+	return []int{dateDay, dateMonth, dateYear, dateHour, dateMinute}[:f.last()+1]
+}
+
 // monthDays — сколько дней в месяце; год неизвестен — 29 февраля годится.
 func monthDays(year, month int) int {
 	if year == 0 {
@@ -108,6 +118,9 @@ func monthDays(year, month int) int {
 // day — дата, какой она станет: числа больше месяца не бывает.
 func (f *dateField) day() database.Day {
 	d := database.Day{Year: f.v[dateYear], Month: time.Month(max(f.v[dateMonth], 1))}
+	if f.iso && d.Year == 0 { // у блока журнала год есть всегда
+		d.Year = f.today.Year()
+	}
 	d.Day = min(max(f.v[dateDay], 1), monthDays(d.Year, int(d.Month)))
 	if d.Year > 0 && f.time { // без года времени не бывает
 		d.Time, d.Hour, d.Minute = true, f.v[dateHour], f.v[dateMinute]
@@ -134,12 +147,15 @@ func (f *dateField) show() {
 }
 
 // move — к блоку на d правее, без перехода по кругу.
-func (f *dateField) move(d int) { f.pick(f.block + d) }
+func (f *dateField) move(d int) {
+	o := f.order()
+	f.pick(o[min(max(slices.Index(o, f.block)+d, 0), len(o)-1)])
+}
 
 // pick — выбрать блок. Число больше, чем в месяце, видно, пока месяц не введён:
 // 31, потом 12 — не 28.
 func (f *dateField) pick(block int) {
-	if f.block != dateDay {
+	if f.block != dateDay || f.iso { // там месяц — раньше числа
 		f.settle()
 	}
 	f.v[dateDay] = max(f.v[dateDay], 1)
@@ -266,18 +282,6 @@ func (m model) dateKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 		}
 		s, _ := dateText(d.day().String())
 		return m, copyText(s), true
-	case "left":
-		d.move(-1)
-	case "right", ".", ",", "/", "-", ":", "space":
-		d.move(1)
-	case "home":
-		d.pick(0)
-	case "end":
-		d.pick(d.last())
-	case "up":
-		d.step(1)
-	case "down":
-		d.step(-1)
 	case "backspace":
 		d.erase()
 	case "ctrl+backspace", "alt+backspace":
@@ -287,16 +291,42 @@ func (m model) dateKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 	case "t":
 		d.toggleTime()
 	default:
-		if n := msg.Text; len(n) == 1 && n[0] >= '0' && n[0] <= '9' {
-			d.digit(int(n[0] - '0'))
-		} else if len(n) == 1 && strings.Contains(".,/-: ", n) {
-			d.move(1)
-		} else {
+		if !d.key(msg, k) {
 			return m, nil, true // прочее дате не нужно
 		}
 	}
 	m.err, f.picked = "", time.Now()
 	return m, nil, true
+}
+
+// key — клавиша, которая ходит по частям и меняет их; ok — false: не такая.
+func (f *dateField) key(msg tea.KeyPressMsg, k string) bool {
+	o := f.order()
+	switch k {
+	case "left":
+		f.move(-1)
+	case "right", ".", ",", "/", "-", ":", "space":
+		f.move(1)
+	case "home":
+		f.pick(o[0])
+	case "end":
+		f.pick(o[len(o)-1])
+	case "up":
+		f.step(1)
+	case "down":
+		f.step(-1)
+	default:
+		n := msg.Text
+		switch {
+		case len(n) == 1 && n[0] >= '0' && n[0] <= '9':
+			f.digit(int(n[0] - '0'))
+		case len(n) == 1 && strings.Contains(".,/-: ", n):
+			f.move(1)
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // take — Enter: сегодняшнюю, видную тускло, берут.
@@ -319,6 +349,29 @@ func (f *dateField) width() int {
 // dateAt — с какого знака поля начинается блок и сколько в нём знаков.
 var dateAt = [dateParts][2]int{{1, 2}, {4, 2}, {7, 4}, {12, 2}, {15, 2}}
 
+// stampAt — то же у времени блока журнала.
+var stampAt = [dateParts][2]int{{9, 2}, {6, 2}, {1, 4}, {12, 2}, {15, 2}}
+
+// at — место части i в поле.
+func (f *dateField) at(i int) (x, n int) {
+	if f.iso {
+		return stampAt[i][0], stampAt[i][1]
+	}
+	return dateAt[i][0], dateAt[i][1]
+}
+
+// partIn — часть у знака x поля.
+func (f *dateField) partIn(x int) int {
+	o := f.order()
+	part := o[0]
+	for _, i := range o {
+		if from, _ := f.at(i); x >= from {
+			part = i
+		}
+	}
+	return part
+}
+
 // line — поле шириной w: выбранный блок — на фоне ярче и мигает.
 func (f *dateField) line(st theme.Styles, now, picked time.Time, w int) string {
 	bg := lipgloss.NewStyle().Background(st.MarkBg[theme.Inactive])
@@ -327,18 +380,23 @@ func (f *dateField) line(st theme.Styles, now, picked time.Time, w int) string {
 		fg = st.Gray[1]
 	}
 	s := bg.Render(" ")
-	for i := range f.last() + 1 {
-		text := fmt.Sprintf("%0*d", dateAt[i][1], f.v[i])
+	o, seps := f.order(), []string{".", ".", " ", ":"}
+	if f.iso {
+		seps = []string{"-", "-", " ", ":"}
+	}
+	for k, i := range o {
+		_, n := f.at(i)
+		text := fmt.Sprintf("%0*d", n, f.v[i])
 		if f.state == dateCleared || i == dateYear && f.v[i] == 0 {
-			text = strings.Repeat("-", dateAt[i][1])
+			text = strings.Repeat("-", n)
 		}
 		b := bg.Foreground(fg)
 		if i == f.block {
 			b = b.Background(st.ButtonBgOn[theme.Inactive]).Foreground(st.Blink(now, picked))
 		}
 		s += b.Render(text)
-		if i < f.last() {
-			s += bg.Foreground(st.Gray[1]).Render([]string{".", ".", " ", ":"}[i])
+		if k < len(o)-1 {
+			s += bg.Foreground(st.Gray[1]).Render(seps[k])
 		}
 	}
 	return s + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(s), 0)))
@@ -410,6 +468,11 @@ func (f *dateField) choose(i int) bool {
 // над ней, а в низком окне — сбоку. Нет места совсем — ok false.
 func (t *table) datePlace(l layout) (x, y int, ok bool) {
 	cx, cy, cw := t.cellPlace(l)
+	return calPlace(l, cx, cy, cw)
+}
+
+// calPlace — то же у поля шириной cw в столбце cx, строке cy.
+func calPlace(l layout, cx, cy, cw int) (x, y int, ok bool) {
 	if calW > l.editW || calH > l.h {
 		return 0, 0, false
 	}
@@ -439,7 +502,10 @@ func (t *table) dateBox(st theme.Styles, l layout) (box []string, x, y int) {
 	if !ok {
 		return nil, 0, 0
 	}
-	f := t.field.date
+	return t.field.date.calendar(st), x, y
+}
+
+func (f *dateField) calendar(st theme.Styles) []string {
 	known := f.v[dateYear] != 0
 	title := f.month.Format("January 2006")
 	if !known {
@@ -478,7 +544,7 @@ func (t *table) dateBox(st theme.Styles, l layout) (box []string, x, y int) {
 		}
 		lines = append(lines, b.String())
 	}
-	return strings.Split(st.Panel(calW, top, lines, st.FrameLine(calInner)), "\n"), x, y
+	return strings.Split(st.Panel(calW, top, lines, st.FrameLine(calInner)), "\n")
 }
 
 // ——— Мышь ———
@@ -487,8 +553,16 @@ func (t *table) dateBox(st theme.Styles, l layout) (box []string, x, y int) {
 // -1, на сколько месяцев листает стрелка и попала ли мышь в окно вообще.
 func (t *table) calSpot(l layout, x, y int) (cell, turn int, in bool) {
 	bx, by, ok := t.datePlace(l)
+	if !ok {
+		return -1, 0, false
+	}
+	return calSpotAt(bx, by, x, y)
+}
+
+// calSpotAt — то же, когда угол календаря — bx, by.
+func calSpotAt(bx, by, x, y int) (cell, turn int, in bool) {
 	x, y = x-bx-1, y-by // от внутреннего края
-	if !ok || x < -1 || x > calInner || y < 0 || y >= calH {
+	if x < -1 || x > calInner || y < 0 || y >= calH {
 		return -1, 0, false
 	}
 	switch {
@@ -508,13 +582,7 @@ func (t *table) partAt(l layout, x, y int) (int, bool) {
 	if y != fy || x < fx || x >= fx+fw {
 		return 0, false
 	}
-	f, part := t.field.date, 0
-	for i := range f.last() + 1 {
-		if x-fx >= dateAt[i][0] {
-			part = i
-		}
-	}
-	return part, true
+	return t.field.date.partIn(x - fx), true
 }
 
 // dateClick — щелчок: число — выбрать и сохранить, стрелка — соседний месяц, блок

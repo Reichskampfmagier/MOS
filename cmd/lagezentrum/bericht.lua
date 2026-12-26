@@ -273,3 +273,88 @@ api.nvim_set_decoration_provider(ns, {
 		end
 	end,
 })
+
+--------------------------------------------------------------- время
+
+-- enter — курсор — в начало блока i (0 — текст без времени), и его время
+-- открывается для ввода (berichttime.go). Кадр с курсором на новом месте уходит
+-- раньше: поле рисуется у его блока.
+local function enter(buf, i)
+	local m = marks(buf)[i]
+	local row = m and m[1] or -1
+	api.nvim_win_set_cursor(0, {row + 2, 0})
+	vim.cmd('redraw')
+	vim.rpcnotify(0, 'lagezentrum', 'stamp', api.nvim_buf_get_name(buf), row, m and m[2] or '')
+end
+
+-- lagezentrum_stamp — ← в самом начале блока; false — курсор не там.
+function _G.lagezentrum_stamp()
+	local b, l, c = here()
+	if not b or c > 0 or l > 0 and not b.at[l - 1] then return false end
+	enter(api.nvim_get_current_buf(), (block(b, l)))
+	return true
+end
+
+-- lagezentrum_stamp_at — щелчок по времени в строке row (с 0) окна, которое
+-- начинается со столбца col.
+function _G.lagezentrum_stamp_at(row, col)
+	for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+		local buf = api.nvim_win_get_buf(win)
+		if api.nvim_win_get_config(win).relative == '' and api.nvim_win_get_position(win)[2] == col and is(buf) and vim.bo[buf].modifiable then
+			local b = marks(buf)
+			local i = block(b, fn.line('w0', win) - 1)
+			while b[i + 1] and b[i + 1][1] < fn.line('w$', win) do
+				local at = fn.screenpos(win, b[i + 1][1] + 2, 1).row
+				if at == 0 or at > row + 1 then break end
+				i = i + 1
+			end
+			api.nvim_set_current_win(win)
+			_G.lagezentrum_stamp_go = function() enter(buf, i) end
+			if fn.mode():match('^[vVsS\22\19]') then -- выделение сначала снимается
+				api.nvim_feedkeys(api.nvim_replace_termcodes('<Esc><Cmd>lua lagezentrum_stamp_go()<CR>', true, true, true), 'ni', false)
+			else
+				lagezentrum_stamp_go()
+			end
+			return
+		end
+	end
+end
+
+-- lagezentrum_restamp — у блока с границей в строке row (-1 — у текста без
+-- времени) теперь время stamp вместо was. Блоки стоят по времени: он переезжает,
+-- среди равных порядок прежний. Одна замена строк — один шаг отмены.
+function _G.lagezentrum_restamp(row, was, stamp)
+	local buf = api.nvim_get_current_buf()
+	local b = is(buf) and vim.bo[buf].modifiable and marks(buf)
+	if not b or (row < 0 and b.at[0]) or (row >= 0 and b.at[row] ~= was) then
+		vim.rpcnotify(0, 'lagezentrum', 'stale') -- текст успели сменить снаружи
+		return
+	end
+	local i, from, to = block(b, row)
+	local body = api.nvim_buf_get_lines(buf, i > 0 and from + 1 or from, to, true)
+	table.insert(body, 1, '###### ' .. stamp)
+	local at = from -- перед какой строкой встать
+	local prev, next = b[i - 1], b[i + 1]
+	if prev and prev[2] > stamp or next and next[2] < stamp then
+		at = b.n
+		for j, m in ipairs(b) do
+			if j ~= i and (m[2] > stamp or m[2] == stamp and j > i) then
+				at = m[1]
+				break
+			end
+		end
+	end
+	step()
+	if at <= from then
+		vim.list_extend(body, api.nvim_buf_get_lines(buf, at, from, true))
+		api.nvim_buf_set_lines(buf, at, to, true, body)
+	else
+		local lines = api.nvim_buf_get_lines(buf, to, at, true)
+		vim.list_extend(lines, body)
+		api.nvim_buf_set_lines(buf, from, at, true, lines)
+		at = from + at - to
+	end
+	hide(buf)
+	api.nvim_win_set_cursor(0, {at + 2, 0})
+	step()
+end
