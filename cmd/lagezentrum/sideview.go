@@ -24,6 +24,9 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 	if b := m.shownBericht(); b != nil { // berichtside.go
 		return m.sideList(st, l, &b.side, b.rows(), -1)
 	}
+	if m.graphOn() {
+		return m.graphSideRows(st, l) // graphside.go
+	}
 	t := m.shownTable()
 	if t == nil {
 		return fitRows(nil, l.sideW, l.h)

@@ -266,7 +266,8 @@ func (m model) closeTab(i int) model {
 	}
 	file := m.tabs[i]
 	if file == graphTab {
-		m.graph.moved = false // в следующий раз — весь граф
+		m.graph.moved = false // в следующий раз — весь граф, и ничего не выбрано
+		m, _ = m.graphPick(-1, -1)
 	}
 	m = m.dropTab(i).forget(file) // закрыли — своя версия записана (closeTabLua)
 	next := ""                    // что показать вместо закрытого файла, "" — пустой буфер

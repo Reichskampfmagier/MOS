@@ -642,9 +642,11 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	t := &m.tree
 	if msg.expand != "" {
 		t.open[msg.expand] = true
+		m.graph.keep(msg.expand) // graphtree.go
 	}
 	if msg.cursor != "" {
 		t.cur = msg.cursor
+		m.graph.keep(msg.cursor)
 		for p := parentOf(msg.cursor); p != ""; p = parentOf(p) {
 			if !strings.HasSuffix(p, LayersExt) {
 				t.open[p] = true // новое место видно (слои видны и так)

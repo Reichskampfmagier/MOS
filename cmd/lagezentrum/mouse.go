@@ -115,6 +115,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		if b := m.shownBericht(); b != nil {
 			return m.berichtClick(b, ms) // berichtside.go
 		}
+		if m.graphOn() {
+			return m.graphSideClick(ms) // graphside.go
+		}
 		return m.sideClick(ms)
 	}
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
@@ -222,6 +225,12 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if m.shownBericht() != nil && m.layout().inSide(ms.X) {
 		return m, nil // меню короткое: листать нечего
 	}
+	if m.graphOn() && m.layout().inSide(ms.X) {
+		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
+			m.graphSideWheel(ms)
+		}
+		return m, nil
+	}
 	if t := m.shownTable(); t != nil && t.field != nil && t.field.side { // поле в панели не уезжает
 		if t.field.date != nil {
 			m.dateWheel(t, ms)
@@ -298,7 +307,8 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil
 	}
 	if m.graph.press.on {
-		return m, m.graphMotion(ms) // graph.go
+		m.graphMotion(ms) // graph.go
+		return m, nil
 	}
 	if m.pressed { // выделение; за краем текста — у края
 		if !m.press.left(ms) {
@@ -332,6 +342,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.focus = focusTree
 	}
 	m.graphMotion(ms)
+	m.graphSideHover(ms.X, ms.Y)
 	m.sideHover(ms.X, ms.Y) // side.go
 	if b := m.shownBericht(); b != nil {
 		m.berichtHover(b, ms.X, ms.Y) // berichtside.go

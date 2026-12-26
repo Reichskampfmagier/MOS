@@ -111,11 +111,15 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 	}
 	var side []string
-	if l.open { // боковое меню: рядом с таблицей или поверх её края (side.go)
+	heads := []int{} // названия разделов панели графа — тоже в линиях рамки
+	if l.open {      // боковое меню: рядом с таблицей или поверх её края (side.go)
 		side = m.sideRows(st, l)
 		var name string
 		if t := m.shownTable(); t != nil {
 			name, _ = m.sideTitle(st, t, l.sideW) // siderow.go
+		} else if m.graphOn() {
+			name = title(st, m.graph.sideTitle(), m.focus == focusSide, l.sideW)
+			heads = m.graphSideHeads(l.h) // graphside.go
 		} else {
 			name = title(st, "bericht", m.focus == focusSide, l.sideW)
 		}
@@ -149,7 +153,11 @@ func (m model) frame(st theme.Styles, l layout) string {
 			b.WriteString(tree[i] + bar(i, m.borderBar(st), "├", m.drag))
 		}
 		if l.open {
-			b.WriteString(edit[i] + bar(i, m.sideBar(st), "┤", m.dragSide) + side[i] + joint(st, "│") + "\n")
+			left, right := bar(i, m.sideBar(st), "┤", m.dragSide), "│"
+			if slices.Contains(heads, i) {
+				left, right = m.barJoint(st, "├", m.dragSide), "┤"
+			}
+			b.WriteString(edit[i] + left + side[i] + joint(st, right) + "\n")
 			continue
 		}
 		b.WriteString(edit[i] + bar(i, joint(st, "│"), "┤", false) + "\n")

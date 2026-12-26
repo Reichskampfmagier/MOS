@@ -131,6 +131,9 @@ func (m model) layout() layout {
 	if !l.small && !m.set.HideSide && m.table() != "" {
 		l = l.withSide(m.set.SideW, SideTableMin, m.focus == focusSide && !m.help)
 	}
+	if !l.small && !m.set.HideSide && m.graphOn() { // graphside.go
+		l = l.withSide(m.set.SideW, GraphRoom, m.focus == focusSide && !m.help)
+	}
 	if !m.split || l.small {
 		if !l.small && isBericht(m.file) {
 			look := m.lookOf(m.file)
@@ -205,6 +208,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m, table := m.syncTable()
 	m.syncBericht()
+	m.syncGraphSide()
 	m = m.checkStamp()
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
@@ -276,8 +280,6 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.filesRead(msg) // files.go
 	case graphDataMsg:
 		return m.graphRead(msg) // graph.go
-	case graphSimMsg:
-		return m.graphMoved(msg)
 	case graphSoonMsg:
 		msg.g.soon = false // рисует syncGraph
 	case filesChangedMsg:
@@ -523,6 +525,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if b := m.shownBericht(); m.focus == focusSide && b != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.berichtKey(b, k) // berichtside.go
 	}
+	if m.focus == focusSide && m.graphOn() && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+		return m.graphSideKey(k) // graphside.go
+	}
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
@@ -620,6 +625,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if b := m.shownBericht(); m.focus == focusSide && b != nil {
 		h = append(h, m.berichtHints(b)...)
 	}
+	if m.focus == focusSide && m.graphOn() {
+		h = append(h, m.graphSideHints()...)
+	}
 	if m.focus == focusEditor && m.table() != "" {
 		th, own := m.tableHints()
 		if own {
@@ -628,7 +636,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 		h = append(h, th...)
 	}
 	if m.focus == focusEditor && m.graphOn() {
-		h = append(h, graphHints()...)
+		h = append(h, m.graphHints()...)
 	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
 		if isBericht(m.file) {

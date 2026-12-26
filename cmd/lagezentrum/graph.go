@@ -2,7 +2,8 @@ package main
 
 import (
 	"cmp"
-	"image/color"
+	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -16,31 +17,32 @@ import (
 	"magicos/internal/theme"
 )
 
-// Глобальный граф (Ctrl+Y): каждый файл базы — точка, ссылка — линия; база данных
-// (.database) связана с каждой своей заметкой. Это вкладка, как у заметки: свой номер, закрывается Ctrl+W, помнится до следующего запуска.
+// Глобальный граф (Ctrl+Y): каждый файл базы — точка, ссылка — линия. Это вкладка, как
+// у заметки: свой номер, закрывается Ctrl+W, помнится до следующего запуска.
 //
-//   - Клик по точке или её имени открывает файл в этой вкладке, с Ctrl — в новой;
-//     Ctrl+Z возвращает в граф (links.go).
-//   - Мышь над точкой: она и те, с кем она связана, — ярче, остальное тускнеет.
-//   - Колесо — масштаб, перетаскивание двигает граф, а за точку — её: связанные тянутся
-//     следом. Отпустили — граф сам приходит в равновесие.
-//   - Стрелки выбирают соседнюю точку, Enter открывает; + и − — масштаб, 0 — весь
-//     граф.
+// Граф — круг: папки — секторы кольца, файлы — внутри, и чем больше у файла связей, тем
+// он ближе к центру (graphdial.go).
 //
-// Под графом — сетка со шкалами (graphgrid.go), группы файлов — секторы
-// (graphsector.go), при открытии точки появляются пачками (graphboot.go).
-// Граф держится на главных связях — ветвях (graphtree.go), остальные линии тусклее.
-// Все точки одного размера, всё серое. Имена — у скольких хватает места, сначала у
-// тех, на кого больше ссылок (graphdraw.go). Где стоит какая точка — graphsim.go.
+//   - Клик по точке или её имени выбирает файл: его связи ярче, остальное тускнеет.
+//     Клик по выбранному открывает его в этой вкладке, с Ctrl — сразу в новой; Ctrl+Z
+//     возвращает в граф (links.go). Клик по папке на кольце выбирает её.
+//   - Мышь над точкой — только её имя.
+//   - Колесо, + и − — масштаб. Дальше, чем круг целиком, не отдалить, и там он стоит на
+//     месте; ближе — его двигают мышью.
+//   - Стрелки выбирают соседнюю точку, Enter открывает, Esc снимает выбор.
+//
+// Справа — панель с тем, что выбрано (graphside.go), слева оно показано в дереве
+// (graphtree.go). Кадр — graphdraw.go, при открытии точки появляются пачками
+// (graphboot.go).
 
 // graphTab — вкладка графа в списке вкладок: у файлов базы «/» в начале не бывает.
 const graphTab = "//graph"
 
 const (
-	GraphZoom = 1.2  // во сколько раз ближе за одно деление колеса
-	graphNear = 12.0 // самое близкое: строк между связанными точками
-	graphFit  = 4.0  // граф целиком: не ближе, чем столько
-	graphHit  = 1.0  // на сколько строк можно промахнуться мимо точки
+	GraphZoom  = 1.2 // во сколько раз ближе за одно деление колеса
+	graphHit   = 0.7 // на сколько строк можно промахнуться мимо точки
+	graphClose = 8.0 // самое близкое: во сколько раз крупнее круга целиком
+	graphFiles = 40  // и ещё ближе, если файлов больше: столько на каждый раз
 	// GraphDrop — через сколько после нового кадра удалять прежний: сначала на экран
 	// должны лечь клетки нового.
 	GraphDrop = 200 * time.Millisecond
@@ -51,53 +53,90 @@ const (
 // ownTab — содержимое вкладки рисует Lagezentrum, а не Neovim: база данных и граф.
 func ownTab(p string) bool { return p == graphTab || isTable(p) }
 
-// graph — граф базы. Меняет его только Update; срезы не меняются, а заменяются:
-// кадр рисуется в фоне.
+// graph — граф базы. Меняет его только Update; данные не меняются, а заменяются: кадр
+// рисуется в фоне.
 type graph struct {
-	graphData
-	pos  []vec
-	rev  int    // сколько раз сдвинулись точки
-	gen  int    // какие по счёту файлы и связи
-	here string // открытый файл
+	*graphData
+	gen int // какие по счёту файлы и связи; 0 — ещё не прочитаны
+	rev int // сколько раз с тех пор менялись имена
 
 	stale, busy bool // файлы изменились; связи читаются
-	calm        bool // точки улеглись: раскладку sim никто не считает
-	sim         *graphSim
-	hot         bool // точку сдвинули или отпустили: равновесие искать заново
-
-	sectors *graphSectors // graphsector.go; считаются, когда точки улеглись
 
 	boot    bool      // граф только открыли: точки появляются пачками (graphboot.go)
 	started time.Time // с какого времени
-	ready   float64   // и сколько раскладки готово
 
-	view  graphView
-	moved bool // место на экране выбрал человек: само не меняется
-	at    int  // точка под мышью или выбранная стрелками; -1 — нет
+	view   graphView
+	whole  float64 // масштаб круга целиком, от которого он отмерен
+	moved  bool    // вид выбрал человек; иначе — круг целиком
+	at     int     // выбранный файл; -1 — нет
+	sector int     // или папка; -1 — нет
+	over   int     // точка под мышью; -1 — нет
+	mouse  vec     // где мышь от середины; не над графом — в середине
 
 	press graphPress
+	side  graphSide // панель справа (graphside.go)
+	bent  []string  // папки дерева, раскрытые графом (graphtree.go)
 
 	shown, pending graphFrame
 	next           uint32
 	drawn          time.Time    // когда начат последний кадр
 	soon           bool         // следующий ждёт своей очереди
 	hits           []graphLabel // имена на экране
-	names          *graphNames
+	art            *graphNames
 }
 
 // graphData — точки и связи.
 type graphData struct {
-	paths  []string
-	names  []string
-	edges  [][2]int32
-	near   [][]int32 // с кем связана точка
-	branch []bool    // какие связи — ветви (graphtree.go)
-	group  []int32   // кто с кем держится вместе
-	order  []int32   // чьи имена важнее
-	rank   []int32   // какой по счёту точка появляется при запуске
+	paths   []string
+	names   []string  // без окончания: тип виден по цвету и значку
+	short   []string  // не длиннее GraphChar: подписи на кадре
+	wide    []float64 // и сколько в них знаков
+	kinds   []kind
+	changed []time.Time // когда меняли
+	day     []int       // то же днём (dayOf)
+	edges   [][2]int32  // ссылка: из какого файла на какой
+	out, in [][]int32
+	notes   map[int32][]int32 // база данных и её заметки: это не связи, видны, когда она выбрана
+	size    []float64         // log2(связей+1): от него — размер точки
+	order   []int32           // от самых связанных
+	recent  []int32           // от изменённых последними
+	alone   int               // сколько без связей
+
+	sectors []graphSector // graphdial.go
+	of      []int32       // чей файл
+	pos     []vec
+	ang     []float64
+	most    int     // больше всего связей
+	rank    []int32 // какой по счёту точка появляется при запуске
 }
 
-// graphView — что на экране: zoom — пикселей в единице раскладки, x, y — её точка в
+// links — сколько у файла связей.
+func (d *graphData) links(i int32) int { return len(d.out[i]) + len(d.in[i]) }
+
+// around — кто связан с файлом, а у базы данных — и её заметки; по порядку.
+func (d *graphData) around(i int32) []int32 {
+	list := slices.Concat(d.out[i], d.in[i], d.notes[i])
+	slices.Sort(list)
+	return slices.Compact(list)
+}
+
+// linked — у файлов a и b есть общая линия: связь или база данных и её заметка.
+func (d *graphData) linked(a, b int32) bool {
+	return slices.Contains(d.out[a], b) || slices.Contains(d.in[a], b) || slices.Contains(d.notes[a], b)
+}
+
+// byLinks — сначала самые связанные.
+func (d *graphData) byLinks(list []int32) {
+	slices.SortStableFunc(list, func(a, b int32) int { return d.links(b) - d.links(a) })
+}
+
+// dayOf — день t по местному времени.
+func dayOf(t time.Time) int {
+	y, m, d := t.Local().Date()
+	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
+// graphView — что на экране: zoom — пикселей в единице круга, x, y — его точка в
 // середине.
 type graphView struct{ zoom, x, y float64 }
 
@@ -105,88 +144,29 @@ type graphView struct{ zoom, x, y float64 }
 type graphPress struct {
 	on, moved bool
 	x, y      int // где мышь была в прошлый раз
-	fromX     int
-	fromY     int
 	mod       tea.KeyMod
-	file      string // нажали на точке этого файла: тащат её
-	at        vec    // и где она сейчас
+	at        int // на чём нажали: файл, сектор
+	sector    int
 }
 
 // graphDataMsg — файлы и связи прочитаны.
 type graphDataMsg struct {
 	base string
-	data graphData
-}
-
-// graphSimMsg — точки сдвинулись.
-type graphSimMsg struct {
-	gen int
-	sim *graphSim
-	pos []vec
-
-	sectors *graphSectors // точки улеглись: новые секторы
+	data *graphData
 }
 
 // graphSoonMsg — пора рисовать следующий кадр.
 type graphSoonMsg struct{ g *graph }
 
-func newGraph() *graph { return &graph{at: -1, stale: true, boot: true, names: newGraphNames()} }
+func newGraph() *graph {
+	return &graph{graphData: &graphData{}, at: -1, sector: -1, over: -1, stale: true, boot: true, art: newGraphNames()}
+}
 
 // clear — базу закрыли: имён не остаётся. Кадр у терминала убирает syncGraph.
 func (g *graph) clear() {
-	*g = graph{at: -1, stale: true, boot: true, gen: g.gen + 1, names: newGraphNames(), shown: g.shown, pending: g.pending, next: g.next}
-}
-
-// run — считать раскладку s дальше.
-func (g *graph) run(s *graphSim, d time.Duration) tea.Cmd {
-	g.calm, g.sim = false, nil
-	s.held = -1
-	if i := g.dragged(); i >= 0 {
-		s.held, s.at = int32(i), g.press.at
-	}
-	if g.hot {
-		s.heat()
-		g.hot = false
-	}
-	gen, data := g.gen, g.graphData
-	return func() tea.Msg { return graphSteps(gen, data, s, d) }
-}
-
-// graphSteps — считать раскладку s графа data не дольше d.
-func graphSteps(gen int, data graphData, s *graphSim, d time.Duration) graphSimMsg {
-	msg := graphSimMsg{gen: gen, sim: s, pos: s.run(d)}
-	if s.done() {
-		msg.sectors = sectorsOf(data, msg.pos)
-	}
-	return msg
-}
-
-// heat — точку сдвинули или отпустили. Раскладка уже считается — узнает об этом со
-// следующим шагом.
-func (g *graph) heat() tea.Cmd {
-	g.hot = true
-	if g.sim == nil {
-		return nil
-	}
-	return g.run(g.sim, GraphStep)
-}
-
-// dragged — какую точку тащат; -1 — никакую.
-func (g *graph) dragged() int {
-	if !g.press.moved || g.press.file == "" {
-		return -1
-	}
-	return slices.Index(g.paths, g.press.file)
-}
-
-// drop — кнопку отпустили.
-func (g *graph) drop() tea.Cmd {
-	i := g.dragged()
-	g.press = graphPress{}
-	if i < 0 {
-		return nil
-	}
-	return g.heat()
+	n := newGraph()
+	n.gen, n.shown, n.pending, n.next = g.gen+1, g.shown, g.pending, g.next
+	*g = *n
 }
 
 // graphOn — граф на экране.
@@ -234,173 +214,136 @@ func tableNotes(base, p string, files []string) []string {
 // только изменившиеся заметки.
 func readGraph(base string, files *baseFiles) tea.Cmd {
 	return func() tea.Msg {
-		var d graphData
+		var paths []string
 		at := map[string]int32{}
 		for _, x := range files.all {
 			if _, ok := typeOf(x.path); ok {
-				at[x.path] = int32(len(d.paths))
-				d.paths = append(d.paths, x.path)
+				at[x.path] = int32(len(paths))
+				paths = append(paths, x.path)
 			}
 		}
-		seen := map[[2]int32]bool{}
-		link := func(a, b int32) {
-			if e := [2]int32{min(a, b), max(a, b)}; a != b && !seen[e] {
-				seen[e] = true
-				d.edges = append(d.edges, e)
-			}
-		}
+		var edges [][2]int32
 		for p, names := range noteLinks.load(base, files.linking()) {
 			a, ok := at[p]
 			for _, n := range names {
-				b, known := at[files.find(n, p)]
-				if ok && known {
-					link(a, b)
+				if b, known := at[files.find(n, p)]; ok && known && a != b {
+					edges = append(edges, [2]int32{a, b})
 				}
 			}
 		}
-		for i, p := range d.paths {
+		changed := make([]time.Time, len(paths))
+		inParallel(len(paths), 256, func(from, to int) {
+			for i := from; i < to; i++ {
+				changed[i] = noteChanged(base, paths[i])
+			}
+		})
+		notes := map[int32][]int32{}
+		for i, p := range paths {
 			if !isTable(p) {
 				continue
 			}
-			for _, n := range tableNotes(base, p, d.paths) {
-				link(int32(i), at[n])
+			for _, n := range tableNotes(base, p, paths) {
+				notes[int32(i)] = append(notes[int32(i)], at[n])
 			}
 		}
-		slices.SortFunc(d.edges, func(a, b [2]int32) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
-		d.near = make([][]int32, len(d.paths))
-		for _, e := range d.edges {
-			d.near[e[0]] = append(d.near[e[0]], e[1])
-			d.near[e[1]] = append(d.near[e[1]], e[0])
-		}
-		for i := range d.paths {
-			d.order = append(d.order, int32(i))
-		}
-		// Важнее тот, вокруг кого больше связей: и своих, и у соседей — тема важнее листа.
-		weight := make([]int, len(d.paths))
-		for i, near := range d.near {
-			for _, n := range near {
-				weight[i] += len(d.near[n])
-			}
-		}
-		slices.SortStableFunc(d.order, func(a, b int32) int { return weight[b] - weight[a] })
-		d.branch, d.group = graphBranches(len(d.paths), d.edges)
-		d.rank = d.queue()
-		return graphDataMsg{base, d.named()}
+		return graphDataMsg{base, newGraphData(paths, edges, changed, notes)}
 	}
 }
 
-func (d graphData) named() graphData {
-	d.names = make([]string, len(d.paths))
-	for i, p := range d.paths {
-		d.names[i] = tabName(p)
+// newGraphData — всё, что следует из файлов и ссылок.
+func newGraphData(paths []string, edges [][2]int32, changed []time.Time, notes map[int32][]int32) *graphData {
+	slices.SortFunc(edges, func(a, b [2]int32) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	n := len(paths)
+	d := &graphData{paths: paths, edges: slices.Compact(edges), changed: changed, notes: notes,
+		out: make([][]int32, n), in: make([][]int32, n), kinds: make([]kind, n), day: make([]int, n), size: make([]float64, n)}
+	d.name()
+	for _, e := range d.edges {
+		d.out[e[0]] = append(d.out[e[0]], e[1])
+		d.in[e[1]] = append(d.in[e[1]], e[0])
 	}
+	for i, p := range paths {
+		if t, ok := typeOf(p); ok {
+			d.kinds[i] = t.kind
+		}
+		d.day[i] = dayOf(changed[i])
+		d.size[i] = math.Log2(float64(d.links(int32(i)) + 1))
+		d.alone += btoi(d.links(int32(i)) == 0)
+		d.order = append(d.order, int32(i))
+	}
+	d.recent = slices.Clone(d.order)
+	d.byLinks(d.order)
+	slices.SortStableFunc(d.recent, func(a, b int32) int { return changed[b].Compare(changed[a]) })
+	d.arrange()
+	d.rank = d.queue()
 	return d
 }
 
-// graphRead — связи прочитаны: те же — ничего, другие — разложить, начав с
-// прежних мест.
+func (d *graphData) name() {
+	d.names, d.short, d.wide = make([]string, len(d.paths)), make([]string, len(d.paths)), make([]float64, len(d.paths))
+	for i, p := range d.paths {
+		name := path.Base(p)
+		if t, ok := typeOf(name); ok && len(name) > len(t.ext) {
+			name = name[:len(name)-len(t.ext)]
+		}
+		d.names[i] = safeName(name)
+		d.short[i] = shortName(d.names[i])
+		d.wide[i] = textW(d.short[i])
+	}
+}
+
+// same — в d то же, что в e.
+func (d *graphData) same(e *graphData) bool {
+	return slices.Equal(d.paths, e.paths) && slices.Equal(d.edges, e.edges) && slices.EqualFunc(d.changed, e.changed, time.Time.Equal) &&
+		maps.EqualFunc(d.notes, e.notes, slices.Equal[[]int32])
+}
+
+// graphRead — связи прочитаны: те же — ничего. Выбранное остаётся выбранным, если оно
+// ещё есть.
 func (m model) graphRead(msg graphDataMsg) (model, tea.Cmd) {
 	g := m.graph
 	if !m.open || msg.base != m.base {
 		return m, nil
 	}
 	g.busy = false
-	if g.gen > 0 && slices.Equal(msg.data.paths, g.paths) && slices.Equal(msg.data.edges, g.edges) {
+	if g.gen > 0 && g.same(msg.data) {
 		return m, nil
 	}
-	old := map[string]vec{}
-	for i, p := range g.paths {
-		if i < len(g.pos) {
-			old[p] = g.pos[i]
-		}
-	}
-	at := ""
+	at, sector := -1, -1
 	if g.at >= 0 {
-		at = g.paths[g.at]
+		at = slices.Index(msg.data.paths, g.paths[g.at])
 	}
-	same := g.calm && g.sameLinks(msg.data)
-	g.graphData, g.pos, g.sectors = msg.data, nil, nil
+	if g.sector >= 0 {
+		sector = slices.IndexFunc(msg.data.sectors, func(s graphSector) bool { return s.dir == g.sectors[g.sector].dir })
+	}
+	lost := g.at >= 0 && at < 0 || g.sector >= 0 && sector < 0
+	g.graphData, g.at, g.sector, g.over = msg.data, at, sector, -1
+	g.press = graphPress{}
 	g.gen++
-	g.at = slices.Index(g.paths, at)
-	if same { // только порядок другой (файл переименовали) — всё на своих местах
-		g.pos = make([]vec, len(g.paths))
-		for i, p := range g.paths {
-			g.pos[i] = old[p]
-		}
-		g.rev++
+	if lost {
+		return m.graphPick(-1, -1)
 	}
-	g.calm, g.sim = false, nil
-	gen, data := g.gen, g.graphData
-	return m, func() tea.Msg { // на большой базе и начало — работа: в фоне
-		sim := newGraphSim(data, old)
-		if same {
-			sim.alpha = 0
-		}
-		return graphSteps(gen, data, sim, GraphFirst)
-	}
+	return m, nil
 }
 
-// graphMoved — точки сдвинулись; ещё не улеглись — считать дальше.
-func (m model) graphMoved(msg graphSimMsg) (model, tea.Cmd) {
-	g := m.graph
-	if msg.gen != g.gen {
-		return m, nil
-	}
-	g.pos = msg.pos
-	if i := g.dragged(); i >= 0 {
-		g.pos[i] = g.press.at // пока считали, её утащили дальше
-	}
-	g.rev++
-	g.ready = msg.sim.progress()
-	if msg.sectors != nil {
-		g.sectors = msg.sectors
-	}
-	if msg.sim.done() && !g.hot {
-		g.calm, g.sim = true, msg.sim
-		return m, nil
-	}
-	d := GraphStep
-	if !msg.sim.paced {
-		d = GraphGrow
-	}
-	return m, g.run(msg.sim, d)
-}
-
-// sameLinks — в d те же файлы и связи, возможно в другом порядке.
-func (d graphData) sameLinks(e graphData) bool {
-	if len(d.paths) != len(e.paths) || len(d.edges) != len(e.edges) {
-		return false
-	}
-	known, was := map[string]bool{}, map[[2]string]bool{}
-	for _, p := range d.paths {
-		known[p] = true
-	}
-	for _, x := range d.edges {
-		a, b := d.paths[x[0]], d.paths[x[1]]
-		was[[2]string{min(a, b), max(a, b)}] = true
-	}
-	for _, x := range e.edges {
-		a, b := e.paths[x[0]], e.paths[x[1]]
-		if !was[[2]string{min(a, b), max(a, b)}] {
-			return false
-		}
-	}
-	return !slices.ContainsFunc(e.paths, func(p string) bool { return !known[p] })
-}
-
-// follow — файлы переехали: точки остаются на местах.
+// follow — файлы переехали: точки остаются на местах, пока связи не перечитаны.
 func (g *graph) follow(moves [][2]string) {
 	if len(moves) == 0 {
 		return
 	}
-	d := g.graphData
-	d.paths = slices.Clone(d.paths)
+	d := *g.graphData
+	d.paths, d.sectors = slices.Clone(d.paths), slices.Clone(d.sectors)
 	for i := range d.paths {
 		d.paths[i] = movedPath(d.paths[i], moves)
 	}
-	g.graphData = d.named()
-	g.press.file = movedPath(g.press.file, moves)
-	g.here = movedPath(g.here, moves)
+	for i := range d.sectors {
+		s := &d.sectors[i]
+		s.dir, s.root = movedPath(s.dir, moves), movedPath(s.root, moves)
+	}
+	for i := range g.bent {
+		g.bent[i] = movedPath(g.bent[i], moves)
+	}
+	d.name()
+	g.graphData = &d
 	g.rev++
 }
 
@@ -408,12 +351,9 @@ func (g *graph) follow(moves [][2]string) {
 // вкладку или базу — картинка терминалу больше не нужна.
 func (m model) syncGraph() (model, tea.Cmd) {
 	g := m.graph
-	if i := m.curTab(); i >= 0 && m.tabs[i] != graphTab && m.tabs[i] != "" {
-		g.here = m.active(i)
-	}
 	if !m.open || !slices.Contains(m.tabs, graphTab) {
 		old := g.shown
-		g.shown, g.at, g.hits, g.press = graphFrame{}, -1, nil, graphPress{}
+		g.shown, g.over, g.hits, g.press = graphFrame{}, -1, nil, graphPress{}
 		g.pending = graphFrame{} // он рисуется поверх убранного: такой не нужен (graphDrawn)
 		return m, dropFrame(old, 0)
 	}
@@ -453,10 +393,9 @@ func (m model) syncGraph() (model, tea.Cmd) {
 		want.id = GraphPicID + g.next
 	}
 	g.pending = want
-	data, pos, names := g.graphData, g.pos, g.names
-	here := int32(slices.Index(g.paths, g.here))
+	data, names := g.graphData, g.art
 	return m, tea.Batch(read, func() tea.Msg {
-		png, hits := drawGraph(want, data, pos, here, names)
+		png, hits := drawGraph(want, data, names)
 		if over {
 			return tea.Raw(graphPayload{g, want, hits, theme.ImageRedraw(want.id, png)})()
 		}
@@ -467,14 +406,21 @@ func (m model) syncGraph() (model, tea.Cmd) {
 // wantGraph — какой кадр нужен сейчас; ok — false: рисовать нечего или некак.
 func (m model) wantGraph(l layout) (graphFrame, bool) {
 	g := m.graph
-	if m.cw <= 0 || m.ch <= 0 || !m.ready || l.small || len(g.pos) == 0 || len(g.pos) != len(g.paths) {
+	if m.cw <= 0 || m.ch <= 0 || !m.ready || l.small || len(g.paths) == 0 {
 		return graphFrame{}, false
 	}
-	f := graphFrame{cols: l.editW, rows: min(l.h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, at: g.at, gen: g.gen, rev: g.rev, here: g.here, late: len(g.paths) - g.booted(), sectors: g.sectors, bg: m.st.Bg, gray: m.st.Gray}
+	f := graphFrame{cols: l.editW, rows: min(l.h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, at: g.at, sector: g.sector, over: g.over,
+		gen: g.gen, rev: g.rev, late: len(g.paths) - g.booted(), day: dayOf(time.Now()), look: lookFor(&m.st)}
+	whole := f.whole()
 	if !g.moved {
-		g.view = f.whole(g.pos)
+		g.view = whole
+	} else if g.whole > 0 {
+		g.view.zoom *= whole.zoom / g.whole // окно другое, а видно то же
 	}
+	g.whole = whole.zoom
 	f.view = g.view
+	f.view = f.within()
+	g.view, g.moved = f.view, f.view != whole
 	return f, true
 }
 
@@ -487,26 +433,32 @@ type graphFrame struct {
 	id                 uint32
 	cols, rows, cw, ch int
 	view               graphView
-	at, gen, rev       int
+	at, sector, over   int
+	gen, rev           int
 	late               int // сколько точек ещё не появилось (graphboot.go)
-	sectors            *graphSectors
-	here               string
-	bg                 color.Color
-	gray               [4]color.Color
+	day                int // какой сегодня день: от него — чёрточки
+	look               graphLook
 }
 
 // same — кадр без номера: с чем сравнивать нужный.
 func (f graphFrame) same() graphFrame { f.id = 0; return f }
 
-// whole — весь граф pos на экране.
-func (f graphFrame) whole(pos []vec) graphView {
-	lo, hi := pos[0], pos[0]
-	for _, p := range pos {
-		lo, hi = vec{min(lo.x, p.x), min(lo.y, p.y)}, vec{max(hi.x, p.x), max(hi.y, p.y)}
+// whole — круг целиком, с чёрточками.
+func (f graphFrame) whole() graphView {
+	w, h, edge := float64(f.cols*f.cw)/2, float64(f.rows*f.ch)/2, (tickGap+tickMost+2)*f.unit()
+	return graphView{zoom: max(min(h, (h-edge)/dialRim, (w-edge)/dialRim), 1)}
+}
+
+// within — вид в пределах: не дальше круга целиком и не мимо него. Чем он ближе, тем
+// дальше его можно сдвинуть, но середина окна — всегда внутри; целиком — стоит на месте.
+func (f graphFrame) within() graphView {
+	v, far := f.view, f.whole().zoom
+	if v.zoom = max(v.zoom, far); v.zoom < far*1.001 {
+		v.zoom = far
 	}
-	w, h := float64(f.cols*f.cw-8*f.ch), float64(f.rows*f.ch-4*f.ch) // поля: имя крайней точки
-	z := min(max(w, 1)/max(hi.x-lo.x, 1), max(h, 1)/max(hi.y-lo.y, 1), graphFit*float64(f.ch)/LinkLen)
-	return graphView{z, (lo.x + hi.x) / 2, (lo.y + hi.y) / 2}
+	free := func(size int) float64 { return min(float64(size)/2*(1/far-1/v.zoom), dialRim) }
+	x, y := free(f.cols*f.cw), free(f.rows*f.ch)
+	return graphView{v.zoom, min(max(v.x, -x), x), min(max(v.y, -y), y)}
 }
 
 // place — где точка p на картинке.
@@ -589,32 +541,44 @@ func (m model) graphRows(st theme.Styles, l layout) []string {
 	return fitRows(strings.Split(body, "\n"), l.editW, l.h)
 }
 
-// graphItems — подписи нижней линии: выбранный файл или сколько всего.
+// graphItems — подписи нижней линии: сколько всего, а во время запуска — сколько уже
+// появилось.
 func (m model) graphItems(st theme.Styles) []string {
 	g := m.graph
 	item := func(s string) string { return " " + st.Row.Render(s) + " " }
-	if g.at >= 0 {
-		out := []string{item(safeName(g.paths[g.at])), item(countOf(len(g.near[g.at]), "link"))}
-		if s := g.sectors; s != nil && s.of[g.at] >= 0 {
-			out = append(out, item("sector "+sectorNo(s.of[g.at])))
-		}
-		return out
-	}
-	if n := g.booted(); n < len(g.paths) {
-		links := 0
+	n, links, alone := g.booted(), len(g.edges), g.alone
+	if n < len(g.paths) {
+		links, alone = 0, 0
 		for _, e := range g.edges {
-			if max(g.rank[e[0]], g.rank[e[1]]) < int32(n) {
-				links++
-			}
+			links += btoi(max(g.rank[e[0]], g.rank[e[1]]) < int32(n))
 		}
-		return []string{item("graph"), item(countOf(n, "file")), item(countOf(links, "link"))}
+		for i := range g.paths {
+			alone += btoi(g.links(int32(i)) == 0 && g.rank[i] < int32(n))
+		}
 	}
-	return []string{item("graph"), item(countOf(len(g.paths), "file")), item(countOf(len(g.edges), "link"))}
+	return []string{item("graph"), item(countOf(n, "file")), item(countOf(links, "link")), item(fmt.Sprint(alone, " without links"))}
 }
 
-func graphHints() []theme.KeyHint {
-	return []theme.KeyHint{{Key: "←↑↓→", Do: "select"}, {Key: "enter", Do: "open"}, {Key: "ctrl+enter", Do: "new tab"},
-		{Key: "+/−", Do: "zoom"}, {Key: "0", Do: "fit"}}
+func (m model) graphHints() []theme.KeyHint {
+	h := []theme.KeyHint{{Key: "←↑↓→", Do: "select"}}
+	if m.graph.at >= 0 {
+		h = append(h, theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "ctrl+enter", Do: "new tab"})
+	}
+	h = append(h, theme.KeyHint{Key: "+/−", Do: "zoom"})
+	if m.graph.at >= 0 || m.graph.sector >= 0 {
+		h = append(h, theme.KeyHint{Key: "esc", Do: "show all"})
+	}
+	return h
+}
+
+// graphPick — выбрать файл at или папку sector; -1 — ничего. Дерево показывает то же.
+func (m model) graphPick(at, sector int) (model, tea.Cmd) {
+	g := m.graph
+	if at != g.at || sector != g.sector {
+		g.side = graphSide{}
+	}
+	g.at, g.sector = at, sector
+	return m.graphReveal() // graphtree.go
 }
 
 // graphKey — клавиша над графом; ok — она была для него.
@@ -624,78 +588,82 @@ func (m model) graphKey(k string) (model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	g.boot = false
+	var cmd tea.Cmd
 	switch k {
 	case "up", "down", "left", "right":
-		m.graphStep(map[string]vec{"up": {0, -1}, "down": {0, 1}, "left": {-1, 0}, "right": {1, 0}}[k])
+		m, cmd = m.graphStep(map[string]vec{"up": {0, -1}, "down": {0, 1}, "left": {-1, 0}, "right": {1, 0}}[k])
 	case "enter", "ctrl+enter":
 		if g.at >= 0 {
-			m, cmd := m.graphOpen(g.at, k == "ctrl+enter")
-			return m, cmd, true
+			m, cmd = m.graphOpen(g.at, k == "ctrl+enter")
 		}
 	case "+", "=", "shift+=":
-		m.graphZoom(GraphZoom, vec{})
+		m.graphZoom(GraphZoom, g.mouse)
 	case "-":
-		m.graphZoom(1/GraphZoom, vec{})
-	case "0":
-		g.moved = false
+		m.graphZoom(1/GraphZoom, g.mouse)
 	case "esc", "backspace":
-		g.at = -1
+		m, cmd = m.graphPick(-1, -1)
 	default:
 		return m, nil, false
 	}
-	return m, nil, true
+	return m, cmd, true
 }
 
 // graphFrameNow — кадр, каким граф сейчас виден; ok — есть что видеть.
-func (m model) graphFrameNow() (graphFrame, bool) {
-	l := m.layout()
-	return m.wantGraph(l)
-}
+func (m model) graphFrameNow() (graphFrame, bool) { return m.wantGraph(m.layout()) }
 
-// graphStep — выбрать ближайшую точку в сторону d; ничего не выбрано — ту, что
-// ближе к середине.
-func (m model) graphStep(d vec) {
+// graphStep — выбрать ближайшую точку в сторону d; ничего не выбрано — самую
+// связанную, хоть бы и в выбранной папке.
+func (m model) graphStep(d vec) (model, tea.Cmd) {
 	g := m.graph
-	f, ok := m.graphFrameNow()
-	if !ok {
-		return
+	if _, ok := m.graphFrameNow(); !ok {
+		return m, nil
 	}
-	from := vec{g.view.x, g.view.y}
-	if g.at >= 0 {
-		from = g.pos[g.at]
+	if g.at < 0 {
+		for _, i := range g.order {
+			if g.sector < 0 || g.of[i] == int32(g.sector) {
+				return m.graphShow(int(i))
+			}
+		}
+		return m, nil
 	}
-	best, score := -1, math.Inf(1)
+	best, score, from := -1, math.Inf(1), g.pos[g.at]
 	for i, p := range g.pos {
 		dx, dy := p.x-from.x, p.y-from.y
 		along, off := dx*d.x+dy*d.y, math.Abs(dx*d.y)+math.Abs(dy*d.x)
-		s := along + 2*off
-		if g.at < 0 {
-			s = math.Hypot(dx, dy)
-		} else if i == g.at || along <= 0 || off > 2*along {
+		if i == g.at || along <= 0 || off > 2*along {
 			continue
 		}
-		if s < score {
+		if s := along + 2*off; s < score {
 			best, score = i, s
 		}
 	}
 	if best < 0 {
-		return
+		return m, nil
 	}
-	g.at = best
-	if p, edge := f.place(g.pos[best]), float64(2*f.ch); p.x < edge || p.y < edge || p.x > float64(f.cols*f.cw)-edge || p.y > float64(f.rows*f.ch)-edge {
-		g.view.x, g.view.y, g.moved = g.pos[best].x, g.pos[best].y, true
-	}
+	return m.graphShow(best)
 }
 
-// graphZoom — ближе в by раз; точка at (в пикселях от середины) остаётся на месте.
+// graphShow — выбрать файл i так, чтобы его было видно.
+func (m model) graphShow(i int) (model, tea.Cmd) {
+	g := m.graph
+	if f, ok := m.graphFrameNow(); ok {
+		w, h := float64(f.cols*f.cw), float64(f.rows*f.ch)
+		if p, edge := f.place(g.pos[i]), float64(2*f.ch); p.x < edge || p.y < edge || p.x > w-edge || p.y > h-edge {
+			g.view.x, g.view.y = g.pos[i].x, g.pos[i].y // лишнее поправит wantGraph
+		}
+	}
+	return m.graphPick(i, -1)
+}
+
+// graphZoom — ближе в by раз; место at (в пикселях от середины) не двигается.
 func (m model) graphZoom(by float64, at vec) {
 	g := m.graph
 	f, ok := m.graphFrameNow()
 	if !ok {
 		return
 	}
-	far := min(f.whole(g.pos).zoom/2, g.view.zoom)
-	z := min(max(g.view.zoom*by, far), max(graphNear*float64(f.ch)/LinkLen, g.view.zoom))
+	far := f.whole().zoom
+	z := min(max(g.view.zoom*by, far), max(far*max(graphClose, float64(len(g.paths))/graphFiles), g.view.zoom))
 	g.view = graphView{z, g.view.x + at.x/g.view.zoom - at.x/z, g.view.y + at.y/g.view.zoom - at.y/z}
 	g.moved = true
 }
@@ -709,106 +677,105 @@ func (m model) graphOpen(i int, new bool) (model, tea.Cmd) {
 	return m.goTo(visit{from: graphTab, to: m.graph.paths[i]}, "", new) // links.go
 }
 
-// graphUnder — мышь над графом: ok, и точка под ней (-1 — нет). Имя — тоже точка.
-func (m model) graphUnder(x, y int) (at int, ok bool) {
+// graphUnder — мышь над графом: ok, и файл (-1 — нет) или папка под ней. Имя — тоже
+// файл.
+func (m model) graphUnder(x, y int) (at, sector int, ok bool) {
 	l := m.layout()
 	if f, in := m.panelAt(x, y); !in || f != focusEditor || !m.graphOn() || m.menu || m.help || y < 1 || y > l.h {
-		return -1, false
+		return -1, -1, false
 	}
 	g := m.graph
 	f := g.shown
-	if f.id == 0 || f.gen != g.gen || len(g.pos) != len(g.paths) {
-		return -1, true
+	if f.id == 0 || f.gen != g.gen {
+		return -1, -1, true
 	}
 	p := vec{(float64(x-l.editX) + 0.5) * float64(f.cw), (float64(y-1) + 0.5) * float64(f.ch)}
+	for _, h := range slices.Backward(g.hits) { // имена — поверх точек, последние — поверх всех
+		if p.x >= h.x0 && p.x < h.x1 && p.y >= h.y0 && p.y < h.y1 {
+			if h.node >= 0 {
+				return int(h.node), -1, true
+			}
+			return -1, int(-1 - h.node), true
+		}
+	}
+	dots := f.dots(g.graphData, g.art)
 	at, best := -1, graphHit*float64(f.ch)
 	for i, q := range g.pos {
-		q = f.place(q)
-		if d := math.Hypot(q.x-p.x, q.y-p.y); d < best && !f.hides(g.graphData, int32(i)) {
+		if q = f.place(q); math.Abs(q.x-p.x) > float64(2*f.ch) || math.Abs(q.y-p.y) > float64(2*f.ch) || f.hides(g.graphData, int32(i)) {
+			continue
+		}
+		if d := math.Hypot(q.x-p.x, q.y-p.y) - dots.radius(int32(i)); d < best {
 			at, best = i, d
 		}
 	}
-	if at < 0 {
-		for _, h := range g.hits {
-			if h.node >= 0 && p.x >= h.x0 && p.x < h.x1 && p.y >= h.y0 && p.y < h.y1 {
-				return int(h.node), true
-			}
-		}
-	}
-	return at, true
+	return at, -1, true
+}
+
+// graphPoint — где на графе клетка мыши x, y: в пикселях от середины.
+func (m model) graphPoint(x, y int) vec {
+	l := m.layout()
+	return vec{(float64(x-l.editX) + 0.5 - float64(l.editW)/2) * float64(m.cw), (float64(y) - 0.5 - float64(l.h)/2) * float64(m.ch)}
 }
 
 // graphDown — кнопку нажали.
 func (m model) graphDown(ms tea.Mouse) bool {
-	at, ok := m.graphUnder(ms.X, ms.Y)
+	at, sector, ok := m.graphUnder(ms.X, ms.Y)
 	if ok {
 		m.graph.boot = false
-		m.graph.at = at
-		m.graph.press = graphPress{on: true, x: ms.X, y: ms.Y, fromX: ms.X, fromY: ms.Y, mod: ms.Mod}
-		if at >= 0 {
-			m.graph.press.file = m.graph.paths[at]
-		}
+		m.graph.press = graphPress{on: true, x: ms.X, y: ms.Y, mod: ms.Mod, at: at, sector: sector}
 	}
 	return ok
 }
 
-// graphMotion — мышь двинулась: с кнопкой — граф или точка за ней, без — точка под мышью.
-func (m model) graphMotion(ms tea.Mouse) tea.Cmd {
+// graphMotion — мышь двинулась: с кнопкой — круг за ней, без — имя точки под мышью.
+func (m model) graphMotion(ms tea.Mouse) {
 	g := m.graph
 	p := &g.press
 	if !p.on {
 		if m.graphOn() {
-			g.at, _ = m.graphUnder(ms.X, ms.Y)
+			at, _, ok := m.graphUnder(ms.X, ms.Y)
+			g.over, g.mouse = at, vec{}
+			if ok {
+				g.mouse = m.graphPoint(ms.X, ms.Y)
+			}
 		}
-		return nil
+		return
 	}
 	if ms.Button != tea.MouseLeft { // отпустили за окном
-		return g.drop()
+		g.press = graphPress{}
+		return
 	}
-	if ms.X == p.x && ms.Y == p.y {
-		return nil
+	if dx, dy := ms.X-p.x, ms.Y-p.y; dx == 0 && dy == 0 || !g.moved && max(dx, -dx, dy, -dy) < 2 {
+		return // целиком круг не двигается: дрогнувшая рука — всё ещё щелчок
 	}
-	_, ok := m.graphFrameNow()
-	by := vec{float64((ms.X-p.x)*m.cw) / g.view.zoom, float64((ms.Y-p.y)*m.ch) / g.view.zoom}
-	p.moved, p.x, p.y = true, ms.X, ms.Y
-	if !ok {
-		return nil
+	if _, ok := m.graphFrameNow(); ok {
+		g.view.x -= float64((ms.X-p.x)*m.cw) / g.view.zoom
+		g.view.y -= float64((ms.Y-p.y)*m.ch) / g.view.zoom
 	}
-	g.moved = true // пока тащат, масштаб сам не меняется
-	i := slices.Index(g.paths, p.file)
-	if i < 0 {
-		g.view.x, g.view.y = g.view.x-by.x, g.view.y-by.y
-		return nil
-	}
-	g.pos = slices.Clone(g.pos)
-	g.pos[i] = vec{g.pos[i].x + by.x, g.pos[i].y + by.y}
-	g.rev++
-	p.at = g.pos[i]
-	return g.heat()
+	p.moved, p.x, p.y, g.over = true, ms.X, ms.Y, -1
 }
 
-// graphUp — кнопку отпустили: граф не двигали — открыть точку.
+// graphUp — кнопку отпустили: круг не двигали — это щелчок.
 func (m model) graphUp() (model, tea.Cmd) {
 	g := m.graph
 	p := g.press
-	settle := g.drop()
-	if p.moved || !m.graphOn() {
-		return m, settle
+	g.press = graphPress{}
+	switch {
+	case p.moved || !m.graphOn():
+		return m, nil
+	case p.at >= 0 && (p.at == g.at || p.mod.Contains(tea.ModCtrl)):
+		return m.graphOpen(p.at, p.mod.Contains(tea.ModCtrl))
 	}
-	if at, ok := m.graphUnder(p.fromX, p.fromY); ok && at >= 0 {
-		return m.graphOpen(at, p.mod.Contains(tea.ModCtrl))
-	}
-	return m, nil
+	return m.graphPick(p.at, p.sector)
 }
 
 // graphWheel — колесо над графом: место под мышью не двигается.
 func (m model) graphWheel(ms tea.Mouse) bool {
-	_, ok := m.graphUnder(ms.X, ms.Y)
+	_, _, ok := m.graphUnder(ms.X, ms.Y)
 	by := map[tea.MouseButton]float64{tea.MouseWheelUp: GraphZoom, tea.MouseWheelDown: 1 / GraphZoom}[ms.Button]
 	if ok && by > 0 {
 		m.graph.boot = false
-		l := m.layout()
-		m.graphZoom(by, vec{(float64(ms.X-l.editX) + 0.5 - float64(l.editW)/2) * float64(m.cw), (float64(ms.Y) - 0.5 - float64(l.h)/2) * float64(m.ch)})
+		m.graphZoom(by, m.graphPoint(ms.X, ms.Y))
 	}
 	return ok
 }

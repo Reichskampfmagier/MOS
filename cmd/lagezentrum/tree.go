@@ -212,7 +212,9 @@ func (m model) saveTree() tea.Cmd {
 	}
 	s := treeSaved{Cursor: m.tree.cur}
 	for p := range m.tree.open {
-		s.Open = append(s.Open, p)
+		if !slices.Contains(m.graph.bent, p) { // graphtree.go
+			s.Open = append(s.Open, p)
+		}
 	}
 	slices.Sort(s.Open)
 	s.Tables = maps.Clone(m.tree.tables)
@@ -531,6 +533,7 @@ func (m model) treeKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
 // fold — раскрыть или свернуть папку p. Раскрытая перечитывается.
 func (m model) fold(p string, open bool) (model, tea.Cmd) {
 	t := &m.tree
+	m.graph.keep(p) // graphtree.go
 	if open {
 		t.open[p] = true
 	} else {
@@ -717,6 +720,8 @@ func (m model) treeBody(st theme.Styles, l layout) []string {
 	cur := -1 // без фокуса курсора нет
 	if m.focus == focusTree {
 		cur = t.index()
+	} else if i := m.graphTreeRow(); i >= 0 { // выбранное в графе видно всегда
+		cur = i
 	}
 	out := make([]string, 0, l.h)
 	for i := t.top; i < len(t.rows) && len(out) < l.h; i++ {

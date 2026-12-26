@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"image/png"
 	"math"
 	"math/rand"
@@ -37,65 +36,16 @@ func randomGraph(n int) ([]string, [][2]int32) {
 	return paths, edges
 }
 
-func dataOf(paths []string, edges [][2]int32) graphData {
-	d := graphData{paths: paths, edges: edges, near: make([][]int32, len(paths))}
-	for _, e := range edges {
-		d.near[e[0]] = append(d.near[e[0]], e[1])
-		d.near[e[1]] = append(d.near[e[1]], e[0])
-	}
-	for i := range paths {
-		d.order = append(d.order, int32(i))
-	}
-	d.branch, d.group = graphBranches(len(paths), edges)
-	d.rank = d.queue()
-	return d.named()
+func dataOf(paths []string, edges [][2]int32) *graphData {
+	return newGraphData(paths, slices.Clone(edges), make([]time.Time, len(paths)), nil)
 }
 
-// Скорость раскладки и кадра на больших базах; GRAPH_PNG=папка — сохранить снимки.
-func TestGraphSpeed(t *testing.T) {
-	st := theme.New()
-	for _, n := range []int{12, 150, 1000, 5000} {
-		paths, edges := randomGraph(n)
-		s := newGraphSim(dataOf(paths, edges), nil)
-		start := time.Now()
-		steps := 0
-		for !s.done() {
-			s.step()
-			steps++
-		}
-		sim := time.Since(start)
-		d := dataOf(paths, edges)
-		f := graphFrame{cols: 130, rows: 34, cw: 12, ch: 24, at: -1, bg: st.Bg, gray: st.Gray}
-		f.view = f.whole(s.pos)
-		names := newGraphNames()
-		drawGraph(f, d, s.pos, 3, names)
-		start = time.Now()
-		pic, labels := drawGraph(f, d, s.pos, 3, names)
-		t.Logf("%d файлов: раскладка %v (%d шагов), кадр %v, %d КБ, имён %d", n, sim, steps, time.Since(start), len(pic)/1024, len(labels))
-		for _, p := range s.pos {
-			if math.IsNaN(p.x+p.y) || math.Abs(p.x)+math.Abs(p.y) > 1e5 {
-				t.Fatal(p)
-			}
-		}
-		if _, err := png.Decode(bytes.NewReader(pic)); err != nil {
-			t.Fatal(err)
-		}
-		if dir := os.Getenv("GRAPH_PNG"); dir != "" {
-			save := func(name string, pic []byte) {
-				img, _ := png.Decode(bytes.NewReader(pic))
-				out := image.NewRGBA(img.Bounds())
-				draw.Draw(out, out.Rect, image.Black, image.Point{}, draw.Src)
-				draw.Draw(out, out.Rect, img, image.Point{}, draw.Over)
-				var b bytes.Buffer
-				png.Encode(&b, out)
-				os.WriteFile(filepath.Join(dir, name), b.Bytes(), 0o600)
-			}
-			save(fmt.Sprintf("graph%d.png", n), pic)
-			f.at = 1
-			pic, _ = drawGraph(f, d, s.pos, 3, names)
-			save(fmt.Sprintf("graph%d-at.png", n), pic)
-		}
-	}
+// frameOf — кадр cols×rows с кругом целиком.
+func frameOf(cols, rows int) graphFrame {
+	st := theme.ForPage()
+	f := graphFrame{cols: cols, rows: rows, cw: 10, ch: 20, at: -1, sector: -1, over: -1, day: dayOf(time.Now()), look: lookFor(&st)}
+	f.view = f.whole()
+	return f
 }
 
 // newGraphLive — база со ссылками n → а, б и б → в; открыт граф, он на экране.
@@ -118,14 +68,14 @@ func (lv *live) press1(k string) {
 	lv.press(k)
 }
 
-// calm — точки улеглись, последний кадр у терминала.
+// calm — последний кадр у терминала.
 func (lv *live) calm() {
 	lv.t.Helper()
 	ok := func(m model) bool {
 		f, ok := m.wantGraph(m.layout())
-		return ok && !m.graph.boot && m.graph.calm && m.graph.pending.id == 0 && m.graph.shown.same() == f
+		return ok && !m.graph.boot && m.graph.pending.id == 0 && m.graph.shown.same() == f
 	}
-	for end := time.Now().Add(7 * time.Second); !ok(lv.m) && time.Now().Before(end); { // граф движется не спеша
+	for end := time.Now().Add(7 * time.Second); !ok(lv.m) && time.Now().Before(end); {
 		lv.wait(50 * time.Millisecond)
 	}
 	lv.pump("граф", ok)
@@ -153,7 +103,7 @@ func (lv *live) clickDot(p string, mod tea.KeyMod) {
 }
 
 // edgesOf — связи словами.
-func edgesOf(d graphData) string {
+func edgesOf(d *graphData) string {
 	var out []string
 	for _, e := range d.edges {
 		out = append(out, d.names[e[0]]+"-"+d.names[e[1]])
@@ -174,22 +124,29 @@ func TestGraphTab(t *testing.T) {
 	if !onGraph("n.md", graphTab)(lv.m) || lv.m.file != "" {
 		t.Fatal(lv.m.tabs, lv.m.tab, lv.m.file)
 	}
-	if got := edgesOf(g.graphData); got != "n-а n-б б-в" || len(g.paths) != 5 {
+	if got := edgesOf(g.graphData); got != "n-а n-б б-n б-в" || len(g.paths) != 5 {
 		t.Fatal(got, g.paths)
 	}
-	if s := ansi.Strip(lv.m.render()); !strings.Contains(s, " graph ") || !strings.Contains(s, "5 files") || !strings.Contains(s, "3 links") {
+	if s := ansi.Strip(lv.m.render()); !strings.Contains(s, " graph ") || !strings.Contains(s, "5 files") || !strings.Contains(s, "4 links") || !strings.Contains(s, "1 without links") {
 		t.Error(s)
 	}
-	// Мышь над точкой: файл — в нижней линии; ушла — снова весь граф.
+	// Мышь над точкой — только её имя; ушла — ничего.
+	was := len(g.hits)
 	lv.update(tea.MouseMotionMsg(lv.overDot("Папка/один.md")))
-	if g.at < 0 || g.paths[g.at] != "Папка/один.md" || !strings.Contains(ansi.Strip(lv.m.render()), "Папка/один.md") {
-		t.Error(g.at)
+	lv.calm()
+	if g.over < 0 || g.paths[g.over] != "Папка/один.md" || g.at >= 0 || len(g.hits) != was+1 {
+		t.Error(g.over, g.at, len(g.hits), was)
 	}
 	lv.update(tea.MouseMotionMsg{X: 2, Y: 3})
-	if g.at >= 0 {
-		t.Error(g.at)
+	if g.over >= 0 {
+		t.Error(g.over)
 	}
 	// Открыть здесь и вернуться.
+	lv.clickDot("а.md", 0)
+	lv.calm()
+	if !lv.m.graphOn() || g.picked() != "а.md" {
+		t.Fatal("первый щелчок — выбор", g.picked())
+	}
 	lv.clickDot("а.md", 0)
 	lv.pump("открылась", func(m model) bool { return tabsAre("а.md", "n.md", "а.md")(m) && m.file == "а.md" })
 	if g.shown.id != 0 {
@@ -199,8 +156,8 @@ func TestGraphTab(t *testing.T) {
 	lv.press("ctrl+z")
 	lv.pump("вернулись", func(m model) bool { return onGraph("n.md", graphTab)(m) && m.file == "" })
 	lv.calm()
-	if g.here != "а.md" {
-		t.Error(g.here)
+	if g.picked() != "а.md" {
+		t.Error("выбор не вернулся", g.picked())
 	}
 	// В новой вкладке; Ctrl+Y переходит к открытому графу.
 	lv.clickDot("в.md", tea.ModCtrl)
@@ -222,74 +179,143 @@ func TestGraphTab(t *testing.T) {
 	lv.pump("закрыт", tabsAre("в.md", "n.md", "в.md", "а.md"))
 }
 
-// Переименование не сдвигает точек, новая ссылка — новая линия.
+// Переименование не меняет связей и выбора, новая ссылка — новая линия.
 func TestGraphFollows(t *testing.T) {
 	lv := newGraphLive(t)
 	g := lv.m.graph
-	was := g.pos[slices.Index(g.paths, "а.md")]
+	lv.clickDot("а.md", 0)
 	put(t, lv.m.base, "а.md", "")
 	os.Rename(filepath.Join(lv.m.base, "а.md"), filepath.Join(lv.m.base, "яя.md"))
 	lv.m = lv.m.tabsFollow([][2]string{{"а.md", "яя.md"}}, nil)
 	put(t, lv.m.base, "n.md", "[[яя]] [[б]]\n")
 	lv.update(filesChangedMsg{base: lv.m.base, dirs: []string{""}})
-	lv.pump("переименована", func(m model) bool { return edgesOf(g.graphData) == "n-б n-яя б-в" && !g.busy && !g.stale })
-	if i := slices.Index(g.paths, "яя.md"); i < 0 || g.pos[i] != was {
-		t.Error(g.paths, was)
+	lv.pump("переименована", func(m model) bool { return edgesOf(g.graphData) == "n-б n-яя б-n б-в" && !g.busy && !g.stale })
+	if g.picked() != "яя.md" {
+		t.Error(g.paths, g.picked())
 	}
 	put(t, lv.m.base, "в.md", "[[один]]\n")
 	lv.update(filesChangedMsg{base: lv.m.base, dirs: []string{""}})
-	lv.pump("новая связь", func(m model) bool { return len(g.edges) == 4 && g.calm })
+	lv.pump("новая связь", func(m model) bool { return len(g.edges) == 5 })
 	// Базу закрыли — ничего из неё не осталось.
 	lv.m = lv.m.baseClosed()
-	if len(g.paths)+len(g.pos)+len(g.hits)+len(g.names.pics) > 0 || g.here != "" {
+	if len(g.paths)+len(g.pos)+len(g.hits)+len(g.art.pics) > 0 || g.picked() != "" {
 		t.Error(g)
 	}
 }
 
-// Масштаб, перетаскивание и клавиши.
+// Целиком круг стоит на месте; ближе его двигают, но не за край; отдалили — он снова
+// посередине.
 func TestGraphMoves(t *testing.T) {
 	lv := newGraphLive(t)
-	g := lv.m.graph
+	g, l := lv.m.graph, lv.m.layout()
 	whole := g.view
+	drag := func(dx, dy int) {
+		t.Helper()
+		m1 := tea.Mouse{X: l.editX + l.editW/2, Y: 1 + l.h/2, Button: tea.MouseLeft}
+		m2 := m1
+		m2.X, m2.Y = m2.X+dx, m2.Y+dy
+		lv.update(tea.MouseClickMsg(m1))
+		lv.update(tea.MouseMotionMsg(m2))
+		lv.update(tea.MouseReleaseMsg(m2))
+		lv.calm()
+		if !lv.m.graphOn() || g.picked() != "" {
+			t.Fatal("перетаскивание — не щелчок", g.picked())
+		}
+	}
+	drag(7, 2)
+	if g.view != whole {
+		t.Error("целиком круг не двигается", g.view, whole)
+	}
+	lv.press("-")
+	if lv.calm(); g.view != whole {
+		t.Error("дальше целого не бывает", g.view)
+	}
 	ms := lv.overDot("в.md")
 	i := slices.Index(g.paths, "в.md")
 	before := g.shown.place(g.pos[i])
 	ms.Button = tea.MouseWheelUp
-	lv.update(tea.MouseWheelMsg(ms))
+	for range 4 {
+		lv.update(tea.MouseWheelMsg(ms))
+	}
 	lv.calm()
-	if after := g.shown.place(g.pos[i]); g.view.zoom <= whole.zoom || math.Hypot(after.x-before.x, after.y-before.y) > 5 {
+	if after := g.shown.place(g.pos[i]); g.view.zoom <= whole.zoom || math.Hypot(after.x-before.x, after.y-before.y) > 60 {
 		t.Error("точка под мышью уехала", before, after)
 	}
-	// Тащат: граф за мышью, файл не открывается.
-	l := lv.m.layout()
-	before = g.shown.place(g.pos[i])
-	m1 := tea.Mouse{X: l.editX + 10, Y: 5, Button: tea.MouseLeft}
-	m2 := m1
-	m2.X, m2.Y = m2.X+7, m2.Y+2
-	lv.update(tea.MouseClickMsg(m1))
-	lv.update(tea.MouseMotionMsg(m2))
-	lv.update(tea.MouseReleaseMsg(m2))
+	g.view.x, g.view.y = 0, 0
+	lv.update(nil)
 	lv.calm()
-	if after := g.shown.place(g.pos[i]); math.Abs(after.x-before.x-70) > 0.1 || math.Abs(after.y-before.y-40) > 0.1 || !lv.m.graphOn() {
+	before = g.shown.place(g.pos[i])
+	drag(3, 1)
+	if after := g.shown.place(g.pos[i]); math.Abs(after.x-before.x-30) > 0.1 || math.Abs(after.y-before.y-20) > 0.1 {
 		t.Error(before, after)
 	}
-	lv.typ(txt("0")...)
+	for range 20 {
+		drag(l.editW/2-1, 0)
+	}
+	if mid := g.shown.place(vec{}); mid.x > float64(g.shown.cols*g.shown.cw)/2+g.view.zoom || mid.x < before.x {
+		t.Error("круг увели за край", mid)
+	}
+	near := g.view.zoom / whole.zoom
+	lv.update(tea.WindowSizeMsg{Width: lv.m.width, Height: lv.m.height + 20})
+	lv.m.cw, lv.m.ch = 10, 20
+	lv.update(nil)
 	lv.calm()
-	if g.view != whole {
-		t.Error(g.view, whole)
+	if whole = g.shown.whole(); math.Abs(g.view.zoom/whole.zoom-near) > 1e-6 {
+		t.Error("окно другое — и масштаб другой", g.view.zoom/whole.zoom, near)
 	}
-	lv.typ(txt("+")...)
-	if g.view.zoom <= whole.zoom {
-		t.Error(g.view)
+	for range 9 {
+		lv.press("-")
 	}
-	lv.typ(txt("-")...)
-	if math.Abs(g.view.zoom-whole.zoom) > 1e-6 {
-		t.Error(g.view)
+	if lv.calm(); g.view != whole {
+		t.Error("не вернулся в середину", g.view, whole)
 	}
+}
+
+// Выбор: щелчок мимо и Esc снимают, стрелками можно обойти всё, Ctrl+Enter — в новой
+// вкладке; дерево показывает выбранное и сворачивается обратно.
+func TestGraphPick(t *testing.T) {
+	lv := newGraphLive(t)
+	g := lv.m.graph
+	marked := func() string {
+		if i := lv.m.graphTreeRow(); i >= 0 {
+			return lv.m.tree.rows[i].path
+		}
+		return ""
+	}
+	lv.clickDot("Папка/один.md", 0)
+	lv.settle()
+	if !lv.m.tree.open["Папка"] || marked() != "Папка/один.md" {
+		t.Error(lv.m.tree.open, marked())
+	}
+	lv.m.saveTree()()
+	if loadTree(lv.m.base).open["Папка"] {
+		t.Error("раскрытое графом записано")
+	}
+	lv.press("esc")
+	if g.picked() != "" || lv.m.tree.open["Папка"] || marked() != "" {
+		t.Error(g.picked(), lv.m.tree.open)
+	}
+	lv.clickDot("б.md", 0)
 	lv.calm()
-	// Стрелками можно обойти всё.
+	l := lv.m.layout()
+	lv.clickAt(l.editX+1, 1) // угол пуст
+	if g.picked() != "" {
+		t.Error("щелчок мимо", g.picked())
+	}
+	// Папка — по имени на кольце.
+	lv.calm()
+	n := slices.IndexFunc(g.hits, func(h graphLabel) bool { return h.node < 0 })
+	if n < 0 {
+		t.Fatal("нет имени папки", g.hits)
+	}
+	h := g.hits[n]
+	lv.clickAt(l.editX+int((h.x0+h.x1)/2)/10, 1+int((h.y0+h.y1)/2)/20)
+	if g.picked() != "Папка" || marked() != "Папка" || g.sector < 0 {
+		t.Error(g.picked(), marked())
+	}
+	lv.press("esc")
 	seen := map[int]bool{}
-	for range 6 {
+	for range 8 {
 		for _, k := range []string{"left", "up", "right", "down"} {
 			lv.press(k)
 			seen[g.at] = true
@@ -303,6 +329,193 @@ func TestGraphMoves(t *testing.T) {
 	lv.pump("открыт", func(m model) bool { return m.file == p && slices.Contains(m.tabs, graphTab) })
 }
 
+// Имя нарисовано поверх точек: щелчок в него — это его файл, что бы под ним ни было.
+func TestGraphNameClick(t *testing.T) {
+	lv := newGraphLive(t)
+	lv.clickDot("б.md", 0)
+	lv.calm()
+	g, l := lv.m.graph, lv.m.layout()
+	names := 0
+	for y := 1; y <= l.h; y++ {
+		for x := l.editX; x < l.editX+l.editW; x++ {
+			px, py := (float64(x-l.editX)+0.5)*10, (float64(y-1)+0.5)*20
+			want := -1
+			for _, h := range g.hits {
+				if h.node >= 0 && px >= h.x0 && px < h.x1 && py >= h.y0 && py < h.y1 {
+					want = int(h.node)
+				}
+			}
+			if want < 0 {
+				continue
+			}
+			names++
+			if at, _, _ := lv.m.graphUnder(x, y); at != want {
+				t.Error(x, y, at, want)
+			}
+		}
+	}
+	if names == 0 {
+		t.Error("имён нет")
+	}
+}
+
+// «+» приближает к месту под мышью, а мышь не над графом — к середине.
+func TestGraphZoomKeys(t *testing.T) {
+	lv := newGraphLive(t)
+	g := lv.m.graph
+	ms := lv.overDot("в.md")
+	i := slices.Index(g.paths, "в.md")
+	lv.update(tea.MouseMotionMsg(ms))
+	lv.typ(txt("++++")...)
+	lv.calm()
+	if now := lv.overDot("в.md"); max(now.X-ms.X, ms.X-now.X, now.Y-ms.Y, ms.Y-now.Y) > 2 {
+		t.Error("место под мышью уехало", ms, now, g.shown.place(g.pos[i]))
+	}
+	lv.typ(txt("---------")...)
+	lv.update(tea.MouseMotionMsg{X: 2, Y: 3})
+	lv.typ(txt("+")...)
+	if g.view.x != 0 || g.view.y != 0 {
+		t.Error(g.view)
+	}
+}
+
+// Папка, раскрытая человеком внутри раскрытой графом, остаётся на виду; дрогнувшая рука —
+// щелчок.
+func TestGraphTreeKeep(t *testing.T) {
+	lv := newGraphLive(t)
+	put(t, lv.m.base, "Папка/Том/глава.md", "")
+	lv.clickDot("Папка/один.md", 0)
+	lv.settle()
+	lv.m, _ = lv.m.fold("Папка/Том", true)
+	lv.press("esc")
+	if !lv.m.tree.open["Папка"] || !lv.m.tree.open["Папка/Том"] {
+		t.Error(lv.m.tree.open)
+	}
+	ms := lv.overDot("в.md")
+	ms.Button = tea.MouseLeft
+	lv.update(tea.MouseClickMsg(ms))
+	ms.X++
+	lv.update(tea.MouseMotionMsg(ms))
+	lv.update(tea.MouseReleaseMsg(ms))
+	if lv.m.graph.picked() != "в.md" {
+		t.Error("рука дрогнула", lv.m.graph.picked())
+	}
+}
+
+// Панель: сводка, файл, папка; Enter и щелчок выбирают в графе.
+func TestGraphSide(t *testing.T) {
+	lv := newGraphLive(t)
+	lv.update(tea.WindowSizeMsg{Width: 170, Height: 40})
+	lv.m.cw, lv.m.ch = 10, 20
+	lv.update(nil)
+	lv.calm()
+	g := lv.m.graph
+	side := func() string {
+		l := lv.m.layout()
+		if !l.open || l.over {
+			t.Fatal("панели нет", l)
+		}
+		var out []string
+		for _, r := range lv.frameRows()[:l.h+1] {
+			out = append(out, ansi.Cut(r, l.sideX, l.sideX+l.sideW))
+		}
+		return strings.Join(out, "\n")
+	}
+	has := func(what string, want ...string) {
+		t.Helper()
+		s := side()
+		for _, w := range want {
+			if !strings.Contains(s, w) {
+				t.Errorf("%s: нет %q\n%s", what, w, s)
+			}
+		}
+	}
+	has("сводка", " summary ", "most linked", "changed last", "without links", "Папка", "today")
+	lv.press("alt+right")
+	if lv.m.focus != focusSide {
+		t.Fatal("фокус", lv.m.focus)
+	}
+	lv.press("enter") // самый связанный
+	if g.picked() != "n.md" {
+		t.Fatal(g.picked())
+	}
+	has("файл", " note ", "folder", "links", "changed", "out", "in")
+	l := lv.m.layout()
+	for y, r := range lv.frameRows() {
+		if s := ansi.Cut(r, l.sideX, l.sideX+l.sideW); strings.Contains(s, " б ") {
+			lv.clickAt(l.sideX+4, y)
+			break
+		}
+	}
+	if g.picked() != "б.md" {
+		t.Error("щелчок по связи", g.picked())
+	}
+	lv.press("esc")
+	if lv.m.focus != focusEditor || g.picked() != "б.md" {
+		t.Error("Esc в панели — в граф", lv.m.focus, g.picked())
+	}
+	lv.m, _ = lv.m.graphPick(-1, slices.IndexFunc(g.sectors, func(s graphSector) bool { return s.dir == "Папка" }))
+	has("папка", " folder ", "files", "links inside", "links outside", "without links", "один")
+	lv.press("alt+v")
+	lv.press("right esc")
+	if lv.m.layout().side {
+		t.Error("панель не спряталась")
+	}
+}
+
+// Разделы панели стоят на местах, их названия — в линиях рамки; длинный список листается
+// внутри своего, остальные не двигаются.
+func TestGraphSideSectors(t *testing.T) {
+	lv := newGraphLive(t)
+	for i := range 40 {
+		put(t, lv.m.base, fmt.Sprintf("Папка %02d/один %02d.md", i, i), "")
+	}
+	lv.update(tea.WindowSizeMsg{Width: 170, Height: 40})
+	lv.m.cw, lv.m.ch = 10, 20
+	lv.update(filesChangedMsg{base: lv.m.base, dirs: []string{""}})
+	lv.pump("новые файлы", func(m model) bool { return m.graph.alone > 40 })
+	lv.calm()
+	l := lv.m.layout()
+	heads := func() (out []string) {
+		for y, r := range lv.frameRows()[:l.h+1] {
+			if s := ansi.Cut(r, l.sideX-1, l.sideX+l.sideW+1); y > 0 && strings.HasPrefix(s, "├─ ") {
+				if !strings.HasSuffix(s, "─┤") {
+					t.Error("линия не дошла до рамки", s)
+				}
+				out = append(out, fmt.Sprint(y, " ", strings.Trim(s, "├─┤ ")))
+			}
+		}
+		return out
+	}
+	was := heads()
+	if len(was) != 3 || !strings.HasSuffix(was[0], partLinked) || !strings.HasSuffix(was[1], partChanged) || !strings.Contains(was[2], partAlone) {
+		t.Fatal(was)
+	}
+	side := func() string { return strings.Join(lv.frameRows(), "\n") }
+	if !strings.Contains(side(), " more") {
+		t.Error("не видно, что список длиннее", side())
+	}
+	lv.press("alt+right")
+	lv.press("end")
+	if s := side(); !strings.Contains(ansi.Cut(lv.frameRows()[l.h-1], l.sideX, l.sideX+l.sideW), "Папка") {
+		t.Error("конец списка не виден", s)
+	}
+	if now := heads(); !slices.Equal(was, now) {
+		t.Error("разделы сдвинулись", was, now)
+	}
+	lv.press("home")
+	before := side()
+	lv.update(tea.MouseWheelMsg{X: l.sideX + 3, Y: l.h - 3, Button: tea.MouseWheelUp})
+	if now := heads(); !slices.Equal(was, now) || side() == before {
+		t.Error("колесо листает раздел под мышью", was, now)
+	}
+	for h := 1; h < 60; h++ { // в любом окне — ровно столько строк, сколько есть
+		if n := len(lv.m.graph.sideSlots(lv.m.graph.sideParts(), h)); n != h {
+			t.Error(h, n)
+		}
+	}
+}
+
 // Терминал не умеет картинок — слово, а не пустое место.
 func TestGraphNoPics(t *testing.T) {
 	lv := newLinks(t, "x\n")
@@ -313,42 +526,27 @@ func TestGraphNoPics(t *testing.T) {
 	}
 }
 
-// Все точки одного размера, сколько бы ссылок ни было и где бы ни была мышь.
+// Чем больше связей, тем точка больше и ярче; без связей — пустой кружок.
 func TestGraphDots(t *testing.T) {
-	st := theme.New()
-	paths, edges := randomGraph(12)
-	s := newGraphSim(dataOf(paths, edges), nil)
-	s.run(time.Second)
-	d := dataOf(paths, nil) // без линий и имён — одни точки
-	d.near = dataOf(paths, edges).near
-	d.names = make([]string, len(paths))
-	f := graphFrame{cols: 100, rows: 30, cw: 12, ch: 24, at: 0, bg: st.Bg, gray: st.Gray}
-	f.view = f.whole(s.pos)
-	d.near[0] = nil
-	pic, _ := drawGraph(f, d, s.pos, -1, newGraphNames())
-	img, _ := png.Decode(bytes.NewReader(pic))
-	size := func(p vec, full uint32) (n float64) {
-		q := f.place(p)
-		for y := int(q.y) - 8; y < int(q.y)+9; y++ {
-			for x := int(q.x) - 8; x < int(q.x)+9; x++ {
-				a, _, _, _ := img.At(x, y).RGBA()
-				n += float64(a) / float64(full)
-			}
-		}
-		return n
+	paths := filesIn("а", 30)
+	var edges [][2]int32
+	for i := int32(1); i < 20; i++ {
+		edges = append(edges, [2]int32{i, 0})
 	}
-	peak := func(p vec) uint32 {
-		q := f.place(p)
-		a, _, _, _ := img.At(int(q.x), int(q.y)).RGBA()
-		return a
+	d := dataOf(paths, edges)
+	f := frameOf(100, 30)
+	g := f.dots(d, newGraphNames())
+	big, one, none := g.of(0, false), g.of(1, false), g.of(25, false)
+	if big.r < 2*one.r || big.c <= one.c || big.empty || one.empty || !none.empty {
+		t.Error(big, one, none)
 	}
-	one, two := size(s.pos[0], peak(s.pos[0])), size(s.pos[5], peak(s.pos[5]))
-	if math.Abs(one-two) > one/10 || peak(s.pos[0]) <= peak(s.pos[5]) {
-		t.Error(one, two, peak(s.pos[0]), peak(s.pos[5]))
+	if dim := g.of(0, true); dim.c >= big.c || dim.r != big.r {
+		t.Error(dim, big)
 	}
 }
 
-// База данных связана со всеми заметками своих папок: со вложенными, но без слоёв.
+// Заметки базы данных — не связи: ни в счёте, ни для места; но у базы они известны — со
+// вложенными папками и без слоёв.
 func TestGraphDatabase(t *testing.T) {
 	b := treeBase(t)
 	for p, text := range map[string]string{
@@ -358,173 +556,17 @@ func TestGraphDatabase(t *testing.T) {
 		put(t, b, p, text)
 	}
 	d := readGraph(b, filesOf(t, b, nil))().(graphDataMsg).data
-	if got := edgesOf(d); got != "Библиотека.database-Дюна Библиотека.database-Мы" {
+	if got := edgesOf(d); got != "Мы-Библиотека" {
 		t.Error(got)
+	}
+	me := int32(slices.Index(d.paths, "Библиотека.database"))
+	if d.links(me) != 1 || len(d.around(me)) != 2 || !d.linked(me, int32(slices.Index(d.paths, "Книги/Дюна.md"))) {
+		t.Error(d.links(me), d.around(me))
 	}
 	all := tableNotes(b, "Библиотека.database", d.paths)
 	put(t, b, "Библиотека.database", `{"version": 1, "columns": [], "sources": [{"folder": "/"}], "views": [{"name": "all"}], "records": []}`)
 	if whole := tableNotes(b, "Библиотека.database", d.paths); len(all) != 2 || len(whole) <= len(all) || slices.Contains(whole, "Книги/Дюна.md.layers/Слой.md") {
 		t.Error(all, whole)
-	}
-}
-
-// Точку тащат: она за мышью, связанные — следом; отпустили — граф на глазах
-// приходит в равновесие: связи той же длины, что были, и всё снова посередине.
-func TestGraphDrag(t *testing.T) {
-	lv := newGraphLive(t)
-	g := lv.m.graph
-	i, near := slices.Index(g.paths, "в.md"), slices.Index(g.paths, "б.md")
-	long := func() float64 { return math.Hypot(g.pos[i].x-g.pos[near].x, g.pos[i].y-g.pos[near].y) }
-	m1 := lv.overDot("в.md")
-	m1.Button = tea.MouseLeft
-	m2 := m1
-	m2.X, m2.Y = lv.m.layout().editX+2, 2
-	rest := slices.Clone(g.pos)
-	was, wasNear, wasLong, view := g.shown.place(g.pos[i]), g.pos[near], long(), g.view
-	lv.update(tea.MouseClickMsg(m1))
-	lv.update(tea.MouseMotionMsg(m2))
-	want := vec{was.x + float64((m2.X-m1.X)*lv.m.cw), was.y + float64((m2.Y-m1.Y)*lv.m.ch)}
-	lv.calm()
-	if p := g.shown.place(g.pos[i]); g.view != view || math.Hypot(p.x-want.x, p.y-want.y) > 0.01 {
-		t.Errorf("тащат: %v, want %v", p, want)
-	}
-	if d := math.Hypot(g.pos[near].x-wasNear.x, g.pos[near].y-wasNear.y); d < 1 {
-		t.Error("связанная не потянулась", d)
-	}
-	held, rev := g.pos[i], g.rev
-	lv.update(tea.MouseReleaseMsg(m2))
-	lv.calm()
-	if g.rev-rev < 5 {
-		t.Error("движения не видно: кадров", g.rev-rev)
-	}
-	for j, p := range g.pos {
-		if d := math.Hypot(p.x-rest[j].x, p.y-rest[j].y); d > LinkLen/2 {
-			t.Error("не вернулась", g.paths[j], d)
-		}
-	}
-	if math.Abs(long()-wasLong) > wasLong/5 || g.pos[i] == held || g.view != view {
-		t.Error("не уравновесился", long(), wasLong, g.pos[i], held)
-	}
-	if !lv.m.graphOn() {
-		t.Error("файл открылся")
-	}
-	// Отпустили за окном — то же самое.
-	lv.update(tea.MouseClickMsg(func() tea.Mouse { m := lv.overDot("в.md"); m.Button = tea.MouseLeft; return m }()))
-	lv.update(tea.MouseMotionMsg(m2))
-	m2.Button = tea.MouseNone
-	lv.update(tea.MouseMotionMsg(m2))
-	lv.calm()
-	if g.press.on || math.Abs(long()-wasLong) > wasLong/5 {
-		t.Error("за окном", long(), wasLong)
-	}
-}
-
-// Две темы с подтемами, мостик между ними и лишние связи.
-func topicGraph() ([]string, [][2]int32) {
-	var paths []string
-	var edges [][2]int32
-	add := func(from int32) int32 {
-		x := int32(len(paths))
-		paths = append(paths, fmt.Sprintf("%d.md", x))
-		if from >= 0 {
-			edges = append(edges, [2]int32{from, x})
-		}
-		return x
-	}
-	for range 2 {
-		top := add(-1)
-		for range 3 {
-			sub := add(top)
-			for range 4 {
-				add(sub)
-			}
-			edges = append(edges, [2]int32{sub + 1, sub + 2}) // листья знают друг друга
-		}
-	}
-	return paths, append(edges, [2]int32{0, 16}, [2]int32{3, 20}, [2]int32{8, 25})
-}
-
-// Ветви: всё связанное остаётся связанным, лишних нет, и они — от темы к подтемам, а
-// не случайные связи между листьями; те же связи — те же ветви.
-func TestGraphBranches(t *testing.T) {
-	paths, edges := topicGraph()
-	branch, group := graphBranches(len(paths), edges)
-	n := 0
-	for i, e := range edges {
-		n += btoi(branch[i])
-		leaf := func(x int32) bool { return x%16 != 0 && (x%16)%5 != 1 }
-		if leaf(e[0]) && leaf(e[1]) && branch[i] {
-			t.Error("ветвь между листьями", e)
-		}
-	}
-	if n != len(paths)-1 || !branch[slices.Index(edges, [2]int32{0, 16})] {
-		t.Error("ветвей", n, "из", len(paths)-1)
-	}
-	if group[1] != group[4] || group[1] == group[6] || group[20] != group[17] {
-		t.Error(group)
-	}
-	for range 5 {
-		if b, g := graphBranches(len(paths), edges); !slices.Equal(b, branch) || !slices.Equal(g, group) {
-			t.Fatal("каждый раз по-разному")
-		}
-	}
-	if b, g := graphBranches(3, nil); len(b) != 0 || len(g) != 3 {
-		t.Error(b, g)
-	}
-}
-
-// Ветви не пересекаются, пути не спутаны: ни сразу, ни когда граф улёгся.
-func TestGraphUntangled(t *testing.T) {
-	paths, edges := topicGraph()
-	d := dataOf(paths, edges)
-	s := newGraphSim(d, nil)
-	side := func(a, b, c vec) bool { return (b.x-a.x)*(c.y-a.y) > (b.y-a.y)*(c.x-a.x) }
-	check := func(when string) {
-		for i, e := range edges {
-			for j, f := range edges[:i] {
-				if !d.branch[i] || !d.branch[j] || e[0] == f[0] || e[0] == f[1] || e[1] == f[0] || e[1] == f[1] {
-					continue
-				}
-				a, b, x, y := s.pos[e[0]], s.pos[e[1]], s.pos[f[0]], s.pos[f[1]]
-				if side(a, b, x) != side(a, b, y) && side(x, y, a) != side(x, y, b) {
-					t.Error(when, "пересекаются", e, f)
-				}
-			}
-		}
-	}
-	check("сразу")
-	for !s.done() {
-		s.step()
-	}
-	check("улёгся")
-}
-
-// На глазах ничто не летит быстрее graphFast, а тронутый граф не срывается с места.
-func TestGraphCalmMoves(t *testing.T) {
-	d := dataOf(randomGraph(150))
-	s := newGraphSim(d, nil)
-	for !s.done() {
-		s.step()
-	}
-	rest := slices.Clone(s.pos)
-	s.heat()
-	for !s.done() {
-		s.step()
-	}
-	for i, p := range s.pos {
-		if m := math.Hypot(p.x-rest[i].x, p.y-rest[i].y); m > LinkLen/4 {
-			t.Error("сорвалась с места", d.paths[i], m)
-		}
-	}
-	s.held, s.at = 0, vec{-2000, 0}
-	s.heat()
-	for !s.done() {
-		if s.step(); s.speed > graphFast+1e-9 {
-			t.Fatal("слишком быстро", s.speed)
-		}
-	}
-	if m := math.Hypot(s.pos[1].x-rest[1].x, s.pos[1].y-rest[1].y); m < LinkLen {
-		t.Error("связанная не потянулась", m)
 	}
 }
 
@@ -554,89 +596,102 @@ func TestGraphPNG(t *testing.T) {
 	}
 }
 
+// Сложение по восемь пикселей — то же, что по одному.
+func TestGraphAdd(t *testing.T) {
+	r := rand.New(rand.NewSource(2))
+	for _, most := range []int{1, 14, 73, 127} {
+		a, b := make([]uint8, 1003), make([]uint8, 1003)
+		for i := range a {
+			a[i], b[i] = uint8(r.Intn(most+1)), uint8(r.Intn(most+1))
+		}
+		got := slices.Clone(a)
+		addUpTo(got, b, uint8(most))
+		for i := range got {
+			if want := min(int(a[i])+int(b[i]), most); int(got[i]) != want {
+				t.Fatal(most, a[i], b[i], got[i], want)
+			}
+		}
+	}
+}
+
 // Кадр по остаткам прошлых — тот же, что с чистого листа.
 func TestGraphReuse(t *testing.T) {
-	st := theme.New()
-	paths, edges := randomGraph(300)
-	d := dataOf(paths, edges)
-	s := newGraphSim(d, nil)
-	f := graphFrame{cols: 100, rows: 30, cw: 10, ch: 20, at: -1, bg: st.Bg, gray: st.Gray}
-	f.view = f.whole(s.pos)
-	f.sectors = sectorsOf(d, s.pos)
-	names := newGraphNames()
-	check := func(what string, pos []vec, here int32) {
+	d := dataOf(randomGraph(300))
+	f, names := frameOf(100, 30), newGraphNames()
+	check := func(what string) {
 		t.Helper()
-		a, la := drawGraph(f, d, pos, here, names)
-		b, lb := drawGraph(f, d, pos, here, newGraphNames())
+		a, la := drawGraph(f, d, names)
+		b, lb := drawGraph(f, d, newGraphNames())
 		if !bytes.Equal(a, b) || !slices.Equal(la, lb) {
 			t.Error(what)
 		}
 	}
-	check("начало", s.pos, -1)
-	f.at = 1
-	check("под мышью", s.pos, -1)
+	check("начало")
+	f.over = 1
+	check("под мышью")
 	f.at = 7
-	check("другая", s.pos, 3)
-	f.at = -1
-	check("открытый файл", s.pos, 3)
+	check("выбрана")
+	f.at = 9
+	check("другая")
+	f.at, f.over, f.sector = -1, -1, 0
+	check("папка")
+	f.sector = -1
+	check("ничего")
 	f.late = 100
-	check("не все появились", s.pos, 3)
+	check("не все появились")
 	f.late = 0
-	f.view.x += 40
-	check("окно сдвинули", s.pos, 3)
 	f.view.zoom *= 2
-	check("ближе", s.pos, 3)
+	check("ближе")
+	f.view.x += 0.2
+	check("окно сдвинули")
 	f.cols = 80
-	check("уже", s.pos, 3)
-	pos := slices.Clone(s.pos)
-	pos[1].x += 50
-	check("точка сдвинулась", pos, 3)
-	f.gray[2] = f.gray[1]
-	check("другие цвета", pos, 3)
-	d.names = slices.Clone(d.names)
-	d.names[0], f.rev = "Новое", f.rev+1
-	check("переименовали", pos, 3)
+	check("уже")
+	f.day++
+	check("завтра")
+	f.look.line = f.look.top
+	check("другие цвета")
+	x := *d
+	x.paths = slices.Clone(d.paths)
+	x.paths[0] = "Папка/Новое.md"
+	x.name()
+	f.rev, d = f.rev+1, &x
+	check("переименовали")
 }
 
-// Большая база: за точкой идёт только её окрестность, остальные стоят, а отпустили —
-// все вернулись.
-func TestGraphAround(t *testing.T) {
-	paths, edges := randomGraph(3000)
-	s := newGraphSim(dataOf(paths, edges), nil)
-	for !s.done() {
-		s.step()
+// Имена не накрывают друг друга и числа колец, в любом окне и при любом масштабе; папки
+// подписаны, у маленьких в тесноте имён нет, а круг есть всегда.
+func TestGraphNames(t *testing.T) {
+	var paths []string
+	for i := range 40 {
+		paths = append(paths, filesIn(fmt.Sprintf("Папка %d/Вложенная %d", i%6, i), 1+i%9*4)...)
 	}
-	was := slices.Clone(s.pos)
-	off := func(i int) float64 { return math.Hypot(s.pos[i].x-was[i].x, s.pos[i].y-was[i].y) }
-	for _, core := range []int32{1, 2999} {
-		s.held, s.at = core, vec{was[core].x + 400, was[core].y}
-		before := slices.Clone(s.pos)
-		s.heat()
-		for !s.done() {
-			s.step()
-		}
-		moved := 0
-		for i := range was {
-			if s.in[i] && off(i) > 1 {
-				moved++
+	_, edges := randomGraph(len(paths))
+	d := dataOf(paths, edges)
+	rim := map[int]int{}
+	for _, size := range [][2]int{{200, 50}, {100, 30}, {60, 16}, {24, 8}} {
+		for _, near := range []float64{1, 1.7, 5} {
+			f := frameOf(size[0], size[1])
+			f.view.zoom *= near
+			names := newGraphNames()
+			pic, _ := drawGraph(f, d, names)
+			if len(pic) < 200 {
+				t.Error("пустой кадр", size)
 			}
-			if !s.in[i] && s.pos[i] != before[i] {
-				t.Fatal(i, off(i))
-			}
-		}
-		if s.pos[core] != s.at || moved < 2 || len(s.moving) > len(was)/2 {
-			t.Error(core, moved, len(s.moving))
-		}
-		s.held = -1
-		s.heat()
-		for !s.done() {
-			s.step()
-		}
-		for i := range was {
-			if off(i) > LinkLen/2 {
-				t.Error(core, i, off(i))
+			list := names.labels
+			for i, a := range list {
+				for _, b := range list[:i] {
+					if a.clash(b, 0) {
+						t.Errorf("%v ×%v: %q на %q", size, near, a.text, b.text)
+					}
+				}
+				if near == 1 && a.of >= 0 {
+					rim[size[0]]++
+				}
 			}
 		}
+	}
+	if !(rim[200] > rim[60] && rim[200] > 20 && rim[24] < 6) {
+		t.Error(rim)
 	}
 }
 
@@ -646,11 +701,13 @@ func TestGraphAround(t *testing.T) {
 func TestGraphOnePicture(t *testing.T) {
 	lv := newGraphLive(t)
 	g := lv.m.graph
+	lv.typ(txt("+++")...)
+	lv.calm()
 	id, next := g.shown.id, g.next
 	start, frames, last := time.Now(), 0, g.shown
 	for i := range 40 {
 		g.moved = true
-		g.view.x += float64(i%3) - 1.5
+		g.view.x += float64(i%3-1) * 0.01
 		lv.update(nil)
 		lv.wait(4 * time.Millisecond)
 		if g.shown != last {
@@ -671,7 +728,7 @@ func TestGraphOnePicture(t *testing.T) {
 	if g.shown.id == id {
 		t.Error("другой размер под тем же номером")
 	}
-	g.view.x += 5
+	g.view.x += 0.05
 	g.drawn = time.Time{}
 	lv.update(nil)
 	late := g.pending
