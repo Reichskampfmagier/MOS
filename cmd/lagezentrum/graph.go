@@ -249,7 +249,7 @@ func readGraph(base string, files *baseFiles) tea.Cmd {
 				d.edges = append(d.edges, e)
 			}
 		}
-		for p, names := range noteLinks.load(base, files.notes()) {
+		for p, names := range noteLinks.load(base, files.linking()) {
 			a, ok := at[p]
 			for _, n := range names {
 				b, known := at[files.find(n, p)]

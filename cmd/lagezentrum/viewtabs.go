@@ -20,7 +20,7 @@ import (
 //
 // Порядок видов — как в файле базы. Не влезают — видны те, что вокруг открытого.
 
-// viewSpan — где подпись вида: столбцы [x0, x1) от начала линии.
+// viewSpan — где подпись в верхней линии, вида или экрана панели: столбцы [x0, x1) от начала линии.
 type viewSpan struct {
 	name   string
 	x0, x1 int
@@ -30,11 +30,8 @@ type viewSpan struct {
 // влезает и одна — пусто.
 func (t *table) viewsLine(st theme.Styles, room int) (string, []viewSpan) {
 	var names []string
-	cur := 0
-	for i, v := range t.db.Views {
-		if i == t.view {
-			cur = i
-		}
+	cur := t.view
+	for _, v := range t.db.Views {
 		names = append(names, ansi.Truncate(safeName(v.Name), max(room-3, 0), "…"))
 	}
 	width := func(from, to int) int {

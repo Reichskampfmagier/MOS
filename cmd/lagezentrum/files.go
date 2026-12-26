@@ -146,7 +146,7 @@ func (m model) filesRead(msg filesReadMsg) (model, tea.Cmd) {
 	}
 	var warm tea.Cmd
 	if m.files == nil { // первый раз: прочитать и ссылки, чтобы перенос потом не ждал (linkfollow.go)
-		base, notes := m.base, msg.files.notes()
+		base, notes := m.base, msg.files.linking()
 		warm = func() tea.Msg { noteLinks.load(base, notes); return nil }
 	}
 	m.files, m.fileLoad.busy = msg.files, false

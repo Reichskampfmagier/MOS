@@ -170,7 +170,7 @@ func TestFollowLinksBig(t *testing.T) {
 	noteLinks.reset(b)
 	t.Cleanup(func() { noteLinks.reset("") })
 	start := time.Now()
-	noteLinks.load(b, listFiles(b).notes())
+	noteLinks.load(b, listFiles(b).linking())
 	first := time.Since(start)
 	start = time.Now()
 	if err := moved(t, b, "Книги/7/7-7.md", "Книги/7/Новая.md"); err != nil || !strings.HasSuffix(get(t, b, "Книги/7/7-6.md"), "[[Новая]]\n") {
@@ -235,7 +235,7 @@ func TestFollowLinksNvim(t *testing.T) {
 	lv.typ(keyed("alt+left"), keyed("ctrl+z"))
 	lv.pump("отменено", screenHas("вот Альфа и б"))
 	lv.settle()
-	if !slices.Contains(listFiles(b).notes(), "Альфа.md") || get(t, b, "б.md") != "к [[Альфа]]\n" {
+	if !slices.Contains(listFiles(b).linking(), "Альфа.md") || get(t, b, "б.md") != "к [[Альфа]]\n" {
 		t.Fatal(get(t, b, "б.md"))
 	} // Переименована сама открытая заметка, со ссылкой на себя.
 	lv.typ(keyed("alt+right"))

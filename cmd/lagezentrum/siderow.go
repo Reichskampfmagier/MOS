@@ -215,7 +215,7 @@ func readCard(base string, t *table, p string, stamp time.Time) tea.Cmd {
 func readBack(base string, files *baseFiles) tea.Cmd {
 	return func() tea.Msg {
 		in := map[string][]string{}
-		for q, names := range noteLinks.load(base, files.notes()) {
+		for q, names := range noteLinks.load(base, files.linking()) {
 			for _, n := range names {
 				if p := files.find(n, q); p != "" && p != q && !slices.Contains(in[p], q) {
 					in[p] = append(in[p], q)

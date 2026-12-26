@@ -431,11 +431,16 @@ func (f *cellField) typed(t *table) {
 
 // tabCell — сохранить и перейти на d столбцов: там — сразу править. Галочка и
 // сведения о файле поля не имеют: на первой курсор просто останавливается,
-// вторые пропускаются. Дальше столбцов нет — курсор остаётся.
+// вторые пропускаются. Дальше столбцов нет — курсор остаётся. Строка с новым
+// значением ушла из вида (фильтр) — на её месте чужая, её не править.
 func (m model) tabCell(t *table, d int) (model, tea.Cmd) {
 	f := t.field
 	if f.ask != "" {
 		return m, nil
+	}
+	key := ""
+	if t.row < len(t.rows) {
+		key = t.rows[t.row].Key()
 	}
 	var saved tea.Cmd
 	if f.pick && len(f.text) > 0 {
@@ -448,7 +453,7 @@ func (m model) tabCell(t *table, d int) (model, tea.Cmd) {
 		}
 		m, saved = mm, cmd
 	}
-	if t.row >= len(t.rows) {
+	if t.row >= len(t.rows) || key != "" && t.rows[t.row].Key() != key {
 		return m, saved
 	}
 	if f.side {

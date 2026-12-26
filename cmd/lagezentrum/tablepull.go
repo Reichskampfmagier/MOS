@@ -150,6 +150,7 @@ func (t *table) shift(from, to int) {
 	t.fields = placed(t.fields, from-1, to-1)
 	t.kinds = placed(t.kinds, from-1, to-1)
 	t.widths = placed(t.widths, from, to)
+	t.totals = placed(t.totals, from, to)
 	switch {
 	case t.col == from:
 		t.col = to

@@ -223,7 +223,7 @@ func (c *linkCache) reset(base string) {
 	c.base, c.notes = base, nil
 }
 
-// load — имена в ссылках заметок files; нечитаемые пропускаются.
+// load — имена в ссылках файлов files; нечитаемые пропускаются.
 func (c *linkCache) load(base string, files []string) map[string][]string {
 	c.turn.Lock()
 	defer c.turn.Unlock()
@@ -281,8 +281,8 @@ func eachFile(files []string, do func(p string)) {
 	wg.Wait()
 }
 
-// notes — все файлы, где бывают ссылки.
-func (f *baseFiles) notes() []string {
+// linking — все файлы, где бывают ссылки.
+func (f *baseFiles) linking() []string {
 	var out []string
 	for _, x := range f.all {
 		if t, ok := typeOf(x.path); ok && t.kind != kindPass {
@@ -319,7 +319,7 @@ func followLinks(base string, v *nvim.Nvim, moves [][2]string) error {
 	}
 	var fixes []fix
 	bad := notLinked{}
-	for p, names := range noteLinks.load(base, now.notes()) {
+	for p, names := range noteLinks.load(base, now.linking()) {
 		old := movedPath(p, back)
 		f := fix{p, map[string]string{}}
 		lost := false

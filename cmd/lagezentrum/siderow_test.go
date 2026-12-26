@@ -341,3 +341,64 @@ func TestCardNvim(t *testing.T) {
 		t.Fatal(lv.m.focus)
 	}
 }
+
+// Tab сохранил значение, и строка ушла из вида: чужую на её месте не править.
+func TestTabRowGone(t *testing.T) {
+	for _, side := range []bool{false, true} {
+		m := cardShelf(t, 170, 40)
+		text := strings.Replace(shelfText, `"sort":[{"field":"file.name"}]`, `"sort":[{"field":"file.name"}],"filter":[{"field":"автор","op":"contains","value":"т"}]`, 1)
+		put(t, m.base, "Полка.database", text)
+		m = drive(t, m, tableChangedMsg{base: m.base})
+		m = drive(t, on(t, m, "Аэлита", "автор"), nil)
+		was := get(t, m.base, "Книги/Дюна.md")
+		if side {
+			m = tkeys(t, m, "alt+right")
+			m.shownTable().card.cur = "p:автор"
+		}
+		m = tkeys(t, m, "enter ctrl+backspace")
+		for _, k := range txt("Лем") {
+			m = drive(t, m, k)
+		}
+		m = tkeys(t, m, "tab")
+		if tb := m.shownTable(); tb.field != nil || len(tb.rows) != 1 {
+			t.Fatal(side, tb.field, len(tb.rows))
+		}
+		if get(t, m.base, "Книги/Дюна.md") != was || !strings.Contains(get(t, m.base, "Полка.database"), "Лем") {
+			t.Fatal(side, "записано не туда")
+		}
+	}
+}
+
+// Столбец тянут — итог идёт с ним; последний столбец сужается за край заголовка.
+func TestLastEdge(t *testing.T) {
+	m := cardShelf(t, 170, 40)
+	tb := m.shownTable()
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(tb.db.SetTotal(0, "автор", "count"))
+	tb.build()
+	want := tb.totals[1]
+	tb.shift(1, 3)
+	if tb.totals[3] != want || tb.totals[1] == want {
+		t.Fatal(tb.totals)
+	}
+	tb.build()
+	l := m.layout()
+	x := l.editX + l.editW - 1
+	col, w, ok := m.tableEdge(x, tableHead-1)
+	if !ok || col != len(tb.fields) {
+		t.Fatal(col, w, ok)
+	}
+	if _, _, ok := m.tableEdge(x, tableHead+1); ok {
+		t.Fatal("в строках это ячейка")
+	}
+	m = drive(t, m, tea.MouseClickMsg{X: x, Y: tableHead - 1, Button: tea.MouseLeft})
+	m = drive(t, m, tea.MouseMotionMsg{X: x - 1, Y: tableHead - 1, Button: tea.MouseLeft})
+	m = drive(t, m, tea.MouseReleaseMsg{X: x - 1, Y: tableHead - 1, Button: tea.MouseLeft})
+	if f := m.shownTable().db.Fields(0); f[col-1].Width != w-2 {
+		t.Fatal(f, w)
+	}
+}

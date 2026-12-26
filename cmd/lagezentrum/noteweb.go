@@ -41,7 +41,7 @@ func (m model) readWeb(p string) tea.Cmd {
 			}
 		}
 		web.out = len(out)
-		for q, names := range noteLinks.load(base, files.notes()) {
+		for q, names := range noteLinks.load(base, files.linking()) {
 			if q != p && slices.ContainsFunc(names, func(n string) bool { return files.find(n, q) == p }) {
 				web.in++
 			}

@@ -491,7 +491,7 @@ func (m model) headerKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cm
 	case "end":
 		t.pickHead(len(t.fields))
 	case "down", "esc", "backspace", "ctrl+down", "pgdown", "shift+down":
-		if m.help && k == "esc" { // Esc сначала закрывает подсказки
+		if m.help && (k == "esc" || k == "backspace") { // Esc сначала закрывает подсказки
 			return m, nil, false
 		}
 		m.err = ""
@@ -590,7 +590,8 @@ const (
 )
 
 // tableEdge — граница столбца под мышью: какого и его ширина. Тянуть её можно
-// только в write: ширина записана в базе.
+// только в write: ширина записана в базе. Последний столбец доходит до рамки, а её
+// тянет панель, — у него граница — последний знак заголовка.
 func (m model) tableEdge(x, y int) (col, w int, ok bool) {
 	t, l := m.drawnTable(), m.layout()
 	if t == nil || l.inSide(x) || l.small || m.menu || !m.set.Write || y < tableHead-1 || y > l.h || !t.foot && y >= 1+tableHead+max(t.lines()-t.top, 0) {
@@ -598,6 +599,9 @@ func (m model) tableEdge(x, y int) (col, w int, ok bool) {
 	}
 	for _, s := range t.spans(l.editW) {
 		if x-l.editX == s.x+s.w && x < l.editX+l.editW {
+			return s.col, s.w - 2, true
+		}
+		if y <= tableHead && x-l.editX == l.editW-1 && s.x+s.w == l.editW && s.col == len(t.fields) && s.w == t.wide(l.editW)[s.col]+2 {
 			return s.col, s.w - 2, true
 		}
 	}
@@ -704,7 +708,7 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 		}
 		return h, false
 	case t != nil && t.err == "" && t.head:
-		return []theme.KeyHint{{Key: "←→", Do: "columns"}, {Key: "↓", Do: "rows"}}, false
+		return []theme.KeyHint{{Key: "←→", Do: "columns"}, {Key: "↓", Do: "rows"}, {Key: "ctrl+←→", Do: "view"}}, false
 	case !m.set.Write || t == nil || t.err != "":
 		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 	}
