@@ -166,21 +166,22 @@ func TestBerichtView(t *testing.T) {
 func TestBerichtWidths(t *testing.T) {
 	for w := MinW; w < 220; w++ {
 		l := newLayout(w, 30, true, 30)
-		s := l.stamped()
-		if s.textX-s.editX < stampLeadTight || s.textX+s.textW > s.editX+s.editW || s.textW < 1 || s.gridW != s.textW {
+		look := stampLook{StampW, stampTime}
+		s := l.stamped(look)
+		if s.textX-s.editX < look.tight() || s.textX+s.textW > s.editX+s.editW || s.textW < 1 || s.gridW != s.textW {
 			t.Fatalf("ширина %d: %+v", w, s)
 		}
-		if got := ansi.StringWidth(stampSide(sized(settings{}, 80, 24).st, s.textX-s.editX, blockLine{stamp: "10:42"})); got != s.textX-s.editX {
+		if got := ansi.StringWidth(stampSide(sized(settings{}, 80, 24).st, s.textX-s.editX, s.look, blockLine{stamp: berichtDay + "10:42"})); got != s.textX-s.editX {
 			t.Fatalf("ширина %d: слева %d из %d", w, got, s.textX-s.editX)
 		}
 		if l.editW < 40 {
 			continue
 		}
-		for _, on := range [][2]bool{{true, false}, {false, true}, {true, true}} {
+		for _, on := range [][2]stampLook{{look, {}}, {{}, look}, {look, look}} {
 			h := l.halves(0, on)
 			a, b := h.panes[0], h.panes[1]
 			if a.w != b.w || a.x+a.w > h.sep || b.x <= h.sep || b.x+b.w > h.editX+h.editW ||
-				on[0] && a.x-h.editX < stampLeadTight || on[1] && b.x-h.sep-1 < stampLeadTight {
+				on[0].w > 0 && a.x-h.editX < look.tight() || on[1].w > 0 && b.x-h.sep-1 < look.tight() {
 				t.Fatalf("ширина %d, %v: %+v sep %d", w, on, h.panes, h.sep)
 			}
 		}

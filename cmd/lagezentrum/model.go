@@ -21,7 +21,7 @@ type focus int
 const (
 	focusTree focus = iota
 	focusEditor
-	focusSide // боковое меню таблицы (side.go)
+	focusSide // боковое меню таблицы (side.go) или журнала (berichtside.go)
 	nFocus
 )
 
@@ -67,44 +67,45 @@ type model struct {
 	hoverHalf int             // половина, над которой мышь была последней
 	req       int             // номер последнего запроса вкладок к Neovim (tabs.go)
 
-	conflicts   map[string]bool   // файлы с правками, изменённые снаружи (conflict.go)
-	conflictSel int               // пункт меню конфликта
-	tree        treeState         // дерево базы (tree.go)
-	watch       *treeWatch        // inotify: изменения в базе снаружи (watch.go); nil — без него
-	file        string            // открытый файл, от корня базы
-	scr         *screen           // экран Neovim (screen.go); nil — ещё не нарисован
-	nvimDown    bool              // Neovim не запустился или завершился
-	pos         [2]int            // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
-	asked       [2]int            // размер сетки, который у Neovim уже попросили
-	restarts    []time.Time       // когда Neovim перезапускали (quit.go)
-	pressed     bool              // левую кнопку нажали в тексте: движение — выделение в Neovim
-	press       pressPlace        // где её нажали (mouse.go)
-	format      formatMenu        // меню форматирования (format.go)
-	headPics    *headPics         // картинки крупных заголовков у терминала (heads.go)
-	nearHeads   nvimHeadsMsg      // заголовки на экране и рядом
-	tables      map[string]*table // базы данных во вкладках (table.go)
-	load        tableLoad         // их чтение (tabledata.go)
-	noteCache   *noteCache        // свойства заметок
-	tableWatch  *treeWatch        // inotify папок базы на экране; nil — её нет
-	born        map[string]birth  // файлы, созданные в этот раз (born.go)
-	jobs        *jobs             // запись правок таблиц, по порядку (tableedit.go)
-	files       *baseFiles        // все файлы базы (files.go); nil — ещё не прочитаны
-	fileLoad    filesLoad         // их чтение
-	filesWatch  *treeWatch        // inotify всех папок базы
-	links       []string          // на что ссылаются на экране и рядом (links.go)
-	missing     []string          // каких файлов из них нет
-	link        linkPress         // кнопку нажали на ссылке
-	trails      map[int][]visit   // переходы по ссылкам, по номерам вкладок
-	steps       int               // номер последнего перехода
-	graph       *graph            // граф базы (graph.go)
-	stamp       *stampEdit        // меняют время блока журнала (berichttime.go)
-	argNext     bool              // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
+	conflicts   map[string]bool         // файлы с правками, изменённые снаружи (conflict.go)
+	conflictSel int                     // пункт меню конфликта
+	tree        treeState               // дерево базы (tree.go)
+	watch       *treeWatch              // inotify: изменения в базе снаружи (watch.go); nil — без него
+	file        string                  // открытый файл, от корня базы
+	scr         *screen                 // экран Neovim (screen.go); nil — ещё не нарисован
+	nvimDown    bool                    // Neovim не запустился или завершился
+	pos         [2]int                  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
+	asked       [2]int                  // размер сетки, который у Neovim уже попросили
+	restarts    []time.Time             // когда Neovim перезапускали (quit.go)
+	pressed     bool                    // левую кнопку нажали в тексте: движение — выделение в Neovim
+	press       pressPlace              // где её нажали (mouse.go)
+	format      formatMenu              // меню форматирования (format.go)
+	headPics    *headPics               // картинки крупных заголовков у терминала (heads.go)
+	nearHeads   nvimHeadsMsg            // заголовки на экране и рядом
+	tables      map[string]*table       // базы данных во вкладках (table.go)
+	load        tableLoad               // их чтение (tabledata.go)
+	noteCache   *noteCache              // свойства заметок
+	tableWatch  *treeWatch              // inotify папок базы на экране; nil — её нет
+	born        map[string]birth        // файлы, созданные в этот раз (born.go)
+	jobs        *jobs                   // запись правок таблиц, по порядку (tableedit.go)
+	files       *baseFiles              // все файлы базы (files.go); nil — ещё не прочитаны
+	fileLoad    filesLoad               // их чтение
+	filesWatch  *treeWatch              // inotify всех папок базы
+	links       []string                // на что ссылаются на экране и рядом (links.go)
+	missing     []string                // каких файлов из них нет
+	link        linkPress               // кнопку нажали на ссылке
+	trails      map[int][]visit         // переходы по ссылкам, по номерам вкладок
+	steps       int                     // номер последнего перехода
+	graph       *graph                  // граф базы (graph.go)
+	stamp       *stampEdit              // меняют время блока журнала (berichttime.go)
+	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtside.go)
+	argNext     bool                    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, graph: newGraph()}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, graph: newGraph()}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -124,19 +125,26 @@ func (m model) Init() tea.Cmd {
 func (m model) layout() layout {
 	l := newLayout(m.width, m.height, !m.set.HideTree, m.set.TreeW)
 	if !l.small && !m.set.HideSide && m.table() != "" {
-		l = l.withSide(m.set.SideW, m.focus == focusSide && !m.help)
+		l = l.withSide(m.set.SideW, SideTableMin, m.focus == focusSide && !m.help)
 	}
 	if !m.split || l.small {
 		if !l.small && isBericht(m.file) {
-			l = l.stamped()
+			look := m.lookOf(m.file)
+			if !m.set.HideSide && m.shownBericht() != nil { // berichtside.go
+				l = l.withSide(m.set.SideW, StampTextMin+look.lead(), m.focus == focusSide && !m.help)
+				if !l.over {
+					l = l.column()
+				}
+			}
+			l = l.stamped(look)
 		}
 		return l
 	}
-	stamped := [2]bool{isBericht(m.halfFile(0)), isBericht(m.halfFile(1))}
+	looks := [2]stampLook{m.lookOf(m.halfFile(0)), m.lookOf(m.halfFile(1))}
 	if m.scr == nil {
-		return l.halves(0, stamped)
+		return l.halves(0, looks)
 	}
-	l = l.halves(m.scr.w, stamped)
+	l = l.halves(m.scr.w, looks)
 	return l.on(btoi(m.scr.col >= l.panes[1].grid)) // где курсор
 }
 
@@ -200,6 +208,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
+	m.syncBericht()
 	m = m.checkStamp()
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
@@ -356,6 +365,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.exited(msg) // quit.go
 	case nvimStampMsg:
 		return m.stampOpen(msg) // berichttime.go
+	case nvimPropsMsg:
+		return m.berichtProps(msg), nil // berichtside.go
 	case nvimStaleMsg:
 		m.err = "time not set: the file has changed"
 	case stampPasteMsg:
@@ -499,6 +510,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if t := m.shownTable(); m.focus == focusSide && t != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.sideKey(t, k) // side.go
 	}
+	if b := m.shownBericht(); m.focus == focusSide && b != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+		return m.berichtKey(b, k) // berichtside.go
+	}
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
@@ -592,6 +606,9 @@ func (m model) hints() []theme.KeyHint {
 			return sh
 		}
 		h = append(h, sh...)
+	}
+	if b := m.shownBericht(); m.focus == focusSide && b != nil {
+		h = append(h, m.berichtHints(b)...)
 	}
 	if m.focus == focusEditor && m.table() != "" {
 		th, own := m.tableHints()

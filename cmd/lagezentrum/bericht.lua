@@ -15,18 +15,42 @@ end
 
 function _G.lagezentrum_now() return os.date('%Y-%m-%d %H:%M') end
 
--- marks — границы в буфере по порядку, {строка с 0, время}; at — время по строке.
+-- Настройки журнала — в свойствах в начале файла (berichtside.go); первое значение
+-- — по умолчанию, в файл оно не пишется. Свойства не видны, как и границы.
+local PROPS = {time = {'time', 'date time', 'date'}, separator = {'line', 'gap'}}
+
+-- props — сколько строк занимают свойства в начале lines и что в них: 0 — их нет.
+local function props(lines)
+	local got = {time = PROPS.time[1], separator = PROPS.separator[1]}
+	if lines[1] ~= '---' then return 0, got end
+	local found = {}
+	for i = 2, #lines do
+		local l = lines[i]
+		if l:match('^%-%-%-%s*$') or l:match('^%.%.%.%s*$') then return i, vim.tbl_extend('force', got, found) end
+		local key, value = l:match('^(%w+)%s*:%s*(.-)%s*$')
+		value = value and (value:match('^"(.*)"$') or value:match("^'(.*)'$") or value)
+		if PROPS[key] and vim.tbl_contains(PROPS[key], value) then found[key] = value end
+	end
+	return 0, got
+end
+
+-- marks — границы в буфере по порядку, {строка с 0, время}; at — время по строке;
+-- head — сколько строк сверху — свойства, set — настройки; skip — строки, где
+-- курсору не место.
 local cache = {}
 local function marks(buf)
 	local tick = api.nvim_buf_get_changedtick(buf)
 	local c = cache[buf]
 	if c and c.tick == tick then return c end
-	c = {tick = tick, at = {}, n = api.nvim_buf_line_count(buf)}
-	for i, l in ipairs(api.nvim_buf_get_lines(buf, 0, -1, true)) do
-		local t = l:byte(1) == 35 and l:match(MARK)
+	local lines = api.nvim_buf_get_lines(buf, 0, -1, true)
+	c = {tick = tick, at = {}, skip = {}, n = #lines}
+	c.head, c.set = props(lines)
+	for i = 0, c.head - 1 do c.skip[i] = true end
+	for i, l in ipairs(lines) do
+		local t = i > c.head and l:byte(1) == 35 and l:match(MARK)
 		if t then
 			table.insert(c, {i - 1, t})
-			c.at[i - 1] = t
+			c.at[i - 1], c.skip[i - 1] = t, true
 		end
 	end
 	cache[buf] = c
@@ -34,19 +58,20 @@ local function marks(buf)
 end
 api.nvim_create_autocmd('BufWipeout', {callback = function(a) cache[a.buf] = nil end})
 
--- lagezentrum_block_at — строка row (с 0) буфера buf — граница: форматировать её
--- нельзя (format.lua).
+-- lagezentrum_block_at — строка row (с 0) буфера buf — граница или свойство:
+-- форматировать её нельзя (format.lua).
 function _G.lagezentrum_block_at(buf, row)
 	if buf == 0 then buf = api.nvim_get_current_buf() end
-	return is(buf) and marks(buf).at[row] ~= nil
+	return is(buf) and marks(buf).skip[row] ~= nil
 end
 
--- lagezentrum_line — номер строки курсора без границ: их не видно.
+-- lagezentrum_line — номер строки курсора без границ и свойств: их не видно.
 function _G.lagezentrum_line()
 	local l, buf = fn.line('.'), api.nvim_get_current_buf()
 	if not is(buf) then return l end
-	local n = 0
-	for _, m in ipairs(marks(buf)) do
+	local b = marks(buf)
+	local n = b.head
+	for _, m in ipairs(b) do
 		if m[1] < l then n = n + 1 end
 	end
 	return math.max(l - n, 1)
@@ -57,7 +82,7 @@ end
 local function block(b, row)
 	local i = 0
 	while b[i + 1] and b[i + 1][1] <= row do i = i + 1 end
-	return i, i > 0 and b[i][1] or 0, b[i + 1] and b[i + 1][1] or b.n
+	return i, i > 0 and b[i][1] or b.head, b[i + 1] and b[i + 1][1] or b.n
 end
 
 local function blank(buf, from, to)
@@ -78,12 +103,12 @@ function _G.lagezentrum_settle(name, up)
 	local buf = api.nvim_get_current_buf()
 	if not is(buf) then return end
 	local b, l = marks(buf), fn.line('.') - 1
-	if not b.at[l] then return end
+	if not b.skip[l] then return end
 	if name then up = back[name] end
 	local function free(d)
 		local r = l
 		while r >= 0 and r < b.n do
-			if not b.at[r] then return r end
+			if not b.skip[r] then return r end
 			r = r + d
 		end
 	end
@@ -95,7 +120,7 @@ function _G.lagezentrum_settle(name, up)
 	end
 	if name == 'up' or name == 'down' then -- тот же столбец на экране
 		for _ = 1, 50 do
-			if not b.at[fn.line('.') - 1] then return end
+			if not b.skip[fn.line('.') - 1] then return end
 			vim.cmd('noautocmd normal! ' .. (fn.mode():match('^[sS\19]') and '\7' or '') .. (up and 'gk' or 'gj') .. (fn.mode():match('^[sS\19]') and '\7' or ''))
 		end
 	end
@@ -129,9 +154,9 @@ function _G.lagezentrum_block(stamp)
 	if empty and (next == i + 1 or not next and i == #b) then -- место то же
 		api.nvim_buf_set_lines(buf, from, to, true, {line, ''})
 		at = from
-	elseif i == 0 and #b == 0 and blank(buf, 0, -1) then -- в файле ничего нет
-		api.nvim_buf_set_lines(buf, 0, -1, true, {line, ''})
-		at = 0
+	elseif i == 0 and #b == 0 and blank(buf, from, -1) then -- в файле ничего нет
+		api.nvim_buf_set_lines(buf, from, -1, true, {line, ''})
+		at = from
 	else
 		at = next and b[next][1] or b.n
 		if empty then
@@ -152,7 +177,7 @@ function _G.lagezentrum_unblock(row)
 	local i, from, to = block(b, row)
 	local l = fn.line('.') - 1
 	step()
-	if blank(buf, from + 1, to) and from > 0 then -- пустой: курсор — в конец того, что выше
+	if blank(buf, from + 1, to) and from > b.head then -- пустой: курсор — в конец того, что выше
 		api.nvim_buf_set_lines(buf, from, to, true, {})
 		api.nvim_win_set_cursor(0, {from, #fn.getline(from)})
 	else
@@ -160,7 +185,7 @@ function _G.lagezentrum_unblock(row)
 		if mine > 0 and mine < #b and blank(buf, f + 1, b[mine + 1][1]) then
 			api.nvim_buf_set_lines(buf, f, b[mine + 1][1], true, {})
 			api.nvim_win_set_cursor(0, {f + 2, 0})
-		elseif from > 0 then
+		elseif from > b.head then
 			local col = fn.col('.') - 1
 			api.nvim_buf_set_lines(buf, from, from + 1, true, {})
 			if l > from then api.nvim_win_set_cursor(0, {l, col}) end
@@ -182,7 +207,8 @@ for key, plain in pairs({
 }) do
 	map('i', key, function() -- в самом начале блока
 		local b, l, c = here()
-		if not b or c > 0 or not b.at[l - 1] then return plain end
+		if not b or c > 0 or not b.skip[l - 1] then return plain end
+		if not b.at[l - 1] then return '' end -- выше — свойства
 		return ('<Cmd>lua lagezentrum_unblock(%d)<CR>'):format(l - 1)
 	end, {expr = true})
 end
@@ -198,17 +224,33 @@ map('s', '<C-CR>', function() return here() and '<Esc><Cmd>lua lagezentrum_block
 
 ------------------------------------------------------------------ вид
 
--- hide — граница первого блока не видна: над ней ничего нет, и разделять нечего.
+-- hide — свойства и граница первого блока не видны: над ней ничего нет, и разделять
+-- нечего. Настройки сменились — о них узнаёт Lagezentrum: до кадра, где они видны.
+local sent = {}
 local function hide(buf)
 	if not is(buf) then return end
+	local b = marks(buf)
 	api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-	if marks(buf).at[0] then api.nvim_buf_set_extmark(buf, ns, 0, 0, {end_row = 0, conceal_lines = ''}) end
+	local last = b.at[b.head] and b.head or b.head - 1
+	if last >= 0 then api.nvim_buf_set_extmark(buf, ns, 0, 0, {end_row = last, conceal_lines = ''}) end
+	local name = api.nvim_buf_get_name(buf)
+	local sig = table.concat({name, b.set.time, b.set.separator}, '\n')
+	if sent[buf] ~= sig then
+		sent[buf] = sig
+		vim.rpcnotify(0, 'lagezentrum', 'props', name, b.set.time, b.set.separator)
+	end
 end
+api.nvim_create_autocmd('BufWipeout', {callback = function(a) sent[a.buf] = nil end})
+api.nvim_create_autocmd('BufFilePost', {callback = function(a) hide(a.buf) end})
 
 -- room — у каждого блока есть хотя бы пустая строка: иначе курсору в нём негде
 -- встать.
 local function room(buf, before)
 	local b = marks(buf)
+	if b.head == b.n then
+		before()
+		api.nvim_buf_set_lines(buf, b.n, b.n, true, {''})
+	end
 	for i = #b, 1, -1 do
 		local r = b[i][1]
 		if r + 1 == b.n or b.at[r + 1] then
@@ -252,7 +294,7 @@ api.nvim_set_decoration_provider(ns, {
 		local mine, stamp = is(buf), false
 		if mine then
 			local b = marks(buf)
-			while b.at[top] and top == 0 do top = top + 1 end
+			while b.skip[top] and top <= b.head do top = top + 1 end
 			local i = block(b, top)
 			stamp = i > 0 and b[i][2] or ''
 		end
@@ -280,9 +322,10 @@ api.nvim_set_decoration_provider(ns, {
 -- открывается для ввода (berichttime.go). Кадр с курсором на новом месте уходит
 -- раньше: поле рисуется у его блока.
 local function enter(buf, i)
-	local m = marks(buf)[i]
+	local b = marks(buf)
+	local m = b[i]
 	local row = m and m[1] or -1
-	api.nvim_win_set_cursor(0, {row + 2, 0})
+	api.nvim_win_set_cursor(0, {(m and row or b.head - 1) + 2, 0})
 	vim.cmd('redraw')
 	vim.rpcnotify(0, 'lagezentrum', 'stamp', api.nvim_buf_get_name(buf), row, m and m[2] or '')
 end
@@ -290,7 +333,7 @@ end
 -- lagezentrum_stamp — ← в самом начале блока; false — курсор не там.
 function _G.lagezentrum_stamp()
 	local b, l, c = here()
-	if not b or c > 0 or l > 0 and not b.at[l - 1] then return false end
+	if not b or c > 0 or l > 0 and not b.skip[l - 1] then return false end
 	enter(api.nvim_get_current_buf(), (block(b, l)))
 	return true
 end
@@ -326,7 +369,7 @@ end
 function _G.lagezentrum_restamp(row, was, stamp)
 	local buf = api.nvim_get_current_buf()
 	local b = is(buf) and vim.bo[buf].modifiable and marks(buf)
-	if not b or (row < 0 and b.at[0]) or (row >= 0 and b.at[row] ~= was) then
+	if not b or (row < 0 and b.at[b.head]) or (row >= 0 and b.at[row] ~= was) then
 		vim.rpcnotify(0, 'lagezentrum', 'stale') -- текст успели сменить снаружи
 		return
 	end
@@ -357,4 +400,57 @@ function _G.lagezentrum_restamp(row, was, stamp)
 	hide(buf)
 	api.nvim_win_set_cursor(0, {at + 2, 0})
 	step()
+end
+
+----------------------------------------------------------- настройки
+
+-- keep — выполнить f, которая меняет только строки над текстом: курсор и то, что
+-- видно, остаются на месте.
+local function keep(f)
+	local view, n = fn.winsaveview(), api.nvim_buf_line_count(0)
+	f()
+	local d = api.nvim_buf_line_count(0) - n
+	view.lnum = math.max(view.lnum + d, 1)
+	view.topline = view.topline > 1 and math.max(view.topline + d, 1) or 1
+	fn.winrestview(view)
+	lagezentrum_settle()
+end
+
+-- lagezentrum_prop — выбрать значение value настройки key. Чужие свойства файла
+-- остаются, а не осталось никаких — нет и пустых «---».
+function _G.lagezentrum_prop(key, value)
+	local buf = api.nvim_get_current_buf()
+	if not is(buf) or not vim.bo[buf].modifiable then return end
+	local b = marks(buf)
+	local head = {}
+	for _, l in ipairs(b.head > 0 and api.nvim_buf_get_lines(buf, 1, b.head - 1, true) or {}) do
+		if l:match('^(%w+)%s*:') ~= key then table.insert(head, l) end
+	end
+	if value ~= PROPS[key][1] then table.insert(head, key .. ': ' .. value) end
+	if #head > 0 then
+		table.insert(head, 1, '---')
+		table.insert(head, '---')
+	end
+	step()
+	keep(function() api.nvim_buf_set_lines(buf, 0, b.head, true, head) end)
+	hide(buf)
+	step()
+end
+
+-- lagezentrum_undo_props — отмена cmd, если она меняет только настройки, оставляет
+-- курсор на месте; ответ — так ли это было. old — строки до неё.
+function _G.lagezentrum_undo_props(old, cmd)
+	if not is(api.nvim_get_current_buf()) then return false end
+	local view = fn.winsaveview()
+	vim.cmd('silent ' .. cmd)
+	local new = api.nvim_buf_get_lines(0, 0, -1, true)
+	local i, j = #old, #new
+	while i > 0 and j > 0 and old[i] == new[j] do i, j = i - 1, j - 1 end
+	if i == 0 and j == 0 or i > (props(old)) or j > (props(new)) then return true, false end
+	local d = #new - #old
+	view.lnum = math.max(view.lnum + d, 1)
+	view.topline = view.topline > 1 and math.max(view.topline + d, 1) or 1
+	fn.winrestview(view)
+	lagezentrum_settle()
+	return true, true
 end

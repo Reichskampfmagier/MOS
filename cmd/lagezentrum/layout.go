@@ -62,25 +62,30 @@ type layout struct {
 	panes [2]pane
 	sep   int // столбец линии между ними
 
-	// Боковое меню — только у таблицы. Рядом с ней, а тесно (over) — поверх,
+	look stampLook // время слева от текста журнала (bericht.go)
+
+	// Боковое меню — у таблицы и журнала. Рядом с ними, а тесно (over) — поверх,
 	// пока в нём фокус.
 	side  bool
 	over  bool
 	open  bool // оно сейчас на экране
 	sideX int  // первый столбец; перед ним — граница
 	sideW int
+
+	sideRoom int // сколько рядом с ним остаётся самое меньшее
 }
 
 // withSide — l с боковым меню шириной w (0 — по умолчанию). focus — фокус в нём.
-// Колонка текста прежняя: Neovim под таблицей незачем менять размер.
-func (l layout) withSide(w int, focus bool) layout {
+// Рядом с ним остаётся не меньше room, иначе оно — поверх. Колонка текста прежняя:
+// Neovim под таблицей незачем менять размер.
+func (l layout) withSide(w, room int, focus bool) layout {
 	if w <= 0 {
 		w = SideWDef
 	}
 	w = max(w, SideWMin)
-	l.side = true
-	if room := l.editW - w - 1; room >= SideTableMin {
-		l.open, l.sideW, l.editW = true, w, room
+	l.side, l.sideRoom = true, room
+	if left := l.editW - w - 1; left >= room {
+		l.open, l.sideW, l.editW = true, w, left
 		l.sideX = l.editX + l.editW + 1
 		return l
 	}
@@ -97,14 +102,17 @@ func (l layout) inSide(x int) bool { return l.open && x >= l.sideX-1 }
 func (l layout) dragSideW(x, w int) int {
 	most := l.editW - 2
 	if !l.over {
-		most = l.editW + l.sideW - SideTableMin
+		most = l.editW + l.sideW - l.sideRoom
 	}
 	return max(min(w-2-x, most), SideWMin)
 }
 
 // pane — колонка текста: первый столбец на экране, ширина, первый столбец
 // в сетке Neovim.
-type pane struct{ x, w, grid int }
+type pane struct {
+	x, w, grid int
+	look       stampLook
+}
 
 // newLayout — раскладка для терминала w×h. wantTree — дерево выбрано в
 // меню Alt+V, treeW — его запомненная ширина (0 — по умолчанию).
@@ -146,11 +154,14 @@ const PaneGap = 2
 // лишнее поровну по обе стороны каждой, между ними — линия. gridW — какая сетка у Neovim
 // сейчас (0 — уже нужная): окна в ней делят её пополам, между ними столбец.
 //
-// stamped — в какой из них журнал: слева от него — место под время (bericht.go).
-func (l layout) halves(gridW int, stamped [2]bool) layout {
+// looks — время в них, если там журнал: слева от него — место под время (bericht.go).
+func (l layout) halves(gridW int, looks [2]stampLook) layout {
 	w := min((l.editW-4*PaneGap-1)/2, TextWMax)
-	if stamped[0] || stamped[1] {
-		w = min(w, (l.editW-1)/2-stampLeadTight-PaneGap)
+	for k := range looks {
+		if looks[k].w > 0 {
+			looks[k] = looks[k].fit((l.editW-1)/2 - PaneGap)
+			w = min(w, (l.editW-1)/2-looks[k].tight()-PaneGap)
+		}
 	}
 	w = max(w, 1)
 	gap := (l.editW - 2*w - 1) / 4
@@ -160,13 +171,13 @@ func (l layout) halves(gridW int, stamped [2]bool) layout {
 		now = max((gridW-1)/2, 1)
 	}
 	l.panes = [2]pane{
-		{l.editX + gap, min(w, now), 0},
-		{l.editX + l.editW - gap - w, min(w, now), now + 1},
+		{l.editX + gap, min(w, now), 0, looks[0]},
+		{l.editX + l.editW - gap - w, min(w, now), now + 1, looks[1]},
 	}
 	l.sep = l.editX + l.editW/2
 	for k, from := range [2]int{l.editX, l.sep + 1} {
-		if stamped[k] {
-			l.panes[k].x = max(l.panes[k].x, min(from+stampLead, from+(l.editW-1)/2-PaneGap-w))
+		if looks[k].w > 0 {
+			l.panes[k].x = max(l.panes[k].x, min(from+looks[k].lead(), from+(l.editW-1)/2-PaneGap-w))
 		}
 	}
 	return l.on(0)
@@ -176,7 +187,7 @@ func (l layout) halves(gridW int, stamped [2]bool) layout {
 func (l layout) on(k int) layout {
 	if l.two {
 		p := l.panes[k]
-		l.textX, l.textW, l.gridX = p.x, p.w, p.grid
+		l.textX, l.textW, l.gridX, l.look = p.x, p.w, p.grid, p.look
 	}
 	return l
 }

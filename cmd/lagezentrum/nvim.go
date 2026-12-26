@@ -204,6 +204,9 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 4 && args[0] == "stamp" {
 		e.send(nvimStampMsg{toStr(args[1]), toInt(args[2]), toStr(args[3])})
 	}
+	if len(args) == 4 && args[0] == "props" {
+		e.send(nvimPropsMsg{toStr(args[1]), toStr(args[2]), toStr(args[3])})
+	}
 	if len(args) == 1 && args[0] == "stale" {
 		e.send(nvimStaleMsg{})
 	}

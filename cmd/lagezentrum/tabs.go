@@ -307,6 +307,12 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 		}
 	}
 	m.pairs = pairs
+	for p, b := range maps.Clone(m.berichts) {
+		if to := moved(p); to != p {
+			delete(m.berichts, p)
+			m.berichts[to] = b
+		}
+	}
 	for p, x := range maps.Clone(m.tree.tables) {
 		if to := moved(p); to != p {
 			delete(m.tree.tables, p)

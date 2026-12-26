@@ -77,7 +77,7 @@ func (m model) menuBox(st theme.Styles) []string {
 		switch {
 		case i == 1:
 			if on = !m.set.HideSide; on && !l.side {
-				note = "in databases"
+				note = "not here"
 			}
 		case on && !l.tree:
 			note = "no room"

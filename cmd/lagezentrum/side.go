@@ -357,6 +357,26 @@ func (t *table) checkSide() {
 
 // ——— Клавиши ———
 
+// walk — клавиша, которая двигает курсор со строки i; page — страница. ok — false:
+// не такая.
+func (s *sideState) walk(rows []sideRow, i int, k string, page int) bool {
+	to, ok := map[string]int{"up": i - 1, "down": i + 1, "ctrl+up": i - TreeJump, "ctrl+down": i + TreeJump,
+		"shift+up": 0, "home": 0, "shift+down": len(rows) - 1, "end": len(rows) - 1, "pgup": i - page, "pgdown": i + page}[k]
+	if ok {
+		s.moveTo(rows, to)
+	}
+	return ok
+}
+
+// parent — строка, внутри которой строка i; раздел — он сам.
+func (s *sideState) parent(rows []sideRow, i int) int {
+	depth := rows[i].depth
+	for i > 0 && rows[i].depth >= depth && depth > 0 {
+		i--
+	}
+	return i
+}
+
 // sideKey — клавиша в меню.
 func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 	s := &t.side
@@ -384,32 +404,15 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 		}
 		return m, nil // любая другая клавиша только снимает вопрос
 	}
-	page := max(m.layout().h-1, 1)
+	if s.walk(rows, i, k, max(m.layout().h-1, 1)) {
+		return m, nil
+	}
 	switch k {
-	case "up":
-		s.moveTo(rows, i-1)
-	case "down":
-		s.moveTo(rows, i+1)
-	case "ctrl+up":
-		s.moveTo(rows, i-TreeJump)
-	case "ctrl+down":
-		s.moveTo(rows, i+TreeJump)
-	case "shift+up", "home":
-		s.moveTo(rows, 0)
-	case "shift+down", "end":
-		s.moveTo(rows, len(rows)-1)
-	case "pgup":
-		s.moveTo(rows, i-page)
-	case "pgdown":
-		s.moveTo(rows, i+page)
 	case "left":
 		if r.fold && r.open {
 			return m.sideFold(t, r.key, false)
 		}
-		for i > 0 && rows[i].depth >= r.depth && r.depth > 0 { // к строке, внутри которой она
-			i--
-		}
-		s.moveTo(rows, i)
+		s.moveTo(rows, s.parent(rows, i))
 	case "right":
 		if r.fold && !r.open {
 			return m.sideFold(t, r.key, true)

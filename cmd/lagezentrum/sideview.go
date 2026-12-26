@@ -9,9 +9,9 @@ import (
 	"magicos/internal/theme"
 )
 
-// Вид бокового меню таблицы (side.go).
+// Вид бокового меню таблицы (side.go) и журнала (berichtside.go).
 
-// sideBar — граница между таблицей и меню; пока её тянут — ярче.
+// sideBar — граница между таблицей или журналом и меню; пока её тянут — ярче.
 func (m model) sideBar(st theme.Styles) string {
 	if m.dragSide {
 		return ansi.Style{}.ForegroundColor(st.Gray[2]).Styled("│")
@@ -21,22 +21,29 @@ func (m model) sideBar(st theme.Styles) string {
 
 // sideRows — меню: l.h строк по l.sideW знаков.
 func (m model) sideRows(st theme.Styles, l layout) []string {
+	if b := m.shownBericht(); b != nil { // berichtside.go
+		return m.sideList(st, l, &b.side, b.rows(), -1)
+	}
 	t := m.shownTable()
 	if t == nil {
 		return fitRows(nil, l.sideW, l.h)
-	}
-	rows := t.sideRows(m.set.Write)
-	cur := -1 // без фокуса курсора нет
-	if m.focus == focusSide && t.side.input == nil {
-		cur = t.side.index(rows)
 	}
 	_, gap, ok := m.sidePlace(t)
 	if !ok {
 		gap = -1
 	}
+	return m.sideList(st, l, &t.side, t.sideRows(m.set.Write), gap)
+}
+
+// sideList — строки rows меню side; gap — между какими ляжет столбец, который тянут.
+func (m model) sideList(st theme.Styles, l layout, side *sideState, rows []sideRow, gap int) []string {
+	cur := -1 // без фокуса курсора нет
+	if m.focus == focusSide && side.input == nil {
+		cur = side.index(rows)
+	}
 	var out []string
-	for i := t.side.top; i < len(rows) && len(out) < l.h; i++ {
-		line := m.sideLine(st, t, rows[i], l.sideW, i == cur)
+	for i := side.top; i < len(rows) && len(out) < l.h; i++ {
+		line := m.sideLine(st, side, rows[i], l.sideW, i == cur)
 		if gap == i+1 && !m.graphics() {
 			line = underlined(line) // куда ляжет столбец — без картинок (treemarks.go)
 		}
@@ -47,7 +54,7 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 
 // sideLine — строка меню шириной w: курсор, треугольник, ● или ○, имя, справа —
 // значение.
-func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool) string {
+func (m model) sideLine(st theme.Styles, side *sideState, r sideRow, w int, cursor bool) string {
 	if r.kind == rowLine {
 		return pad(strings.Repeat(" ", r.pad)+joint(st, strings.Repeat("─", max(w-r.pad-1, 0))), w)
 	}
@@ -60,7 +67,7 @@ func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool
 	case r.kind != rowColumn && r.kind != rowView && r.kind != rowSource:
 		s = st.Row
 	}
-	in := t.side.input
+	in := side.input
 	here := in != nil && in.at == r.key
 	if here && in.prefix != "" { // введённая часть — вместо прежнего
 		r.text, r.value, r.parts = in.prefix, "", [3]string{}
@@ -106,7 +113,7 @@ func (m model) sideLine(st theme.Styles, t *table, r sideRow, w int, cursor bool
 	}
 	right, rw := "", 0
 	switch {
-	case cursor && t.side.ask:
+	case cursor && side.ask:
 		right = st.Chip(theme.Alert, "delete?")
 		rw = lipgloss.Width(right)
 	case r.value != "":

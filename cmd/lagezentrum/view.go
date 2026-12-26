@@ -116,6 +116,10 @@ func (m model) frame(st theme.Styles, l layout) string {
 	var side []string
 	if l.open { // боковое меню: рядом с таблицей или поверх её края (side.go)
 		side = m.sideRows(st, l)
+		name := "table"
+		if m.shownBericht() != nil {
+			name = "bericht"
+		}
 		left := l.sideX - 1 - l.editX
 		if l.tree {
 			left += l.treeW + 1
@@ -123,7 +127,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 		cut := func(s, j, line string) string {
 			return ansi.Truncate(s, left, "") + m.barJoint(st, j, m.dragSide) + line
 		}
-		top = cut(top, "┬", title(st, "table", m.focus == focusSide, l.sideW))
+		top = cut(top, "┬", title(st, name, m.focus == focusSide, l.sideW))
 		bottom = cut(bottom, "┴", st.FrameLine(l.sideW))
 		for i := range edit {
 			edit[i] = ansi.Truncate(edit[i], l.sideX-1-l.editX, "")
@@ -319,7 +323,7 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			text := m.scr.part(p).rows(p.textW, l.h, page)
 			m.drawHeads(p, text) // крупные заголовки (heads.go)
 			blocks := m.scr.blocks(p, !l.two || p.textX == l.textX)
-			drawBlocks(st, p, text, blocks) // журнал (bericht.go)
+			drawBlocks(st, p, text, blocks, m.sepOf(k) == sepLine) // журнал (bericht.go)
 			before, n := "", p.textX-x
 			if k == 1 {
 				before, n = pageSide(l.sep-x, false, page)+joint(st, "│"), p.textX-l.sep-1
@@ -327,7 +331,7 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			left := before + pageSide(n, true, page)
 			for i := range rows {
 				if blocks != nil {
-					left = before + stampSide(st, n, blocks[i])
+					left = before + stampSide(st, n, p.look, blocks[i])
 				}
 				rows[i] += left + text[i]
 			}

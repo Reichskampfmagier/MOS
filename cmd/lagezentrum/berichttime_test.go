@@ -130,14 +130,14 @@ func (lv *live) clickAt(x, y int) {
 }
 
 func TestBerichtTimeMouse(t *testing.T) {
-	lv := newBericht(t, berichtText("10:42 один", "11:15 два", "12:30 три"), 180, 24)
+	lv := newBericht(t, berichtText("10:42 один", "11:15 два", "12:30 три"), 240, 24)
 	l := lv.m.layout()
 	sx, _ := l.stampX()
 	lv.press("shift+right shift+right") // выделение не мешает и пропадает
 	lv.clickAt(sx+2, 3)
 	lv.pump("поле второго", func(m model) bool { return m.stamp != nil && m.stamp.was == berichtDay+"11:15" })
 	x, y, w, ok := lv.m.stampPlace(l)
-	if !ok || y != 2 || l.editX+x+w != sx+StampW+1 {
+	if !ok || y != 2 || l.editX+x+w != sx+l.look.w+1 {
 		t.Fatal("поле не на месте времени:", x, y, w, ok)
 	}
 	if row := lv.frameRows()[3]; !strings.Contains(row, " 2026-12-26 11:15 ") || !strings.Contains(row, "два") {

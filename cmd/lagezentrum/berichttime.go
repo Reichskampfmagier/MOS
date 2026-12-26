@@ -43,8 +43,8 @@ type stampPasteMsg struct {
 }
 
 // newStampField — ввод времени was; его нет — тускло видно нынешнее, как в пустой
-// ячейке с датой.
-func newStampField(was string, now time.Time) *dateField {
+// ячейке с датой. Начинается с часов, а где видна только дата — с числа.
+func newStampField(was, format string, now time.Time) *dateField {
 	f := newDateField(database.Value{was}, now)
 	f.iso = true
 	if f.state == dateGhost {
@@ -52,6 +52,9 @@ func newStampField(was string, now time.Time) *dateField {
 		f.state = dateGhost
 	}
 	f.time, f.block = true, dateHour
+	if format == stampDate {
+		f.block = dateDay
+	}
 	return f
 }
 
@@ -70,7 +73,7 @@ func (m model) stampOpen(msg nvimStampMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	now := time.Now()
-	m.stamp = &stampEdit{date: newStampField(msg.was, now), picked: now, path: p, line: msg.line, was: msg.was}
+	m.stamp = &stampEdit{date: newStampField(msg.was, m.lookOf(p).format, now), picked: now, path: p, line: msg.line, was: msg.was}
 	m.now, m.err = now, ""
 	return m, m.startTick()
 }
@@ -161,11 +164,10 @@ func stampHints() []theme.KeyHint {
 
 // ——— Вид ———
 
-// stampPads — край листа и зазор между ним и временем, когда слева от текста n
-// клеток.
-func stampPads(n int) (pad, gap int) {
-	pad = min(PagePad, max(n-StampW-1, 0))
-	return pad, max(min(StampGap, n-pad-StampW), 0)
+// pads — край листа и зазор между ним и временем, когда слева от текста n клеток.
+func (s stampLook) pads(n int) (pad, gap int) {
+	pad = min(PagePad, max(n-s.w-1, 0))
+	return pad, max(min(StampGap, n-pad-s.w), 0)
 }
 
 // stampX — столбец экрана, с которого стоит время у колонки l; from — где
@@ -175,8 +177,8 @@ func (l layout) stampX() (x, from int) {
 	if l.two && l.textX > l.sep {
 		from = l.sep + 1
 	}
-	pad, gap := stampPads(l.textX - from)
-	return max(l.textX-pad-gap-StampW, from), from
+	pad, gap := l.look.pads(l.textX - from)
+	return max(l.textX-pad-gap-l.look.w, from), from
 }
 
 // stampPlace — где поле, от угла редактора: минуты стоят там же, где стояли в
@@ -187,7 +189,7 @@ func (m model) stampPlace(l layout) (x, y, w int, ok bool) {
 	}
 	w = m.stamp.date.width()
 	sx, from := l.stampX()
-	x = max(sx+StampW+1-w, from) - l.editX
+	x = max(sx+l.look.w+1-w, from) - l.editX
 	for r, b := range m.scr.blocks(l, true) {
 		if b.mine {
 			return x, r, w, true
@@ -219,7 +221,7 @@ func (m model) stampAt(x, y int) (l layout, row int, ok bool) {
 		return l, row, false
 	}
 	sx, _ := l.stampX()
-	if x < sx-1 || x > sx+StampW {
+	if x < sx-1 || x > sx+l.look.w {
 		return l, row, false
 	}
 	lines := m.scr.blocks(l, false)

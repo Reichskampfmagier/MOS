@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 )
@@ -34,30 +33,28 @@ const blockEvent = "lagezentrum_block"
 const (
 	noStamp = "--:--" // у текста нет времени
 
-	// StampW — ширина времени слева от листа, StampGap — зазор между ними.
+	// StampW — ширина времени без даты слева от листа, StampGap — зазор между ними.
 	StampW   = len(noStamp)
 	StampGap = 2
 
 	// StampTextMin — меньше стольких знаков тексту не оставляем: сначала
 	// сужаются зазор и край листа.
 	StampTextMin = 40
+
+	// StampWideMin — если рядом с датой тексту осталось бы меньше, время —
+	// короче (berichtside.go).
+	StampWideMin = 24
 )
 
 // isBericht — файл p — журнал.
 func isBericht(p string) bool { return strings.HasSuffix(strings.ToLower(p), ".brht") }
 
-// stampLead — сколько места слева от текста нужно времени: с обычными зазорами и
-// в тесноте.
-const (
-	stampLead      = 1 + StampW + StampGap + PagePad
-	stampLeadTight = StampW + 2
-)
-
-// stamped — l с местом под время слева от колонки: хватает и так — та же.
-func (l layout) stamped() layout {
-	lead := stampLead
+// stamped — l с местом под время look слева от колонки: хватает и так — та же.
+func (l layout) stamped(look stampLook) layout {
+	l.look = look.fit(l.editW)
+	lead := l.look.lead()
 	if l.editW-lead < StampTextMin {
-		lead = stampLeadTight
+		lead = l.look.tight()
 	}
 	if l.textX-l.editX >= lead {
 		return l
@@ -72,16 +69,16 @@ func (l layout) stamped() layout {
 type blockLine struct {
 	sep   bool   // граница: разделитель
 	line  bool   // её первая строка — здесь линия (в узкой колонке граница переносится)
-	stamp string // здесь начинается блок с этим временем, "" — нет
+	stamp string // здесь начинается блок с этим временем (stampText), "" — нет
 	mine  bool   // это блок с курсором
 }
 
 var stampRe = regexp.MustCompile(`(\d{4}-\d\d-\d\d)\s*(\d\d:\d\d)`)
 
-// stampText — время блока, как оно видно слева.
+// stampText — время блока: «2026-12-26 10:42» или noStamp.
 func stampText(s string) string {
 	if x := stampRe.FindStringSubmatch(s); x != nil {
-		return x[2]
+		return x[1] + " " + x[2]
 	}
 	return noStamp
 }
@@ -134,29 +131,30 @@ func (s *screen) blocks(l layout, cursor bool) []blockLine {
 	return out
 }
 
-// drawBlocks — разделители поверх строк колонки rows.
-func drawBlocks(st theme.Styles, l layout, rows []string, lines []blockLine) {
+// drawBlocks — разделители поверх строк колонки rows: line — линия, иначе — пустая
+// строка.
+func drawBlocks(st theme.Styles, l layout, rows []string, lines []blockLine, line bool) {
 	for i, b := range lines {
 		if !b.sep {
 			continue
 		}
 		rows[i] = pageGap(l.textW, st.PageBg)
-		if b.line {
+		if b.line && line {
 			rows[i] = onPage(tableSep(st, false).Render(strings.Repeat("─", l.textW)), st.PageBg)
 		}
 	}
 }
 
 // stampSide — n клеток слева от строки текста: время блока и край листа.
-func stampSide(st theme.Styles, n int, b blockLine) string {
-	pad, gap := stampPads(n) // berichttime.go
-	left := pageGap(n-pad-gap-StampW, nil)
-	if b.stamp == "" || n < pad+gap+StampW {
+func stampSide(st theme.Styles, n int, look stampLook, b blockLine) string {
+	pad, gap := look.pads(n) // berichttime.go
+	left := pageGap(n-pad-gap-look.w, nil)
+	if b.stamp == "" || n < pad+gap+look.w {
 		return pageGap(n-pad, nil) + pageGap(pad, st.PageBg)
 	}
 	style := lipgloss.NewStyle().Foreground(st.Gray[1])
 	if b.mine {
 		style = style.Foreground(st.Gray[3])
 	}
-	return left + style.Render(ansi.Truncate(b.stamp, StampW, "")) + pageGap(gap, nil) + pageGap(pad, st.PageBg)
+	return left + style.Render(look.text(b.stamp)) + pageGap(gap, nil) + pageGap(pad, st.PageBg)
 }

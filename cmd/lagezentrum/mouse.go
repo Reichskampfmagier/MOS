@@ -112,6 +112,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		m.focus, m.hover = f, f
 	}
 	if m.focus == focusSide {
+		if b := m.shownBericht(); b != nil {
+			return m.berichtClick(b, ms) // berichtside.go
+		}
 		return m.sideClick(ms)
 	}
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
@@ -164,7 +167,7 @@ func (m model) gridAt(x, y int) (l layout, row, col int, ok bool) {
 	l = l.on(l.half(x))
 	row, col = y-1, x-l.textX
 	ok = !l.small && !m.menu && !m.help && m.ed != nil && !m.nvimDown && m.file != "" &&
-		row >= 0 && row < l.h && x >= l.editX && x < l.editX+l.editW
+		row >= 0 && row < l.h && x >= l.editX && x < l.editX+l.editW && !l.inSide(x)
 	return l, row, col, ok
 }
 
@@ -204,6 +207,9 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if m.stamp != nil {
 		m.stampWheel(ms) // berichttime.go
 		return m, nil
+	}
+	if m.shownBericht() != nil && m.layout().inSide(ms.X) {
+		return m, nil // меню короткое: листать нечего
 	}
 	if t := m.shownTable(); t != nil && m.layout().inSide(ms.X) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
@@ -310,6 +316,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	m.graphMotion(ms)
 	m.sideHover(ms.X, ms.Y) // side.go
+	if b := m.shownBericht(); b != nil {
+		m.berichtHover(b, ms.X, ms.Y) // berichtside.go
+	}
 	m.mouseY = ms.Y
 	return m.treeHover(ms.X, ms.Y), nil // tree.go
 }
