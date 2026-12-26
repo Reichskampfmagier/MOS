@@ -649,8 +649,8 @@ func (m model) hints() []theme.KeyHint {
 	if whole {
 		return h
 	}
-	if l := m.layout(); l.tree || l.side {
-		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
+	if m.layout().zones() {
+		h = append(h, zoneHint)
 	}
 	if !m.graphOn() {
 		h = append(h, theme.KeyHint{Key: "ctrl+y", Do: "graph"})

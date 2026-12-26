@@ -47,7 +47,7 @@ func TestAxis(t *testing.T) {
 		if !strings.Contains(ansi.Strip(bottom), "write ─ Проводка ─") {
 			t.Errorf("нижняя линия: %q", ansi.Strip(bottom))
 		}
-		if at, help := textAt(keys, "alt+← files"), ansi.StringWidth(strings.TrimRight(ansi.Strip(keys), " ")); at != HintMargin || help != w-HintMargin+1 {
+		if at, help := textAt(keys, "alt+←→ zone"), ansi.StringWidth(strings.TrimRight(ansi.Strip(keys), " ")); at != HintMargin || help != w-HintMargin+1 {
 			t.Errorf("ряд клавиш: %d %d %q", at, help, ansi.Strip(keys))
 		}
 	}

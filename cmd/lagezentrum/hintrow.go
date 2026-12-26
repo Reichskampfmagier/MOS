@@ -12,16 +12,22 @@ import (
 )
 
 // Ряд клавиш под рамкой. Каждая подпись — под тем, к чему она относится: слева —
-// переход в дерево, под текстом — действия панели с фокусом, справа — переход в
-// боковое меню и помощь:
+// переход между зонами, под текстом — действия зоны с фокусом, справа — помощь:
 //
-//	alt+← files          ctrl+b bold    alt+↑↓ heading          alt+→ table   ctrl+h help
+//	alt+←→ zone          ctrl+b bold    alt+↑↓ heading                        ctrl+h help
 //
 // Не влезает — убираются последние действия; всё, что здесь не названо, — в помощи
 // (Ctrl+H).
 
 // helpHint — помощь: в ряду всегда.
 var helpHint = theme.KeyHint{Key: "ctrl+h", Do: "help"}
+
+// zoneHint — переход между деревом, серединой и боковым меню; рядом с серединой
+// нет ничего — подписи тоже нет (zones).
+var zoneHint = theme.KeyHint{Key: "alt+←→", Do: "zone"}
+
+// zones — есть между чем переходить.
+func (l layout) zones() bool { return l.tree || l.side || l.two }
 
 const (
 	HintGap    = 4 // между подписями ряда
@@ -83,31 +89,9 @@ func (m model) hintRow(st theme.Styles) string {
 	end := m.width - HintMargin + 1 - hintW(helpHint)
 	row.put(end, m.hint(st, helpHint), hintW(helpHint))
 	from := HintMargin
-	if !whole {
-		if l.tree { // под деревом — переход в него, из него — обратно к тексту
-			h := theme.KeyHint{Key: "alt+←", Do: "files"}
-			if m.focus == focusTree {
-				h = theme.KeyHint{Key: "alt+→", Do: m.midName()}
-			}
-			if from+hintW(h) < end {
-				row.put(from, m.hint(st, h), hintW(h))
-				from += hintW(h) + HintGap
-			}
-		}
-		if l.side {
-			h := theme.KeyHint{Key: "alt+→", Do: m.sideName()}
-			if m.focus == focusSide {
-				h = theme.KeyHint{Key: "alt+←", Do: m.midName()}
-			}
-			at := end - HintGap - hintW(h)
-			if l.open && !l.over {
-				at = min(at, l.sideX+2)
-			}
-			if at >= from {
-				row.put(at, m.hint(st, h), hintW(h))
-				end = at
-			}
-		}
+	if !whole && l.zones() && from+hintW(zoneHint) < end {
+		row.put(from, m.hint(st, zoneHint), hintW(zoneHint))
+		from += hintW(zoneHint) + HintGap
 	}
 	m.putHints(st, row, own, max(from, l.editX+m.axis(l)), end-HintGap)
 	return row.String()
@@ -124,27 +108,6 @@ func (m model) putHints(st theme.Styles, row *lineBuf, list []theme.KeyHint, fro
 		row.put(from, m.hint(st, h), w)
 		from += w + HintGap
 	}
-}
-
-// midName — как зовётся середина окна в ряду клавиш, sideName — боковое меню.
-func (m model) midName() string {
-	switch {
-	case m.table() != "":
-		return "rows"
-	case m.graphOn():
-		return "graph"
-	}
-	return "text"
-}
-
-func (m model) sideName() string {
-	if m.shownBericht() != nil {
-		return "bericht"
-	}
-	if t := m.shownTable(); t != nil && t.side.row {
-		return sideTabs[0]
-	}
-	return sideTabs[1]
 }
 
 // lineBuf — строка, куда подписи кладутся по столбцам слева направо и справа налево.
