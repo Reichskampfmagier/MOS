@@ -21,6 +21,7 @@ import (
 	"os"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 )
@@ -58,6 +59,11 @@ func main() {
 	m := newModel(mini, *md != "" || random)
 	m.window = *window
 	m = m.relayout()
+	if *window {
+		// Второй экран — сразу, не дожидаясь первого кадра: у kitty картинки
+		// у каждого экрана свои, и ушедшая до него пропала бы.
+		fmt.Print(ansi.SetModeAltScreenSaveCursor)
+	}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fail(err)
 	}

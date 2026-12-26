@@ -1,6 +1,6 @@
 // Закрыть окно щелчком: пока зажаты ctrl+win+q, вокруг указателя мигает
-// красный прицел — квадрат, от которого остались только углы, — и рамка у
-// окна, которое закроет щелчок.
+// красный прицел — квадрат, от которого остались только углы; щелчок по
+// окну закрывает его. Само окно не обводится (решение автора).
 //
 // ctrl+win+q в sway — не команда, а сигнал (nop magicos-killmode open):
 // окно прицела слышит его по событиям sway и накрывает все экраны.
@@ -10,10 +10,8 @@
 //
 // Окно под указателем ищется в дереве sway: видимые окна, у которых
 // прямоугольник содержит точку щелчка; сверху — полноэкранное, потом
-// плавающие (последнее — верхнее), потом обычные. Дерево читается, пока
-// прицел открыт, несколько раз в секунду — по нему рисуется рамка — и ещё
-// раз на сам щелчок: окна успели сдвинуться, и под указателем уже другое —
-// закрывать нельзя, рамка переходит на него.
+// плавающие (последнее — верхнее), потом обычные. Дерево читается
+// на сам щелчок: окна могли сдвинуться.
 //
 // Компактного терминала (win+shift+enter) и других окон-слоёв в дереве нет.
 // Но пока такое окно держит клавиатуру, в дереве нет и окна в фокусе: по
@@ -39,14 +37,10 @@ Scope {
 	property bool held: false     // сочетание ещё зажато
 	property bool layered: false  // на экране keyScreen сверху окно-слой с клавиатурой
 
-	property var root: null       // дерево окон sway
-	property real px: -1          // указатель в пространстве sway; меньше нуля — ещё не двигался
-	property real py: -1
-	property string pScreen: ""   // и экран, на котором он
 	property bool clicked: false  // щелчок ждёт свежего дерева
-
-	// under — окно под указателем: то, что закроет щелчок.
-	readonly property var under: open && root && px >= 0 && !(layered && pScreen === keyScreen) ? target(root, px, py) : null
+	property real px: 0           // где щёлкнули, в пространстве sway
+	property real py: 0
+	property string pScreen: ""   // и на каком экране
 
 	// Прицел открывается, когда прочитано дерево: пока он не забрал
 	// клавиатуру, видно, у кого она была.
@@ -57,12 +51,11 @@ Scope {
 		keyScreen = m ? m.name : ""
 		held = true
 		clicked = false
-		px = py = -1
 		tree.running = true
 	}
 
 	function hide() {
-		held = open = clicked = false
+		held = open = false // щелчок, сделанный до этого, доделывается
 	}
 
 	function loaded(t) {
@@ -71,12 +64,11 @@ Scope {
 			lit = true
 			open = true
 		}
-		const aimed = under
-		root = t
 		if (clicked) {
 			clicked = false
-			if (under && aimed && under.id === aimed.id)
-				close(under)
+			const w = layered && pScreen === keyScreen ? null : target(t, px, py)
+			if (w)
+				close(w)
 		}
 	}
 
@@ -84,13 +76,10 @@ Scope {
 		return node.focused || (node.nodes || []).concat(node.floating_nodes || []).some(hasFocus)
 	}
 
-	function moveTo(screen, x, y) {
+	function click(screen, x, y) {
 		pScreen = screen.name
 		px = screen.x + x
 		py = screen.y + y
-	}
-
-	function click() {
 		clicked = true
 		tree.running = true
 	}
@@ -100,10 +89,7 @@ Scope {
 		interval: Theme.alertHalf
 		repeat: true
 		running: kill.open
-		onTriggered: {
-			kill.lit = !kill.lit
-			tree.running = true
-		}
+		onTriggered: kill.lit = !kill.lit
 	}
 
 	// target — окно под точкой: [полноэкранное, плавающие, обычные];
@@ -134,7 +120,7 @@ Scope {
 		}
 		walk(root, false)
 		const t = full[0] || floating[floating.length - 1] || tiled[0] || null
-		return t ? { id: t.id, pid: t.pid || 0, alone: t.pid > 0 && pids[t.pid] === 1, rect: t.rect } : null
+		return t ? { id: t.id, pid: t.pid || 0, alone: t.pid > 0 && pids[t.pid] === 1 } : null
 	}
 
 	// close — окно kitty, одно у процесса, — сигналом, иначе командой sway.
@@ -223,24 +209,7 @@ Scope {
 				anchors.fill: parent
 				hoverEnabled: true
 				acceptedButtons: Qt.LeftButton
-				onPositionChanged: m => kill.moveTo(win.modelData, m.x, m.y)
-				onEntered: kill.moveTo(win.modelData, mouseX, mouseY)
-				onPressed: m => {
-					kill.moveTo(win.modelData, m.x, m.y)
-					kill.click()
-				}
-			}
-
-			// Рамка окна, которое закроется: мигает вместе с прицелом.
-			Rectangle {
-				visible: kill.under !== null && kill.lit
-				x: visible ? kill.under.rect.x - win.modelData.x : 0
-				y: visible ? kill.under.rect.y - win.modelData.y : 0
-				width: visible ? kill.under.rect.width : 0
-				height: visible ? kill.under.rect.height : 0
-				color: "transparent"
-				border.color: Theme.alert
-				border.width: 2
+				onPressed: m => kill.click(win.modelData, m.x, m.y)
 			}
 
 			// Прицел: квадрат с серединой в указателе, видны только углы.

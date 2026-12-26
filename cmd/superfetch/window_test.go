@@ -1,8 +1,10 @@
 package main
 
 import (
+	"image/color"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -130,41 +132,100 @@ func TestWindowFitSize(t *testing.T) {
 	}
 }
 
-// TestWindowRefit — окно подгоняется, когда строк данных стало больше, а не
-// один раз за жизнь; от новых значений в тех же строках — нет.
+// TestWindowRefit — окно подгоняется сразу, как известен его размер, и
+// снова, когда строк стало больше или значение перестало влезать; от прочих
+// новых значений — нет. Пока подгонка идёт, сводка и картинки — в полный
+// вид, а не сжаты под прежнее окно.
 func TestWindowRefit(t *testing.T) {
-	m := newModel(MiniConfig{Sockets: 1}, true)
-	m.window = true
-	send := func(msg tea.Msg) {
-		mm, _ := m.Update(msg)
-		m = mm.(model)
+	var asked [][2]int
+	defer func(f func(int, int) (int, int)) { fitWindow = f }(fitWindow)
+	fitWindow = func(c, r int) (int, int) { asked = append(asked, [2]int{c, r}); return c, r }
+	m := sample(t, true)
+	full := m.lay
+	// send — сообщение; возвращает подгонку, если её попросили. Новые
+	// значения — без Update: он ставит и тик на секунду.
+	send := func(msg tea.Msg) (got fitMsg, ok bool) {
+		var cmd tea.Cmd
+		if d, data := msg.(dataMsg); data {
+			m.apply(d.vals)
+			m, cmd = m.relayout().refit()
+		} else {
+			var mm tea.Model
+			mm, cmd = m.Update(msg)
+			m = mm.(model)
+		}
+		n := len(asked)
+		var run func(tea.Cmd)
+		run = func(cmd tea.Cmd) {
+			if cmd == nil {
+				return
+			}
+			switch v := cmd().(type) {
+			case tea.BatchMsg:
+				for _, c := range v {
+					run(c)
+				}
+			case fitMsg:
+				got = v
+			}
+		}
+		run(cmd)
+		return got, len(asked) > n
 	}
-	disk := -1
-	for i, r := range m.rows {
-		if r.key == "disk" {
-			disk = i
+	find := func(key string) int {
+		return slices.IndexFunc(m.rows, func(r row) bool { return r.key == key })
+	}
+	same := func(when string) {
+		t.Helper()
+		if m.lay.aw != full.aw || m.lay.artRows != full.artRows || m.lay.mini.cols != full.mini.cols || m.lay.mini.cols == 0 {
+			t.Errorf("%s: картинки %dx%d и %dx%d, надо %dx%d и %dx%d", when, m.lay.aw, m.lay.artRows, m.lay.mini.cols, m.lay.mini.rows, full.aw, full.artRows, full.mini.cols, full.mini.rows)
 		}
 	}
-	one := entry{key: "disk(/)", val: "1G / 2G", pct: 50}
-	send(tea.WindowSizeMsg{Width: WindowCols, Height: WindowRows})
-	send(dataMsg{vals: map[int][]entry{disk: {one}}})
-	if m.fitted != 0 {
-		t.Error("окно подгоняется раньше первого тика: его ещё может не быть на экране")
+
+	fit, ok := send(tea.WindowSizeMsg{Width: 60, Height: 10})
+	if !ok {
+		t.Fatal("размер известен, а окно не подгоняется")
 	}
-	m.ticked = true
-	send(dataMsg{})
-	first := m.fitted
-	_, rows := m.fitSize()
-	if first != m.count() {
-		t.Fatalf("после первого тика окно подогнано под %d строк из %d", first, m.count())
+	same("до подгонки")
+	for i, l := range strings.Split(m.View().Content, "\n") {
+		if w := ansi.StringWidth(l); w != 60 || i >= 10 {
+			t.Fatalf("до подгонки строка %d шириной %d", i, w)
+		}
 	}
-	one.val = "1.1G / 2G"
-	send(dataMsg{vals: map[int][]entry{disk: {one}}})
-	if m.fitted != first {
+	if _, ok := send(tea.BackgroundColorMsg{Color: color.Black}); ok {
+		t.Error("вторая просьба, пока идёт первая")
+	}
+	send(fit)
+	if m.width != fit.cols || m.height != fit.rows || !m.fit.done {
+		t.Fatalf("после подгонки окно %dx%d, надо %dx%d", m.width, m.height, fit.cols, fit.rows)
+	}
+	same("после подгонки")
+
+	up := find("uptime")
+	if _, ok := send(dataMsg{vals: map[int][]entry{up: {{"uptime", "3h 13m", noMeter}}}}); ok {
 		t.Error("окно подгоняется от нового значения")
 	}
-	send(dataMsg{vals: map[int][]entry{disk: {one, {key: "disk(/mnt)", val: "1G / 9G", pct: 11}}}})
-	if _, now := m.fitSize(); m.fitted != first+1 || now < rows {
-		t.Errorf("новая строка диска: подогнано под %d (было %d), высота %d (была %d)", m.fitted, first, now, rows)
+	pk := find("packages")
+	if _, ok := send(dataMsg{vals: map[int][]entry{pk: {{"packages", "1 installed", noMeter}}}}); ok {
+		t.Error("окно сжимается от короткого значения")
+	}
+	fit, ok = send(dataMsg{vals: map[int][]entry{pk: {{"packages", "812 installed · sync 23h ago, more", noMeter}}}})
+	if !ok || fit.cols <= m.width {
+		t.Errorf("значение не влезает, а окно не растёт: %v %+v", ok, fit)
+	}
+	same("значение длиннее")
+	send(fit)
+
+	disk := find("disk")
+	more := append(slices.Clone(m.rows[disk].rows), entry{"disk(/mnt)", "1G / 9G", 11})
+	fit, ok = send(dataMsg{vals: map[int][]entry{disk: more}})
+	if !ok || fit.rows != m.height+1 {
+		t.Errorf("новая строка диска: %v %+v, было строк %d", ok, fit, m.height)
+	}
+	send(fit)
+
+	// Человек задал размер сам — окно его держит.
+	if _, ok := send(tea.WindowSizeMsg{Width: 90, Height: 20}); ok || m.lay.w == 0 {
+		t.Error("окно спорит с размером, который задал человек")
 	}
 }

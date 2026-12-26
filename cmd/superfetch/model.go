@@ -81,8 +81,7 @@ type model struct {
 	mini      MiniConfig // конфигурация миниатюры: флаг -md или помощник
 	miniGiven bool       // флаг задан: сводка помощника её не перекрывает
 	window    bool       // своё окно (--window): рамка, вкладки в её линии
-	ticked    bool       // прошёл хоть один шаг Refresh: окно уже на экране
-	fitted    int        // под сколько строк данных окно подогнано; 0 — ещё нет
+	fit       fit        // подгонка окна под сводку
 
 	lay   layout // раскладка под нынешние данные и размер
 	stale bool   // раскладка устарела
@@ -158,6 +157,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	if m.stale {
 		m = m.relayout()
+		var ask tea.Cmd
+		if m, ask = m.refit(); ask != nil {
+			cmd = tea.Batch(cmd, ask)
+		}
 	}
 	if spec, ok := m.seraphimSpec(); ok {
 		cmd = tea.Batch(cmd, m.pics.Sync([]theme.PicSpec{spec}))
@@ -181,21 +184,16 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.stale = true // мог смениться и размер клетки
 
+	case fitMsg:
+		m = m.fitted(msg)
+
 	case tickMsg:
-		m.ticked = true
 		return m, m.collect()
 
 	case dataMsg:
 		m.apply(msg.vals)
 		if m.err != "" && time.Since(m.errAt) >= errFor {
 			m.err, m.stale = "", true
-		}
-		// Окно — по размеру сводки: когда пришли данные и когда строк
-		// стало больше или меньше. Сами значения меняются каждую секунду,
-		// от них окно не дёргается.
-		if n := m.count(); m.window && m.ticked && m.width > 0 && n != m.fitted {
-			m.fitted = n
-			return m, tea.Batch(m.refresh(), m.fitWindow())
 		}
 		return m, m.refresh()
 
@@ -253,15 +251,6 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	}
 	return m, nil
-}
-
-// count — сколько строк данных на обеих вкладках.
-func (m model) count() int {
-	n := 0
-	for _, r := range m.rows {
-		n += len(r.rows)
-	}
-	return n
 }
 
 func (m model) View() tea.View {

@@ -23,7 +23,8 @@ func TestMain(m *testing.M) {
 	os.Setenv("HOME", dir)
 	os.Setenv("XDG_CACHE_HOME", dir)
 	askHelper = func() ([]byte, error) { return nil, errNoHelper }
-	firstWait = 10 * time.Second // первые значения — все
+	firstWait = 10 * time.Second                          // первые значения — все
+	fitWindow = func(int, int) (int, int) { return 0, 0 } // и окон
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -395,7 +396,7 @@ func drain(m model, cmd tea.Cmd) model {
 			for _, c := range v {
 				m = drain(m, c)
 			}
-		case tea.RawMsg:
+		case tea.RawMsg, fitMsg:
 			mm, c := m.Update(v)
 			m, cmd = mm.(model), c
 		}

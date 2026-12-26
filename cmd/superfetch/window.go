@@ -20,7 +20,8 @@ package main
 // общее для обеих вкладок: столбик при переключении не прыгает. Окно,
 // собрав данные, само просит sway подогнать свой размер под тело (как
 // clock): без пустот по краям (решение автора 2026-12-10); и снова, если
-// строк стало больше или меньше: вставили флешку, подключили монитор.
+// строк стало больше или меньше (вставили флешку, подключили монитор) или
+// значение перестало влезать.
 
 import (
 	"encoding/json"
@@ -29,14 +30,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/sys/unix"
 
 	"magicos/internal/theme"
 )
@@ -66,9 +70,14 @@ func (m model) windowSize() (int, int) {
 
 // area — место под тело сводки в знаках: в строчной форме — терминал без
 // верхней и нижней линий (и строки ошибки), в окне — внутри рамки без
-// отступов по бокам. 0 — размер неизвестен, места сколько угодно.
+// отступов по бокам. 0 — размер неизвестен, места сколько угодно; так и
+// пока окно подгоняется: сводка в полный вид, окно растёт под неё, а не она
+// сжимается под прежнее окно.
 func (m model) area() (w, h int) {
 	if m.window {
+		if !m.fit.done {
+			return 0, 0
+		}
 		w, h = m.windowSize()
 		return max(w-2-2*windowPad, 1), max(h-2, 1) // сверху и снизу — только рамка
 	}
@@ -103,8 +112,9 @@ func (m model) windowView() string {
 		if r := padY + i; r < ih {
 			row := strings.Repeat(" ", padX) + l
 			if rule != "" && strings.HasSuffix(ansi.Strip(l), rule) {
-				row += st.FrameLine(iw - lipgloss.Width(row))
+				row += st.FrameLine(max(iw-lipgloss.Width(row), 0))
 			}
+			row = ansi.Truncate(row, iw, "") // окно ещё не подогнано
 			rows[r] = row
 		}
 	}
@@ -157,33 +167,108 @@ func (m model) fitSize() (cols, rows int) {
 	return max(l.cols+2*windowPad, minW) + 2, l.rows + 2
 }
 
-// fitWindow — команда: окно — по размеру тела (fitSize), и снова в центр.
-// Размер знака — точный, дробный, как в clock: область программы в окне
-// (без рамок sway), делённая на нынешнее число знаков. Не sway, окна не
-// нашлось или оно не плавающее — окно остаётся как есть.
-func (m model) fitWindow() tea.Cmd {
-	curC, curR := m.width, m.height
-	cols, rows := m.fitSize()
-	if curC <= 0 || curR <= 0 || (curC == cols && curR == rows) {
-		return nil
+// fit — подгонка окна: какой размер нужен (в знаках) и как с ним дела.
+type fit struct {
+	cols, rows int
+	asked      bool // sway попросили, ответа ещё нет
+	done       bool // окно подогнано или не поддалось: сводка — под то, что есть
+}
+
+// fitMsg — подгонка под cols×rows кончилась; w×h — каким окно стало (0 —
+// неизвестно).
+type fitMsg struct{ cols, rows, w, h int }
+
+// refit просит подогнать окно, если сводке нужен другой размер: строк стало
+// больше или меньше, самая длинная стала длиннее. Короче — окно остаётся:
+// значения меняются каждую секунду, и оно бы дёргалось. Размер, который
+// человек задал сам, держится до такой же перемены.
+func (m model) refit() (model, tea.Cmd) {
+	if !m.window || m.width <= 0 || m.height <= 0 {
+		return m, nil
 	}
-	return func() tea.Msg {
-		sock := swaySocket()
-		if sock == "" {
-			return nil
-		}
-		w, ok := ownWindow(sock, os.Getppid()) // окно — терминал, сводка работает в нём
-		if !ok || w.Window.Width <= 0 || w.Window.Height <= 0 {
-			return nil
+	cols, rows := m.fitSize()
+	if rows == m.fit.rows {
+		cols = max(cols, m.fit.cols)
+	}
+	if cols != m.fit.cols || rows != m.fit.rows {
+		m.fit.cols, m.fit.rows, m.fit.done = cols, rows, false
+		m = m.relayout()
+	}
+	if m.fit.done || m.fit.asked {
+		return m, nil
+	}
+	m.fit.asked = true
+	return m, func() tea.Msg {
+		w, h := fitWindow(cols, rows)
+		return fitMsg{cols, rows, w, h}
+	}
+}
+
+// fitted — подгонка кончилась. Пока она шла, нужный размер мог смениться —
+// тогда refit попросит снова.
+func (m model) fitted(msg fitMsg) model {
+	m.fit.asked, m.stale = false, true
+	m.fit.done = msg.cols == m.fit.cols && msg.rows == m.fit.rows
+	if msg.w > 0 && msg.h > 0 {
+		m.width, m.height = msg.w, msg.h
+	}
+	return m
+}
+
+const (
+	fitStep  = 10 * time.Millisecond  // как часто смотреть, что с окном
+	fitShow  = time.Second            // сколько ждать, пока окно появится у sway
+	fitApply = 300 * time.Millisecond // и пока оно примет новый размер
+	fitTries = 3
+)
+
+// termSize — размер терминала в знаках сейчас; 0, 0 — неизвестен.
+func termSize() (int, int) {
+	ws, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
+	if err != nil {
+		return 0, 0
+	}
+	return int(ws.Col), int(ws.Row)
+}
+
+// fitWindow — окно по размеру cols×rows знаков и снова в центр; отдаёт,
+// каким оно стало. Размер знака — точный, дробный, как в clock: область
+// программы в окне (без рамок sway), делённая на нынешнее число знаков. Не
+// sway, окна не нашлось или оно не плавающее — окно остаётся как есть.
+// Переменная — чтобы тесты не трогали окна.
+var fitWindow = func(cols, rows int) (int, int) {
+	sock := swaySocket()
+	if sock == "" {
+		return termSize()
+	}
+	// Окно — терминал, сводка работает в нём. Только что открытого у sway
+	// может ещё не быть.
+	w, floating, ok := ownWindow(sock, os.Getppid())
+	for end := time.Now().Add(fitShow); !ok && time.Now().Before(end); w, floating, ok = ownWindow(sock, os.Getppid()) {
+		time.Sleep(fitStep)
+	}
+	for try := 0; ok && floating && try < fitTries; try++ {
+		curC, curR := termSize()
+		if curC <= 0 || curR <= 0 || w.Window.Width <= 0 || w.Window.Height <= 0 || curC == cols && curR == rows {
+			break
 		}
 		cw := float64(w.Window.Width) / float64(curC)
 		ch := float64(w.Window.Height) / float64(curR)
-		decoW, decoH := w.Rect.Width-w.Window.Width, w.Rect.Height-w.Window.Height // рамки sway
-		width := int(math.Round(float64(cols)*cw)) + max(decoW, 0)
-		height := int(math.Round(float64(rows)*ch)) + max(decoH, 0)
+		// Рамки sway и заголовок, если он есть: в rect его нет, а размер
+		// sway задаёт вместе с ним.
+		decoW := max(w.Rect.Width-w.Window.Width, 0)
+		decoH := max(w.Rect.Height-w.Window.Height, 0) + w.Deco.Height
+		width := int(math.Round(float64(cols)*cw)) + decoW
+		height := int(math.Round(float64(rows)*ch)) + decoH
 		swayAsk(sock, ipcCommand, fmt.Sprintf("[con_id=%d] resize set width %d px height %d px, move position center", w.ID, width, height))
-		return nil
+		for end := time.Now().Add(fitApply); time.Now().Before(end); time.Sleep(fitStep) {
+			if c, r := termSize(); c == cols && r == rows {
+				return c, r
+			}
+		}
+		w, floating, ok = ownWindow(sock, os.Getppid())
 	}
+	return termSize()
 }
 
 // swayNode — узел дерева окон sway (get_tree), только нужное.
@@ -193,6 +278,7 @@ type swayNode struct {
 	PID      int        `json:"pid"`
 	Rect     swayRect   `json:"rect"`
 	Window   swayRect   `json:"window_rect"` // сама программа, без рамок окна
+	Deco     swayRect   `json:"deco_rect"`   // заголовок
 	Nodes    []swayNode `json:"nodes"`
 	Floating []swayNode `json:"floating_nodes"`
 }
@@ -202,31 +288,24 @@ type swayRect struct {
 	Height int `json:"height"`
 }
 
-// ownWindow — плавающее окно процесса pid в дереве sway.
-func ownWindow(sock string, pid int) (swayNode, bool) {
+// ownWindow — окно процесса pid в дереве sway и плавающее ли оно.
+func ownWindow(sock string, pid int) (w swayNode, floating, ok bool) {
 	out, err := swayAsk(sock, ipcTree, "")
 	var tree swayNode
 	if err != nil || json.Unmarshal(out, &tree) != nil || pid <= 0 {
-		return swayNode{}, false
+		return swayNode{}, false, false
 	}
-	var walk func(n swayNode, floating bool) (swayNode, bool)
-	walk = func(n swayNode, floating bool) (swayNode, bool) {
-		if floating && n.PID == pid && (n.Type == "con" || n.Type == "floating_con") {
-			return n, true
+	var walk func(n swayNode, float bool) bool
+	walk = func(n swayNode, float bool) bool {
+		if n.PID == pid && (n.Type == "con" || n.Type == "floating_con") {
+			w, floating, ok = n, float, true
+			return true
 		}
-		for _, c := range n.Nodes {
-			if w, ok := walk(c, floating); ok {
-				return w, true
-			}
-		}
-		for _, c := range n.Floating {
-			if w, ok := walk(c, true); ok {
-				return w, true
-			}
-		}
-		return swayNode{}, false
+		return slices.ContainsFunc(n.Nodes, func(c swayNode) bool { return walk(c, float) }) ||
+			slices.ContainsFunc(n.Floating, func(c swayNode) bool { return walk(c, true) })
 	}
-	return walk(tree, false)
+	walk(tree, false)
+	return w, floating, ok
 }
 
 // swaySocket — сокет sway: SWAYSOCK, а без него — живой sway-ipc.<uid>.*

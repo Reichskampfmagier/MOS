@@ -62,6 +62,18 @@ func TestSourcesHang(t *testing.T) {
 	}
 }
 
+// TestSourcesLate — кто опоздал к первому сбору, приходит со вторым, а не
+// через секунду.
+func TestSourcesLate(t *testing.T) {
+	s := newSources([]collector{{key: "late", fn: func() []string { time.Sleep(60 * time.Millisecond); return []string{"x"} }}})
+	if g := s.collect(time.Millisecond); len(g) != 0 {
+		t.Skip("успел сразу")
+	}
+	if g := s.collect(5 * time.Second); len(g[0]) != 1 {
+		t.Error("второй сбор не дождался опоздавшего")
+	}
+}
+
 // TestRunLimit — чужая команда не ждётся дольше предела, даже если вывод
 // держит её потомок.
 func TestRunLimit(t *testing.T) {

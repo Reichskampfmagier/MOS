@@ -69,19 +69,19 @@ type sources struct {
 	mu    sync.Mutex
 	turn  int             // который по счёту сбор
 	last  []int           // в котором сборе коллектор запущен; 0 — ещё ни разу
-	busy  []bool          // ещё не ответил
+	busy  []chan struct{} // закроется с ответом; nil — ответил
 	ready map[int][]entry // ответы, которых модель ещё не видела
 }
 
 func newSources(cols []collector) *sources {
-	return &sources{cols: cols, last: make([]int, len(cols)), busy: make([]bool, len(cols)), ready: map[int][]entry{}}
+	return &sources{cols: cols, last: make([]int, len(cols)), busy: make([]chan struct{}, len(cols)), ready: map[int][]entry{}}
 }
 
 // due — пора ли коллектору: первый раз — всегда, потом — через every
 // сборов; every = 0 — значение за сеанс не меняется.
 func (s *sources) due(i int) bool {
 	c := s.cols[i]
-	if s.busy[i] || c.fn == nil && c.rows == nil {
+	if s.busy[i] != nil || c.fn == nil && c.rows == nil {
 		return false
 	}
 	return s.last[i] == 0 || c.every > 0 && s.turn-s.last[i] >= c.every
@@ -89,18 +89,22 @@ func (s *sources) due(i int) bool {
 
 // collect запускает коллекторы, которым пора, ждёт их не дольше wait и
 // отдаёт всё готовое: номер коллектора → строки. Кто ещё не ответил, второй
-// раз не запускается.
+// раз не запускается; второй сбор ждёт и опоздавших к первому: иначе их
+// строки появились бы в открытом окне только через секунду.
 func (s *sources) collect(wait time.Duration) map[int][]entry {
 	s.mu.Lock()
 	s.turn++
-	done := make(chan struct{}, len(s.cols))
-	n := 0
+	var started []chan struct{}
 	for i, c := range s.cols {
+		if s.turn == 2 && s.busy[i] != nil {
+			started = append(started, s.busy[i])
+		}
 		if !s.due(i) {
 			continue
 		}
-		s.busy[i], s.last[i] = true, s.turn
-		n++
+		done := make(chan struct{})
+		s.busy[i], s.last[i] = done, s.turn
+		started = append(started, done)
 		go func() {
 			var out []entry
 			if c.rows != nil {
@@ -109,21 +113,21 @@ func (s *sources) collect(wait time.Duration) map[int][]entry {
 				out = entries(c.key, c.fn())
 			}
 			s.mu.Lock()
-			s.busy[i], s.ready[i] = false, out
+			s.busy[i], s.ready[i] = nil, out
 			s.mu.Unlock()
-			done <- struct{}{}
+			close(done)
 		}()
 	}
 	s.mu.Unlock()
 
 	late := time.After(wait)
-	for ; n > 0; n-- {
+waiting:
+	for _, done := range started {
 		select {
 		case <-done:
-			continue
 		case <-late:
+			break waiting
 		}
-		break
 	}
 
 	s.mu.Lock()
