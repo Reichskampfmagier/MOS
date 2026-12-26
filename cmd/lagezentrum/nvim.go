@@ -125,6 +125,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(initLua, nil, real, AutosaveDelay.Milliseconds()) }, // isolate.go
 			func() error { return v.ExecLua(modeLua+marksLua+quitLua+wordLua, nil) },
 			func() error { return v.ExecLua(textLua, nil) },
+			func() error { return v.ExecLua(berichtLua, nil) },
 			func() error { return v.ExecLua(formatLua, nil) },
 			func() error { return v.ExecLua(linksLua, nil) },
 			func() error { return v.ExecLua(topcutLua, nil) },
@@ -196,6 +197,9 @@ func (e *editor) notify(args ...any) {
 	}
 	if len(args) == 4 && args[0] == "topcut" {
 		e.cuts = append(e.cuts, []any{topcutEvent, args[1:]})
+	}
+	if len(args) == 3 && args[0] == "block" {
+		e.cuts = append(e.cuts, []any{blockEvent, args[1:]})
 	}
 	if len(args) == 2 && args[0] == "split" {
 		b, _ := args[1].(bool)

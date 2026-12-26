@@ -80,6 +80,9 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 		"LagezentrumMark":     fg(st.Palette.Active),
 		"LagezentrumFragment": {"bg": hex(page.Tint[theme.Active]), "fg": hex(g[3])},
 
+		// Граница блока журнала (bericht.go).
+		"LagezentrumBlock": {"sp": fmt.Sprintf("#%06x", blockMark)},
+
 		// Пустые строки под крупным заголовком (heads.go).
 		"LagezentrumHeadPad": {"sp": fmt.Sprintf("#%06x", headPad)},
 	}

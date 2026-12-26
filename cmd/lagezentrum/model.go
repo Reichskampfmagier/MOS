@@ -126,12 +126,16 @@ func (m model) layout() layout {
 		l = l.withSide(m.set.SideW, m.focus == focusSide && !m.help)
 	}
 	if !m.split || l.small {
+		if !l.small && isBericht(m.file) {
+			l = l.stamped()
+		}
 		return l
 	}
+	stamped := [2]bool{isBericht(m.halfFile(0)), isBericht(m.halfFile(1))}
 	if m.scr == nil {
-		return l.halves(0)
+		return l.halves(0, stamped)
 	}
-	l = l.halves(m.scr.w)
+	l = l.halves(m.scr.w, stamped)
 	return l.on(btoi(m.scr.col >= l.panes[1].grid)) // где курсор
 }
 
@@ -583,6 +587,9 @@ func (m model) hints() []theme.KeyHint {
 		h = append(h, graphHints()...)
 	}
 	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
+		if isBericht(m.file) {
+			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"})
+		}
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})
 	}

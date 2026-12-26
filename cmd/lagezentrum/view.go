@@ -318,11 +318,17 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			p := l.on(k)
 			text := m.scr.part(p).rows(p.textW, l.h, page)
 			m.drawHeads(p, text) // крупные заголовки (heads.go)
-			left := pageSide(p.textX-x, true, page)
+			blocks := m.scr.blocks(p, !l.two || p.textX == l.textX)
+			drawBlocks(st, p, text, blocks) // журнал (bericht.go)
+			before, n := "", p.textX-x
 			if k == 1 {
-				left = pageSide(l.sep-x, false, page) + joint(st, "│") + pageSide(p.textX-l.sep-1, true, page)
+				before, n = pageSide(l.sep-x, false, page)+joint(st, "│"), p.textX-l.sep-1
 			}
+			left := before + pageSide(n, true, page)
 			for i := range rows {
+				if blocks != nil {
+					left = before + stampSide(st, n, blocks[i])
+				}
 				rows[i] += left + text[i]
 			}
 			x = p.textX + p.textW

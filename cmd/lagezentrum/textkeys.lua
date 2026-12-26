@@ -95,12 +95,17 @@ local shift = false
 api.nvim_create_autocmd('ModeChanged', {pattern = '[vVsS\22\19]*:[^vVsS\22\19]*', callback = function() shift = false end})
 local function visual() return fn.mode():match('^[vVsS\22\19]') ~= nil end
 
-function _G.lagezentrum_move(name)
+-- run — движение name; в журнале — мимо границ блоков (bericht.lua).
+local function run(name)
 	moves[name]()
+	lagezentrum_settle(name)
+end
+function _G.lagezentrum_move(name)
+	run(name)
 end
 function _G.lagezentrum_shift(name)
 	shift = true
-	moves[name]()
+	run(name)
 end
 local function ordered()
 	local a, b = fn.getpos('v'), fn.getpos('.')
@@ -114,7 +119,7 @@ function _G.lagezentrum_collapse(name)
 	local back = name == 'left' or name == 'up' or name == 'home' or name == 'wordleft' or name == 'top' or name == 'pageup'
 	local to = back and a or b
 	go(to[2], to[3] - 1)
-	if name ~= 'left' and name ~= 'right' then moves[name]() end
+	if name ~= 'left' and name ~= 'right' then run(name) end
 end
 local keys = {
 	Left = 'left', Right = 'right', Up = 'up', Down = 'down', Home = 'home', End = 'end',
@@ -139,7 +144,7 @@ end
 -- Стрелка без Shift в выделении. write: снимает его. read: выделяли через
 -- v — меняет его, как в Neovim.
 function _G.lagezentrum_visual(name)
-	if not shift then return moves[name]() end
+	if not shift then return run(name) end
 	lagezentrum_collapse(name)
 	api.nvim_feedkeys(api.nvim_replace_termcodes('<Esc>', true, true, true), 'ni', false)
 end
@@ -166,7 +171,7 @@ map('i', '<C-a>', "<Cmd>lua lagezentrum_move('top')<CR><C-o>gh<Cmd>lua lagezentr
 map('n', '<C-a>', "<Cmd>lua lagezentrum_move('top')<CR>v<Cmd>lua lagezentrum_shift('bottom')<CR>")
 map({'x', 's'}, '<C-a>', "<Cmd>lua lagezentrum_all()<CR>")
 function _G.lagezentrum_all()
-	moves.top()
+	run('top')
 	normal('o')
 	lagezentrum_shift('bottom')
 end
@@ -236,6 +241,7 @@ function _G.lagezentrum_undo(cmd)
 	while x > p and y > p and a:byte(x) == b:byte(y) do x, y = x - 1, y - 1 end
 	while y < #b and b:byte(y + 1) >= 0x80 and b:byte(y + 1) < 0xC0 do y = y + 1 end -- не посреди буквы
 	go(j, y)
+	lagezentrum_settle()
 end
 for key, cmd in pairs({['<C-z>'] = 'undo', ['<C-S-Z>'] = 'redo'}) do
 	local call = ("<Cmd>lua lagezentrum_undo('%s')<CR>"):format(cmd)

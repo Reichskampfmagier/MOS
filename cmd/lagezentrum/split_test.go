@@ -321,7 +321,7 @@ func TestSplitWidths(t *testing.T) {
 			if l.small {
 				continue
 			}
-			l = l.halves(0)
+			l = l.halves(0, [2]bool{})
 			a, b := l.panes[0], l.panes[1]
 			gaps := []int{a.x - l.editX, l.sep - a.x - a.w, b.x - l.sep - 1, l.editX + l.editW - b.x - b.w}
 			if a.w != b.w || a.w > TextWMax || a.w < 1 || slices.Min(gaps) < PaneGap || slices.Max(gaps)-slices.Min(gaps) > 2 {

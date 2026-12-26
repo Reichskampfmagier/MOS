@@ -145,8 +145,14 @@ const PaneGap = 2
 // halves — l с двумя колонками одной ширины: мало места — уже обе, много —
 // лишнее поровну по обе стороны каждой, между ними — линия. gridW — какая сетка у Neovim
 // сейчас (0 — уже нужная): окна в ней делят её пополам, между ними столбец.
-func (l layout) halves(gridW int) layout {
-	w := max(min((l.editW-4*PaneGap-1)/2, TextWMax), 1)
+//
+// stamped — в какой из них журнал: слева от него — место под время (bericht.go).
+func (l layout) halves(gridW int, stamped [2]bool) layout {
+	w := min((l.editW-4*PaneGap-1)/2, TextWMax)
+	if stamped[0] || stamped[1] {
+		w = min(w, (l.editW-1)/2-stampLeadTight-PaneGap)
+	}
+	w = max(w, 1)
 	gap := (l.editW - 2*w - 1) / 4
 	l.gridW, l.two = 2*w+1, true
 	now := w
@@ -158,6 +164,11 @@ func (l layout) halves(gridW int) layout {
 		{l.editX + l.editW - gap - w, min(w, now), now + 1},
 	}
 	l.sep = l.editX + l.editW/2
+	for k, from := range [2]int{l.editX, l.sep + 1} {
+		if stamped[k] {
+			l.panes[k].x = max(l.panes[k].x, min(from+stampLead, from+(l.editW-1)/2-PaneGap-w))
+		}
+	}
 	return l.on(0)
 }
 

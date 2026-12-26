@@ -28,6 +28,12 @@ type live struct {
 // Всё, что Neovim мог бы записать (XDG_*), — во временные папки.
 func newLive(t *testing.T, text string, w, h int) *live {
 	t.Helper()
+	return newLiveFile(t, "n.md", text, w, h)
+}
+
+// newLiveFile — то же с файлом name.
+func newLiveFile(t *testing.T, name, text string, w, h int) *live {
+	t.Helper()
 	if _, err := exec.LookPath("nvim"); err != nil {
 		t.Skip("nvim не установлен")
 	}
@@ -39,7 +45,7 @@ func newLive(t *testing.T, text string, w, h int) *live {
 		t.Setenv(k, filepath.Join(tmp, k))
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "n.md"), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lv := &live{t: t, msgs: make(chan tea.Msg, 4096)}
@@ -51,10 +57,10 @@ func newLive(t *testing.T, text string, w, h int) *live {
 		}
 	})
 	lv.m = sized(settings{}, w, h)
-	lv.m.ed, lv.m.base, lv.m.file, lv.m.cwd = e, dir, "n.md", t.TempDir()
+	lv.m.ed, lv.m.base, lv.m.file, lv.m.cwd = e, dir, name, t.TempDir()
 	lv.m.out = &sender{send: e.send}
 	l := lv.m.layout()
-	lv.update(e.start(lv.m.cwd, dir, filepath.Join(dir, "n.md"), l.textW, l.h)())
+	lv.update(e.start(lv.m.cwd, dir, filepath.Join(dir, name), l.textW, l.h)())
 	return lv
 }
 

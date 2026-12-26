@@ -245,11 +245,11 @@ func eachFile(files []string, do func(p string)) {
 	wg.Wait()
 }
 
-// notes — все заметки: ссылки бывают только в них.
+// notes — все заметки и журналы: ссылки бывают только в них.
 func (f *baseFiles) notes() []string {
 	var out []string
 	for _, x := range f.all {
-		if strings.HasSuffix(strings.ToLower(x.path), ".md") {
+		if strings.HasSuffix(strings.ToLower(x.path), ".md") || isBericht(x.path) {
 			out = append(out, x.path)
 		}
 	}

@@ -153,7 +153,9 @@ local function scan(buf, top, bot, rough)
 	for _, tree in pairs(trees(buf, rough)) do
 		for id, node in blocks:iter_captures(tree:root(), buf, top, bot) do
 			local sr, sc, er, ec = node:range()
-			if blocks.captures[id] == 'heading' then
+			if lagezentrum_block_at(buf, sr) then
+				-- граница блока журнала (bericht.lua) — не текст
+			elseif blocks.captures[id] == 'heading' then
 				-- Дерево бывает прежним (trees): верить самой строке.
 				local l = api.nvim_buf_get_lines(buf, sr, sr + 1, false)[1] or ''
 				local _, ms = node:child(0):range()

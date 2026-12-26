@@ -48,7 +48,8 @@ type screen struct {
 	attrs      map[int]hlAttr
 	fg, bg, sp int // обычные цвета (default_colors_set); -1 — цвета терминала
 
-	row, col int // курсор
+	row, col int            // курсор
+	tops     map[int]string // время блока журнала у верхнего края окна, по его столбцу (bericht.go)
 	busy     bool
 
 	cursorStyled bool       // Neovim задаёт вид курсора (mode_info_set)
@@ -65,7 +66,7 @@ type screen struct {
 }
 
 func newScreen() *screen {
-	return &screen{attrs: map[int]hlAttr{}, fg: noColor, bg: noColor, sp: noColor}
+	return &screen{attrs: map[int]hlAttr{}, tops: map[int]string{}, fg: noColor, bg: noColor, sp: noColor}
 }
 
 // apply — применить пачку событий redraw: каждое — имя и наборы
@@ -151,6 +152,11 @@ func (s *screen) event(name string, args []any) error {
 		if !strings.HasPrefix(s.mode, "visual") {
 			s.selecting = false
 		}
+	case blockEvent: // col, stamp
+		if len(args) < 2 {
+			return errArgs
+		}
+		s.setTop(toInt(args[0]), args[1])
 	case topcutEvent: // row, col, cells
 		if len(args) < 3 {
 			return errArgs

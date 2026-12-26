@@ -3,6 +3,7 @@
 -- загружаются, вместо них — этот файл. Аргументы — папка базы (полный
 -- путь без ссылок, с «/» в конце) и пауза автосохранения в миллисекундах.
 local base, autosave = ...
+function _G.lagezentrum_line() return vim.fn.line('.') end -- у журнала — свой счёт (bericht.lua)
 local lz = base .. '.lagezentrum/nvim/'
 local o = vim.o
 
@@ -68,7 +69,7 @@ vim.g.editorconfig = false
 -- О движении курсора Neovim сообщает сам: строка и столбец в знаках (не
 -- в байтах).
 local function cursor()
-	vim.rpcnotify(0, 'lagezentrum', 'cursor', vim.fn.line('.'), vim.fn.charcol('.'))
+	vim.rpcnotify(0, 'lagezentrum', 'cursor', lagezentrum_line(), vim.fn.charcol('.'))
 end
 vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callback = cursor})
 -- Какой файл сейчас открыт: полный путь, '' — без файла. Открыли
