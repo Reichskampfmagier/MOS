@@ -82,10 +82,10 @@ func TestTableUnit(t *testing.T) {
 	m = tkeys(t, row(t, m, "c:оценка"), "right")
 	m = tkeys(t, row(t, m, "u:оценка"), "enter 'kg enter")
 	rows := tableText(m)
-	if disk(t, m).UnitOf("оценка") != "kg" || !strings.Contains(rows[1], "оценка kg │") || strings.Count(strings.Join(rows, "\n"), "kg") != 1 {
+	if disk(t, m).UnitOf("оценка") != "kg" || !strings.Contains(rows[tableHead-2], "оценка kg │") || strings.Count(strings.Join(rows, "\n"), "kg") != 1 {
 		t.Fatal(strings.Join(rows, "\n"))
 	}
-	if s := m.tableRows(m.st, m.layout())[1]; !strings.Contains(s, m.st.Header.Foreground(m.st.Dim.GetForeground()).Render("kg")) {
+	if s := m.tableRows(m.st, m.layout())[tableHead-2]; !strings.Contains(s, m.st.Header.Foreground(m.st.Dim.GetForeground()).Render("kg")) {
 		t.Fatalf("единица не тусклая: %q", s)
 	}
 	m = tkeys(t, m, "enter ctrl+backspace enter")

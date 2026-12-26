@@ -16,7 +16,7 @@ import (
 // что показано и сколько строк остаётся после каждого условия:
 //
 //	─ 1 Книги ─────────────── all  reading  finished ─
-//	 Книги 40 › status is reading 3
+//	 from Книги 40 › status is reading 3
 //
 // Порядок видов — как в файле базы. Не влезают — видны те, что вокруг открытого.
 
@@ -128,11 +128,12 @@ func (t *table) queryLine(st theme.Styles, w int) string {
 	for _, s := range t.db.Sources {
 		from = append(from, safeName(s.Folder))
 	}
+	head := "from " + strings.Join(from, ", ")
 	if len(from) == 0 {
-		from = []string{"records"}
+		head = "records"
 	}
 	step := func(i int, s string) string { return st.Dim.Render(s+" ") + st.Row.Render(fmt.Sprint(t.left[i])) }
-	parts := []string{step(0, strings.Join(from, ", "))}
+	parts := []string{step(0, head)}
 	for i, r := range t.db.Steps(t.view) {
 		s := ""
 		if r.Group != "" {

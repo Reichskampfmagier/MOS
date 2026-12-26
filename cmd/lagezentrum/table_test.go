@@ -75,7 +75,8 @@ func TestTableView(t *testing.T) {
 	m := tableModel(t, 130, 14)
 	got := strings.TrimRight(strings.Join(tableText(m), "\n"), "\n")
 	want := strings.TrimPrefix(`
- Книги 4
+ from Книги 4
+───────────────┬──────────┬────────────┬──────────┬─────────────┬───────────────────┬────────────
  name       ⇑⇓ │ автор    │  оценка ⇑⇓ │ куплено  │ прочитано   │ жанр              │ folder
 ───────────────┼──────────┼────────────┼──────────┼─────────────┼───────────────────┼────────────
  ▯  Дюна       │ Герберт  │        9.5 │ ●        │ 24-12-1990  │ роман, фантастика │ Книги
@@ -86,8 +87,10 @@ func TestTableView(t *testing.T) {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
 	}
 	frame := strings.Split(ansi.Strip(m.render()), "\n")
-	if !strings.Contains(frame[3], "├───") || !strings.HasSuffix(frame[3], "┤") {
-		t.Errorf("линия не входит в рамку: %q", frame[3])
+	for _, i := range []int{2, 4} {
+		if !strings.Contains(frame[i], "├───") || !strings.HasSuffix(frame[i], "┤") {
+			t.Errorf("линия не входит в рамку: %q", frame[i])
+		}
 	}
 	if !strings.HasSuffix(frame[0], "── reading ─┐") {
 		t.Errorf("вида нет в верхней линии: %q", frame[0])
@@ -185,7 +188,7 @@ func TestTableKeys(t *testing.T) {
 	if m.shownTable().head {
 		t.Fatal("строка запроса выбралась")
 	}
-	m = drive(t, m, tea.MouseClickMsg{X: x + 18, Y: 2, Button: tea.MouseLeft}) // заголовок — выбран
+	m = drive(t, m, tea.MouseClickMsg{X: x + 18, Y: tableHead - 1, Button: tea.MouseLeft}) // заголовок — выбран
 	if at(0, 1); !m.shownTable().head || !slices.Equal(m.shownTable().db.Views[0].Sort, was) {
 		t.Fatal("щелчок по заголовку")
 	}

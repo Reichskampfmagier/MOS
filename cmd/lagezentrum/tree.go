@@ -590,6 +590,8 @@ func (m model) treeAt(x, y int) (i int, ok bool) {
 
 // treeClick — клик по дереву: выбрать строку, второй клик по ней —
 // открыть (как Enter): с Alt — в новой вкладке, с Ctrl — рядом с открытым.
+// Папка раскрывается и сворачивается с первого — когда кнопку отпустили: её
+// могли и потащить (treeDrop). Второй клик подряд ей ничего не делает.
 func (m model) treeClick(i int, mod tea.KeyMod) (model, tea.Cmd) {
 	t := &m.tree
 	if t.field != nil || t.create || t.confirm != "" { // клик снимает поле, меню и вопрос
@@ -598,9 +600,13 @@ func (m model) treeClick(i int, mod tea.KeyMod) (model, tea.Cmd) {
 	}
 	now := time.Now()
 	p := t.rows[i].path
-	t.press, t.drag = p, false
+	t.press, t.drag, t.drop = p, false, i
 	if t.crow == p && now.Sub(t.click) <= DoubleClick {
 		t.click = time.Time{} // третий клик — снова первый
+		if t.rows[i].e.dir {
+			t.press = ""
+			return m, nil
+		}
 		how := inTab
 		switch {
 		case mod.Contains(tea.ModCtrl):
@@ -843,7 +849,11 @@ func (m model) treeDrop(alt bool) (model, tea.Cmd) {
 	t := &m.tree
 	from, drag, drop := t.dragged(), t.drag, t.drop
 	home := drop >= 0 && drop < len(t.rows) && t.isDragged(t.rows[drop].path)
+	i := slices.IndexFunc(t.rows, func(r treeRow) bool { return r.path == t.press })
 	t.press, t.drag = "", false
+	if !drag && drop != -2 && i >= 0 && t.rows[i].e.dir {
+		return m.treeEnter(i, inTab) // клик по папке
+	}
 	if !drag || drop == -2 || home {
 		return m, nil // вне дерева или вернули на место
 	}

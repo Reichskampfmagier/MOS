@@ -68,11 +68,11 @@ func TestTableQuery(t *testing.T) {
 			t.Fatalf("%q, нужно %q", got, want)
 		}
 	}
-	query(" Книги 3")
+	query(" from Книги 3")
 	m = tkeys(t, m, "ctrl+right") // недописанного условия нет
-	query(" Книги 3 › автор filled 2 › any of (2) 1")
+	query(" from Книги 3 › автор filled 2 › any of (2) 1")
 	tb := m.shownTable()
-	for w, want := range map[int]string{32: " Книги 3 › … › any of (2) 1", 14: " Книги… (2) 1"} {
+	for w, want := range map[int]string{37: " from Книги 3 › … › any of (2) 1", 14: " from … (2) 1"} {
 		if got := ansi.Strip(tb.queryLine(m.st, w)); got != want {
 			t.Fatalf("%d: %q", w, got)
 		}
@@ -201,7 +201,7 @@ func TestTableHead(t *testing.T) {
 	// Раскрытое человеком остаётся раскрытым.
 	m.shownTable().side.open["c:оценка"] = true
 	m = tkeys(t, m, "up esc")
-	if tb := m.shownTable(); tb.head || !tb.picked || !slices.Equal(open(), []string{"оценка"}) {
+	if tb := m.shownTable(); tb.head || tb.picked || !slices.Equal(open(), []string{"оценка"}) {
 		t.Fatal(tb.head, tb.picked, open())
 	}
 	// Щелчок по заголовку; потом нажали в меню — выделения нет, а столбец раскрыт.

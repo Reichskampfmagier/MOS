@@ -125,7 +125,7 @@ func TestSideView(t *testing.T) {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
 	}
 	f := strings.Split(ansi.Strip(m.render()), "\n")
-	if !strings.HasSuffix(f[0], "┐") || !strings.Contains(f[0], " table ") || strings.Count(f[3], "┤") != 1 {
+	if !strings.HasSuffix(f[0], "┐") || !strings.Contains(f[0], " table ") || strings.Count(f[4], "┤") != 1 {
 		t.Fatal(strings.Join(f, "\n"))
 	}
 	m = tkeys(t, m, "esc")

@@ -245,7 +245,7 @@ func TestTableTab(t *testing.T) {
 }
 
 func TestTableNewRow(t *testing.T) {
-	m := shelf(t, 130, 10)
+	m := shelf(t, 130, 11)
 	m = tkeys(t, m, "ctrl+a")
 	if s := strings.Join(tableText(m), "\n"); !strings.Contains(s, "▏") {
 		t.Fatalf("поля не видно:\n%s", s)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -96,9 +97,9 @@ func (m model) frame(st theme.Styles, l layout) string {
 			bottom = lineJoint(st, bottom, "┴", l.sep-1)
 		}
 	}
-	rule := -1 // линия под заголовком таблицы входит в рамку, а линии столбцов — в неё и в нижнюю
+	rules := []int{} // линии над заголовком таблицы и под ним входят в рамку, а линии столбцов — в них и в нижнюю
 	if t := m.drawnTable(); t != nil {
-		rule = tableHead - 1
+		rules = []int{tableHead - 3, tableHead - 1}
 		at := t.seps(l.editW)
 		for i := range at {
 			at[i].x += l.editX - 1
@@ -133,7 +134,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 	}
 	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")
 	bar := func(i int, s, cross string, lit bool) string {
-		if i == rule {
+		if slices.Contains(rules, i) {
 			return m.barJoint(st, cross, lit)
 		}
 		return s

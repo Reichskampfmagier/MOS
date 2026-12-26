@@ -12,7 +12,7 @@ import (
 	"magicos/internal/theme"
 )
 
-// Вид таблицы: строка запроса (viewtabs.go), заголовок, линия, строки, под ними
+// Вид таблицы: строка запроса (viewtabs.go), заголовок между линиями, строки, под ними
 // «+ add». Между столбцами и строками — линии тусклее рамки. Линия под строкой —
 // подчёркивание: места она не занимает. Под иконкой её нет: картинка kitty
 // занимает там и цвет линии. Имя файла ярче остального, имя записи — нет. Ячейка под курсором — чёрным по белому.
@@ -78,7 +78,8 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 		return center(st.Error.Render(ansi.Truncate(theme.GlyphError+" "+t.err, w-2, "…")))
 	}
 	spans := t.spans(w)
-	rows := []string{t.queryLine(st, w), m.tableHeader(st, t, spans, w), m.tableCross(st, st.FrameLine(w), "┼", t.seps(w))}
+	line := func(j string) string { return m.tableCross(st, st.FrameLine(w), j, t.seps(w)) }
+	rows := []string{t.queryLine(st, w), line("┬"), m.tableHeader(st, t, spans, w), line("┼")}
 	low := min(tableHead+t.body(l.h), l.h) // ниже — итоги
 	// Строка видна и пока фокус в панели, где о ней экран row.
 	on := t.picked && !t.head && (m.focus == focusEditor || m.focus == focusSide && l.open && t.side.row)
@@ -124,8 +125,8 @@ func (t *table) lit(a, b int) bool {
 	return t.drag-1 == a || p > 0 && (p == a || p == b)
 }
 
-// tableJoints — стыки линий между столбцами с линиями рамки: сверху, под
-// заголовком, снизу.
+// tableJoints — стыки линий между столбцами с линиями рамки: над
+// заголовком, под ним, снизу.
 var tableJoints = []string{"┬", "┼", "┴"}
 
 // jointKey — ключ картинки стыка: размер клетки и цвет; lit — линия столбца яркая.

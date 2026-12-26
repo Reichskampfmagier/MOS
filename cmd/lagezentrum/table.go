@@ -71,7 +71,7 @@ type table struct {
 const (
 	TableNameMax = 40
 	TableColMax  = 30
-	tableHead    = 3 // строк над записями: запрос, заголовок и линия
+	tableHead    = 4 // строк над записями: запрос, линия, заголовок и линия
 )
 
 // isTable — файл p показывается таблицей.
@@ -490,10 +490,13 @@ func (m model) headerKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cm
 		t.pickHead(0)
 	case "end":
 		t.pickHead(len(t.fields))
-	case "down", "esc", "backspace", "ctrl+down", "pgdown", "shift+down":
-		if m.help && (k == "esc" || k == "backspace") { // Esc сначала закрывает подсказки
+	case "esc", "backspace":
+		if m.help { // Esc сначала закрывает подсказки
 			return m, nil, false
 		}
+		m.err = ""
+		t.unpick()
+	case "down", "ctrl+down", "pgdown", "shift+down":
 		m.err = ""
 		if len(t.rows) == 0 {
 			t.unpick()
@@ -708,7 +711,7 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 		}
 		return h, false
 	case t != nil && t.err == "" && t.head:
-		return []theme.KeyHint{{Key: "←→", Do: "columns"}, {Key: "↓", Do: "rows"}, {Key: "ctrl+←→", Do: "view"}}, false
+		return []theme.KeyHint{{Key: "←→", Do: "columns"}, {Key: "↓", Do: "rows"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 	case !m.set.Write || t == nil || t.err != "":
 		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 	}

@@ -201,25 +201,39 @@ func TestTreeScroll(t *testing.T) {
 	}
 }
 
-// Мышь: клик выбирает строку, двойной клик раскрывает папку; клик по
-// дереву переводит туда фокус.
+// Мышь: клик раскрывает и сворачивает папку, когда кнопку отпустили; второй сразу
+// за ним ничего не меняет; клик по дереву переводит туда фокус.
 func TestTreeMouse(t *testing.T) {
 	m := treeModel(t, treeBase(t))
 	m.focus = focusEditor
 	click := tea.MouseClickMsg{X: 3, Y: 2, Button: tea.MouseLeft} // вторая строка — ссылка/
 	m = drive(t, m, click)
 	if m.focus != focusTree || m.tree.cur != "ссылка" || m.tree.open["ссылка"] {
-		t.Fatalf("клик: фокус %v, курсор %q", m.focus, m.tree.cur)
+		t.Fatalf("нажата: фокус %v, курсор %q", m.focus, m.tree.cur)
 	}
 	m = drive(t, m, tea.MouseReleaseMsg(click))
-	m = drive(t, m, click)
 	if !m.tree.open["ссылка"] || !slices.Contains(treeText(m), "     внутри") {
-		t.Fatalf("двойной клик не раскрыл:\n%q", treeText(m))
+		t.Fatalf("клик не раскрыл:\n%q", treeText(m))
 	}
-	m.tree.click = time.Now().Add(-time.Second) // долго — не двойной
 	m = drive(t, m, click)
+	m = drive(t, m, tea.MouseReleaseMsg(click))
 	if !m.tree.open["ссылка"] {
-		t.Fatal("медленный клик свернул")
+		t.Fatal("двойной клик свернул")
+	}
+	m.tree.click = time.Now().Add(-time.Second)
+	m = drive(t, m, click)
+	m = drive(t, m, tea.MouseReleaseMsg(click))
+	if m.tree.open["ссылка"] {
+		t.Fatal("клик не свернул")
+	}
+	// Папку потащили и вернули — это не клик.
+	m.tree.click = time.Time{}
+	m = drive(t, m, click)
+	m = drive(t, m, tea.MouseMotionMsg{X: 3, Y: 3, Button: tea.MouseLeft})
+	m = drive(t, m, tea.MouseMotionMsg{X: 3, Y: 2, Button: tea.MouseLeft})
+	m = drive(t, m, tea.MouseReleaseMsg(click))
+	if m.tree.open["ссылка"] {
+		t.Fatal("перетаскивание раскрыло")
 	}
 }
 
