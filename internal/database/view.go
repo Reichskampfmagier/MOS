@@ -3,6 +3,7 @@ package database
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -16,6 +17,8 @@ type View struct {
 
 	NameWidth int  `json:"nameWidth,omitempty"` // ширина столбца с именем; 0 — по содержимому
 	Free      Free `json:"free,omitzero"`
+
+	Totals map[string]Total `json:"totals,omitempty"` // итог под столбцом (total.go)
 }
 
 // Free — кому в виде достаётся свободное место: никто не назван — поровну всем
@@ -47,6 +50,7 @@ var fileFields = []string{FileFolder, FileCreated, FileChanged}
 
 func (v View) clone() View {
 	v.Fields, v.Sort, v.Filter = slices.Clone(v.Fields), slices.Clone(v.Sort), cloneRules(v.Filter)
+	v.Totals = maps.Clone(v.Totals)
 	return v
 }
 
@@ -84,6 +88,11 @@ func (db Database) checkViews() error {
 		}
 		if f := v.Free; f.Last && f.Field != "" || f.Field != "" && !db.known(f.Field) {
 			return fmt.Errorf("view %q: bad free space", v.Name)
+		}
+		for f, x := range v.Totals {
+			if !db.known(f) || !x.known() {
+				return fmt.Errorf("view %q: bad total %q of %q", v.Name, x, f)
+			}
 		}
 		clear(seen)
 		for _, l := range v.Sort {

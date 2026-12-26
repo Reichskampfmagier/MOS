@@ -85,6 +85,7 @@ func TestSideView(t *testing.T) {
      1 name             a → z
      + add
  ▸ columns             8 / 10
+ ▸ totals                none
  ▸ source               Книги`, "\n")
 	if got := menuText(m); got != want {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)
@@ -101,6 +102,7 @@ func TestSideView(t *testing.T) {
    ▸ ● автор
    ▾ ● оценка
        kind            number
+       unit              none
        width             auto
    ▸ ● куплено
    ▸ ● прочитано
@@ -117,6 +119,7 @@ func TestSideView(t *testing.T) {
        + option
      + add
      free space           all
+ ▸ totals                none
  ▸ source               Книги`, "\n")
 	if got := menuText(m); got != want {
 		t.Fatalf("\n%s\nнужно\n%s", got, want)

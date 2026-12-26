@@ -104,7 +104,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 			at[i].x += l.editX - 1
 		}
 		if m.scr == nil || !m.scr.cmdLineOn() {
-			if t.lines()-t.top >= t.body(l.h) { // строки доходят до низа
+			if t.foot || t.lines()-t.top >= t.body(l.h) { // строки доходят до низа
 				bottom = m.tableCross(st, bottom, "┴", at)
 			}
 		}

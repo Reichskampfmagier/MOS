@@ -33,8 +33,10 @@ type table struct {
 	fields []database.Field
 	kinds  []database.Kind
 	rows   []database.Row
-	left   []int // сколько строк без фильтра и после каждого условия (database.Rows)
-	widths []int // по содержимому, без полей
+	left   []int        // сколько строк без фильтра и после каждого условия (database.Rows)
+	widths []int        // по содержимому, без полей
+	totals []tableTotal // итог под каждым столбцом
+	foot   bool         // строка итогов есть
 
 	head     bool   // курсор — на заголовке столбца col, а не в строках
 	plus     bool   // под строками — «+ add»
@@ -98,7 +100,7 @@ func (m model) shownTable() *table { return m.tables[m.table()] }
 
 func (t *table) fail(err error) {
 	t.ready, t.err, t.text, t.dirty = true, safeName(err.Error()), "", false
-	t.rows, t.left, t.fields, t.widths = nil, nil, nil, nil
+	t.rows, t.left, t.fields, t.widths, t.totals, t.foot = nil, nil, nil, nil, nil, false
 	t.field, t.ask, t.drag, t.pull, t.froze, t.head = nil, "", 0, nil, nil, false
 	t.side.close()
 }
@@ -121,7 +123,7 @@ func (t *table) build() {
 		if !f.Hidden {
 			t.fields = append(t.fields, f)
 			t.kinds = append(t.kinds, t.db.KindOf(f.Name))
-			t.widths = append(t.widths, ansi.StringWidth(fieldTitle(f.Name)))
+			t.widths = append(t.widths, ansi.StringWidth(t.heading(f.Name)))
 		}
 	}
 	if c := t.column(col); c > 0 {
@@ -139,6 +141,7 @@ func (t *table) build() {
 			t.widths[i+1] = max(t.widths[i+1], ansi.StringWidth(s))
 		}
 	}
+	t.countTotals()
 	t.widths[0] = min(t.widths[0], TableNameMax)
 	if w := t.db.Views[t.view].NameWidth; w > 0 {
 		t.widths[0] = w
@@ -199,8 +202,8 @@ func (t *table) count() int { return len(t.rows) + btoi(t.adding()) }
 // lines — то же вместе с «+ add»: новая запись встаёт на его место.
 func (t *table) lines() int { return len(t.rows) + btoi(t.adding() || t.plus) }
 
-// body — сколько строк базы помещается в таблицу высотой h.
-func (t *table) body(h int) int { return max(h-tableHead, 1) }
+// body — сколько строк базы помещается в таблицу высотой h: внизу бывают итоги.
+func (t *table) body(h int) int { return max(h-tableHead-btoi(t.foot), 1) }
 
 // fieldName — поле столбца col: database.FileName или имя столбца.
 func (t *table) fieldName(col int) string {
@@ -544,7 +547,7 @@ func (m model) tableOpen(t *table) (model, tea.Cmd) {
 // tableAt — ячейка под мышью; ok — мышь над строкой таблицы.
 func (m model) tableAt(x, y int) (row, col int, ok bool) {
 	t, l := m.shownTable(), m.layout()
-	if t == nil || l.small || l.inSide(x) || m.menu || m.help || x < l.editX || x >= l.editX+l.editW || y < 1+tableHead || y > l.h {
+	if t == nil || l.small || l.inSide(x) || m.menu || m.help || x < l.editX || x >= l.editX+l.editW || y < 1+tableHead || y > tableHead+t.body(l.h) {
 		return 0, 0, false
 	}
 	row = t.top + y - 1 - tableHead
@@ -588,7 +591,7 @@ const (
 // только в write: ширина записана в базе.
 func (m model) tableEdge(x, y int) (col, w int, ok bool) {
 	t, l := m.drawnTable(), m.layout()
-	if t == nil || l.inSide(x) || l.small || m.menu || !m.set.Write || y < tableHead-1 || y > l.h || y >= 1+tableHead+max(t.lines()-t.top, 0) {
+	if t == nil || l.inSide(x) || l.small || m.menu || !m.set.Write || y < tableHead-1 || y > l.h || !t.foot && y >= 1+tableHead+max(t.lines()-t.top, 0) {
 		return 0, 0, false
 	}
 	for _, s := range t.spans(l.editW) {

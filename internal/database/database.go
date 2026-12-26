@@ -46,6 +46,7 @@ type Column struct {
 	Name    string   `json:"name"`
 	Kind    Kind     `json:"kind"`
 	Options []string `json:"options,omitempty"` // варианты для Choice и Multi
+	Unit    string   `json:"unit,omitempty"`    // единица для Number: «kg»
 }
 
 // Record — запись внутри базы. ID не меняется никогда: по нему на запись
@@ -109,6 +110,9 @@ func (db Database) check() error {
 		}
 		if !c.Kind.known() {
 			return fmt.Errorf("column %q: unknown kind %q", c.Name, c.Kind)
+		}
+		if err := checkUnit(c.Unit); err != nil {
+			return err
 		}
 		seen[c.Name] = true
 	}
@@ -325,6 +329,11 @@ func (db *Database) renamed(from, to string, notes bool) {
 		if v.Free.Field == from { // столбца нет — снова всем
 			v.Free.Field = to
 		}
+		if x, ok := v.Totals[from]; ok {
+			if delete(v.Totals, from); to != "" {
+				v.Totals[to] = x
+			}
+		}
 		v.Fields = slices.DeleteFunc(v.Fields, func(f Field) bool { return f.Name == "" })
 		v.Sort = slices.DeleteFunc(v.Sort, func(l Level) bool { return l.Field == "" })
 	}
@@ -480,7 +489,7 @@ func (db *Database) RemoveOption(column, option string) error {
 }
 
 // SetKind — другой вид столбца. Записанное не меняется, даже если новому виду
-// не подходит.
+// не подходит; итоги, что не подходят, убираются.
 func (db *Database) SetKind(column string, k Kind) error {
 	i := db.column(column)
 	switch {
@@ -491,6 +500,11 @@ func (db *Database) SetKind(column string, k Kind) error {
 	}
 	db.Columns = slices.Clone(db.Columns)
 	db.Columns[i].Kind = k
+	for j, v := range db.Views {
+		if v.Totals[column] != "" && db.TotalAt(j, column) == "" {
+			_ = db.SetTotal(j, column, "")
+		}
+	}
 	return nil
 }
 

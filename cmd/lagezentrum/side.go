@@ -22,6 +22,8 @@ import (
 //	    1 rating  9 → 1
 //	▾ columns           столбцы базы и сведения о файле
 //	  ▸ ● rating
+//	▾ totals            итоги под столбцами
+//	    rating average
 //
 // Разделы filter и source — siderules.go.
 //
@@ -40,6 +42,7 @@ const (
 	sideViews   = "views"
 	sideSort    = "sort"
 	sideColumns = "columns"
+	sideTotals  = "totals"
 	sideOptions = "options" // варианты столбца — внутри него
 )
 
@@ -112,7 +115,7 @@ func (m model) remember(t *table) tea.Cmd {
 		return nil
 	}
 	s := savedTable{View: t.name}
-	for _, k := range []string{sideViews, sideFilter, sideSort, sideColumns, sideSource} {
+	for _, k := range []string{sideViews, sideFilter, sideSort, sideColumns, sideTotals, sideSource} {
 		if t.side.open[k] {
 			s.Open = append(s.Open, k)
 		}
@@ -141,7 +144,9 @@ const (
 	rowSource   // папка-источник
 	rowNewFiles // где создавать файлы записей
 	rowNewType  // и какие
+	rowUnit     // единица столбца
 	rowFree     // кому свободное место
+	rowTotal    // итог столбца
 	rowAdd      // «+ add»; name — раздел
 	rowItem     // пункт открытого списка
 	rowAsk      // вопрос над ним
@@ -245,6 +250,9 @@ func (t *table) sideRows(write bool) []sideRow {
 		if own {
 			add(sideRow{kind: rowKind, key: "k:" + name, col: name, depth: 2, pad: 7, text: "kind", value: string(kind)})
 		}
+		if own && kind == database.Number {
+			add(sideRow{kind: rowUnit, key: "u:" + name, col: name, depth: 2, pad: 7, text: "unit", value: orNone(t.db.UnitOf(name))})
+		}
 		w := "auto"
 		if width > 0 {
 			w = strconv.Itoa(width)
@@ -268,6 +276,16 @@ func (t *table) sideRows(write bool) []sideRow {
 		}
 		plus(sideColumns, "", 1, 5)
 		add(sideRow{kind: rowFree, key: "free", name: sideColumns, depth: 1, pad: 5, text: "free space", value: freeTitle(v.Free)})
+	}
+	on := 0
+	for i := range t.totals {
+		on += btoi(t.totals[i].name != "")
+	}
+	if section(sideTotals, orNone(strings.TrimPrefix(strconv.Itoa(on), "0"))) {
+		for i := range t.totals {
+			f := t.fieldName(i)
+			add(sideRow{kind: rowTotal, key: "t:" + f, col: f, depth: 1, pad: 5, text: fieldTitle(f), value: orNone(t.totals[i].name)})
+		}
 	}
 	if section(sideSource, t.sourcesTotal()) {
 		t.sourceRows(add, write)
@@ -542,12 +560,50 @@ func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
 		return m.sideKinds(t, r)
 	case rowWidth:
 		return m.sideWidth(t, r)
+	case rowUnit:
+		return m.sideUnit(t, r)
 	case rowFree:
 		return m.sideFree(t, r)
+	case rowTotal:
+		return m.sideTotal(t, r)
 	case rowAdd:
 		return m.sideAdd(t, r)
 	}
 	return m, nil
+}
+
+// sideUnit — единица столбца; пусто — без неё.
+func (m model) sideUnit(t *table, r sideRow) (model, tea.Cmd) {
+	was := t.db.UnitOf(r.col)
+	in := &sideInput{at: r.key, prefix: r.text, typing: true, field: cellField{was: was}, sel: -1}
+	in.done = func(m model, text, _ string) (model, tea.Cmd, bool) {
+		if text == was {
+			return m, nil, true
+		}
+		m, cmd := m.baseDo(t, func(db *database.Database) error { return db.SetUnit(r.col, text) })
+		return m, cmd, true
+	}
+	return m, m.openInput(t, in)
+}
+
+// sideTotal — выбрать итог столбца.
+func (m model) sideTotal(t *table, r sideRow) (model, tea.Cmd) {
+	now := t.db.TotalAt(t.view, r.col)
+	in := &sideInput{at: r.key}
+	for i, x := range append([]database.Total{""}, database.TotalsOf(t.db.KindOf(r.col))...) {
+		if x == now {
+			in.sel = i
+		}
+		in.list = append(in.list, sideItem{name: string(x), label: orNone(string(x)), state: true, on: x == now})
+	}
+	in.done = func(m model, _, pick string) (model, tea.Cmd, bool) {
+		if pick == string(now) {
+			return m, nil, true
+		}
+		m, cmd := m.viewDo(t, func(db *database.Database, i int) error { return db.SetTotal(i, r.col, database.Total(pick)) })
+		return m, cmd, true
+	}
+	return m, m.openInput(t, in)
 }
 
 // sideFree — выбрать, кому свободное место: всем, последнему столбцу или одному из
@@ -624,6 +680,11 @@ func (r sideRow) moves() bool {
 		return r.dot == theme.Active && r.name != database.FileName
 	}
 	return false
+}
+
+// adds — в раздел строки можно добавить. Итоги — у столбцов, что уже есть.
+func (r sideRow) adds() bool {
+	return r.kind != rowTotal && (r.kind != rowSection || r.name != sideTotals)
 }
 
 // sideMove — передвинуть строку среди соседних.
@@ -1019,6 +1080,8 @@ func (m model) sideKinds(t *table, r sideRow) (model, tea.Cmd) {
 func (m model) sideAdd(t *table, r sideRow) (model, tea.Cmd) {
 	where, col := sideColumns, ""
 	switch {
+	case !r.adds():
+		return m, nil
 	case r.kind == rowRule:
 		return m.addRule(t, r.where.group())
 	case r.kind == rowGroup, r.kind == rowAdd && r.name == sideRules:
@@ -1256,12 +1319,14 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		return nil, false
 	}
 	r := rows[s.index(rows)]
-	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowAdd: "add"}[r.kind]
+	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowUnit: "change", rowTotal: "change", rowAdd: "add"}[r.kind]
 	if do != "" && (m.set.Write || r.kind <= rowView || r.kind == rowSource) {
 		h = append(h, theme.KeyHint{Key: "enter", Do: do})
 	}
 	if m.set.Write {
-		h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "add"})
+		if r.adds() {
+			h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "add"})
+		}
 		own := !strings.HasPrefix(r.name, database.FilePrefix)
 		if r.kind == rowView || r.kind == rowColumn && own {
 			h = append(h, theme.KeyHint{Key: "ctrl+n", Do: "rename"})

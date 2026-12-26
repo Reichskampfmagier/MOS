@@ -76,7 +76,8 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 	}
 	spans := t.spans(w)
 	rows := []string{t.queryLine(st, w), m.tableHeader(st, t, spans, w), m.tableCross(st, st.FrameLine(w), "┼", t.seps(w))}
-	for i := t.top; i < t.lines() && len(rows) < l.h; i++ {
+	low := min(tableHead+t.body(l.h), l.h) // ниже — итоги
+	for i := t.top; i < t.lines() && len(rows) < low; i++ {
 		under := len(rows) < l.h-1 // у нижней строки окна линия — сама рамка
 		rows = append(rows, m.tableLine(st, t, spans, w, i, m.focus == focusEditor && t.picked && !t.head && i == t.row, under))
 	}
@@ -90,6 +91,16 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 			word += st.Hint.Render(" · ctrl+a new")
 		}
 		rows = append(rows, word)
+	}
+	if t.foot {
+		from := len(rows)
+		rows = fitRows(rows, w, low)
+		for i := from; i < low; i++ { // линии столбцов — до самых итогов
+			for _, a := range t.seps(w) {
+				rows[i] = ansi.Truncate(rows[i], a.x, "") + tableSep(st, a.lit).Render("│") + ansi.TruncateLeft(rows[i], a.x+1, "")
+			}
+		}
+		rows = append(rows, t.totalLine(st, spans, w))
 	}
 	return m.cellOverlay(st, t, l, fitRows(rows, w, l.h))
 }
@@ -200,9 +211,9 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 			b.WriteString(tableSep(st, t.lit(spans[i-1].col, s.col)).Render("│"))
 			used++
 		}
-		title := nameTitle
+		title, unit := nameTitle, ""
 		if s.col > 0 {
-			title = fieldTitle(t.fields[s.col-1].Name)
+			title, unit = t.heading(t.fieldName(s.col)), safeName(t.db.UnitOf(t.fieldName(s.col)))
 		}
 		on := m.focus == focusEditor && t.picked && t.head && s.col == t.col
 		arrow := ""
@@ -221,13 +232,25 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		if s.col > 0 && s.col == t.pulled() { // его двигают
 			head = st.Selected.Background(st.MarkBg[theme.Inactive])
 		}
+		name := func(cell string) string { // единица — тусклее имени
+			full := strings.TrimRight(cell, " ")
+			at := len(full) - len(unit)
+			if unit == "" || !strings.HasSuffix(full, " "+title) {
+				return head.Render(cell)
+			}
+			dim := head.Foreground(st.Dim.GetForeground())
+			if on {
+				dim = head.Foreground(st.Gray[1])
+			}
+			return head.Render(cell[:at]) + dim.Render(unit) + head.Render(cell[len(full):])
+		}
 		if arrow == "" {
-			b.WriteString(head.Render(t.place(title, s)))
+			b.WriteString(name(t.place(title, s)))
 		} else { // стрелки — у правого края столбца
 			at := s
 			at.w -= sortMarkW + 1
 			cell := t.place(title, at)
-			b.WriteString(head.Render(cell) + arrow + head.Render(" "))
+			b.WriteString(name(cell) + arrow + head.Render(" "))
 		}
 		used += s.w
 	}
@@ -319,6 +342,63 @@ func (m model) tableLine(st theme.Styles, t *table, spans []tableSpan, w, i int,
 		rest = rest.Background(st.Tint[theme.Inactive])
 	}
 	return b.String() + lined(rest).Render(strings.Repeat(" ", max(w-used, 0)))
+}
+
+// heading — заголовок столбца field вместе с единицей.
+func (t *table) heading(field string) string {
+	if u := safeName(t.db.UnitOf(field)); u != "" {
+		return fieldTitle(field) + " " + u
+	}
+	return fieldTitle(field)
+}
+
+// tableTotal — итог под столбцом: какой и сколько; name пусто — его нет.
+type tableTotal struct{ name, value string }
+
+func (x tableTotal) width() int { return ansi.StringWidth(x.name) + 2 + ansi.StringWidth(x.value) }
+
+// countTotals — посчитать итоги вида; столбцы — не уже своих.
+func (t *table) countTotals() {
+	t.totals, t.foot = make([]tableTotal, len(t.widths)), false
+	for i := range t.totals {
+		f := t.fieldName(i)
+		x := t.db.TotalAt(t.view, f)
+		if x == "" {
+			continue
+		}
+		v := t.db.TotalOf(x, f, t.rows)
+		if x == database.Earliest || x == database.Latest {
+			v, _ = dateText(v)
+		}
+		t.totals[i], t.foot = tableTotal{string(x), v}, true
+		t.widths[i] = max(t.widths[i], t.totals[i].width())
+	}
+}
+
+// totalLine — строка итогов: тускло — какой, ярко — сколько. Тесно — остаётся
+// число.
+func (t *table) totalLine(st theme.Styles, spans []tableSpan, w int) string {
+	var b strings.Builder
+	used := 0
+	for j, s := range spans {
+		if j > 0 {
+			b.WriteString(tableSep(st, t.lit(spans[j-1].col, s.col)).Render("│"))
+			used++
+		}
+		x := t.totals[s.col]
+		cell := t.place(x.value, s)
+		if x.name != "" && x.width() <= s.w-2 {
+			cell = t.place(x.name+"  "+x.value, s)
+		}
+		if i := strings.Index(cell, x.name+"  "); x.name != "" && i >= 0 {
+			i += len(x.name)
+			b.WriteString(st.Dim.Render(cell[:i]) + st.Selected.Render(cell[i:]))
+		} else {
+			b.WriteString(st.Selected.Render(cell))
+		}
+		used += s.w
+	}
+	return b.String() + strings.Repeat(" ", max(w-used, 0))
 }
 
 // nameIcon — поле ячейки и иконка перед именем: файл какого вида или запись. on —
