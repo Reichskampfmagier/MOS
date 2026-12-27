@@ -10,6 +10,7 @@ bin/
 /map
 /screenspy
 /cmd/lagezentrum/lagezentrum
+/cmd/map/map
 
 # Go: тесты и профили
 *.test
