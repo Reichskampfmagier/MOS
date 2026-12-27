@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"image"
@@ -75,6 +76,8 @@ func openRegion(path string) (*vecSource, error) {
 	v := &vecSource{pm: pm, path: path, id: id, size: size, f: f}
 	if b, err := pm.meta(); err == nil {
 		var m regionMeta
+		// Файлы, скачанные до смены имени системы: ключи начинались с magicos_.
+		b = bytes.ReplaceAll(b, []byte(`"magicos_`), []byte(`"mos_`))
 		if json.Unmarshal(b, &m) == nil {
 			v.ver = m.Tiles
 			if len(m.Rings) > 0 {

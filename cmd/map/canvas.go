@@ -139,7 +139,8 @@ func canvasExists(name string) bool {
 type geoCollection struct {
 	Type     string       `json:"type"`
 	Features []geoFeature `json:"features"`
-	MOS      *geoMeta     `json:"mos,omitempty"` // своё: группы (в том числе пустые)
+	MOS      *geoMeta     `json:"mos,omitempty"`     // своё: группы (в том числе пустые)
+	Old      *geoMeta     `json:"magicos,omitempty"` // то же в холстах, сохранённых до смены имени системы: только чтение
 }
 
 type geoMeta struct {
@@ -249,6 +250,9 @@ func parseCanvas(name string, b []byte) (*canvas, error) {
 		return nil, errors.New("not GeoJSON")
 	}
 	c := &canvas{name: name}
+	if fc.MOS == nil {
+		fc.MOS = fc.Old
+	}
 	if fc.MOS != nil {
 		c.groups = fc.MOS.Groups
 	}

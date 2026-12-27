@@ -217,3 +217,16 @@ func TestHatch(t *testing.T) {
 		t.Error("no hatch inside")
 	}
 }
+
+// Холсты и области, сохранённые до смены имени системы, читаются как были:
+// группы целы, скачанное не переводится заново.
+func TestOldSystemName(t *testing.T) {
+	c, err := parseCanvas("old", []byte(`{"type":"FeatureCollection","features":[],"magicos":{"groups":["a","b"]}}`))
+	if err != nil || len(c.groups) != 2 {
+		t.Fatalf("groups %v, %v", c, err)
+	}
+	b, err := c.marshal()
+	if err != nil || strings.Contains(string(b), "magicos") || !strings.Contains(string(b), `"mos":{"groups":["a","b"]}`) {
+		t.Errorf("saved as %s, %v", b, err)
+	}
+}
