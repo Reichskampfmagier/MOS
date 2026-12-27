@@ -65,6 +65,9 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		m.format.open = false
 		return m, nil
 	}
+	if m.insert != nil {
+		return m.insertClick(ms), nil // insert.go
+	}
 	if m.stamp != nil {
 		mm, done := m.stampClick(ms) // berichttime.go
 		if done {
@@ -215,6 +218,10 @@ func (m model) toNvimMouse(l layout, button, action string, ms tea.Mouse, row, c
 
 // wheel — колесо над текстом прокручивает его, над деревом — листает дерево.
 func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
+	if m.insert != nil {
+		m.insertWheel(ms) // insert.go
+		return m, nil
+	}
 	if m.inTree(ms.X, ms.Y) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
 			m = m.treeWheel(ms.Button == tea.MouseWheelUp).treeHover(ms.X, ms.Y)
@@ -301,6 +308,10 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if t := m.editing(); t != nil {
 		m.dateHover(t, ms) // datefield.go
 		return m, nil      // набирают в ячейке: фокус за мышью не уходит
+	}
+	if m.insert != nil {
+		m.insertHover(ms) // insert.go
+		return m, nil
 	}
 	if m.stamp != nil {
 		m.stampHover(ms) // berichttime.go

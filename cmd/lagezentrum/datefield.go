@@ -44,6 +44,7 @@ type dateField struct {
 	v     [dateParts]int
 	time  bool // со временем
 	iso   bool // части как в файле: год-месяц-число часы:минуты (berichttime.go)
+	clock bool // видны только часы и минуты (insert.go)
 	state dateState
 	was   database.Day // что стояло; нулевая — ничего или не дата
 	full  bool         // что-то стояло
@@ -101,8 +102,11 @@ func (f *dateField) last() int {
 
 // order — части слева направо.
 func (f *dateField) order() []int {
+	if f.clock {
+		return []int{dateHour, dateMinute}
+	}
 	if f.iso {
-		return []int{dateYear, dateMonth, dateDay, dateHour, dateMinute}
+		return []int{dateYear, dateMonth, dateDay, dateHour, dateMinute}[:f.last()+1]
 	}
 	return []int{dateDay, dateMonth, dateYear, dateHour, dateMinute}[:f.last()+1]
 }
@@ -340,6 +344,9 @@ func (f *dateField) take() {
 
 // width — место под блоки с полями по знаку.
 func (f *dateField) width() int {
+	if f.clock {
+		return 7
+	}
 	if f.time {
 		return 18
 	}
@@ -354,6 +361,9 @@ var stampAt = [dateParts][2]int{{9, 2}, {6, 2}, {1, 4}, {12, 2}, {15, 2}}
 
 // at — место части i в поле.
 func (f *dateField) at(i int) (x, n int) {
+	if f.clock {
+		return 1 + 3*(i-dateHour), 2
+	}
 	if f.iso {
 		return stampAt[i][0], stampAt[i][1]
 	}
@@ -381,6 +391,9 @@ func (f *dateField) line(st theme.Styles, now, picked time.Time, w int) string {
 	}
 	s := bg.Render(" ")
 	o, seps := f.order(), []string{"-", "-", " ", ":"}
+	if f.clock {
+		seps = seps[3:]
+	}
 	for k, i := range o {
 		_, n := f.at(i)
 		text := fmt.Sprintf("%0*d", n, f.v[i])

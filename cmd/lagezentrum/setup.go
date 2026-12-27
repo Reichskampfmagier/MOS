@@ -159,7 +159,7 @@ func (m model) animated() bool {
 		if m.prefs.open {
 			return m.move != nil || m.prefs.word != nil || m.prefs.path != nil
 		}
-		return m.tree.field != nil || m.editing() != nil || m.sideInput() != nil || m.stamp != nil // поле имени в дереве (treeops.go), ячейка (tablefield.go), время блока (berichttime.go)
+		return m.tree.field != nil || m.editing() != nil || m.sideInput() != nil || m.stamp != nil || m.insert != nil // поле имени в дереве (treeops.go), ячейка (tablefield.go), время блока (berichttime.go), вставка (insert.go)
 	}
 	f := m.setup
 	return !m.locked && f.shown && (f.step == stepPath || f.opening())
@@ -177,6 +177,9 @@ func (m *model) startTick() tea.Cmd {
 // blink — тик мигания: дальше, пока мигает.
 func (m model) blink(t time.Time) (model, tea.Cmd) {
 	m.now = t
+	if m.insert != nil {
+		m.insert.follow(insertNow())
+	}
 	if !m.animated() {
 		m.setup.ticking = false
 		return m, nil

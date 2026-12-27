@@ -87,6 +87,7 @@ type model struct {
 	pressed     bool                    // левую кнопку нажали в тексте: движение — выделение в Neovim
 	press       pressPlace              // где её нажали (mouse.go)
 	format      formatMenu              // меню форматирования (format.go)
+	insert      *insertion              // специальная вставка (insert.go); nil — закрыта
 	headPics    *headPics               // картинки крупных заголовков у терминала (heads.go)
 	nearHeads   nvimHeadsMsg            // заголовки на экране и рядом
 	tables      map[string]*table       // базы данных во вкладках (table.go)
@@ -221,7 +222,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, table := m.syncTable()
 	m.syncBericht()
 	m.syncGraphSide()
-	m = m.checkStamp()
+	m = m.checkStamp().checkInsert()
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
@@ -392,6 +393,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.stampOpen(msg) // berichttime.go
 	case nvimPropsMsg:
 		return m.berichtProps(msg), nil // berichtside.go
+	case nvimInsertGoneMsg:
+		if m.insert != nil || msg.late { // insert.go
+			m.insert, m.err = nil, "not inserted: the file has changed"
+		}
 	case nvimStaleMsg:
 		m.err = "time not set: the file has changed"
 	case stampPasteMsg:
@@ -483,6 +488,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.stamp != nil && !m.help && leavesCell(k) { // то же со временем блока (berichttime.go)
 		m, _ = m.stampSave()
 	}
+	if m.insert != nil && leavesCell(k) { // insert.go
+		m = m.closeInsert()
+	}
 	switch k {
 	case "ctrl+q":
 		return m, tea.Quit
@@ -512,6 +520,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.stamp != nil && !m.help {
 		return m.stampKey(msg, k)
+	}
+	if m.insert != nil {
+		return m.insertKey(msg, k) // insert.go
 	}
 	if m.prefs.open {
 		return m.prefsKey(msg, k) // prefs.go
@@ -582,6 +593,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if mm, cmd, ok := m.formatKey(msg, k); ok { // format.go
 			return mm, cmd
 		}
+		if mm, cmd, ok := m.openInsert(k); ok { // insert.go
+			return mm, cmd
+		}
 	}
 	if treeKeys[k] && m.focus == focusEditor && m.layout().tree && m.tree.kids != nil {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
@@ -638,6 +652,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if m.format.open {
 		return formatHints(), true
 	}
+	if m.insert != nil {
+		return m.insertHints(), true
+	}
 	if m.stamp != nil {
 		return stampHints(), true
 	}
@@ -693,7 +710,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"})
 		}
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
-			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})
+			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"}, theme.KeyHint{Key: "ctrl+p", Do: "insert"})
 	}
 	if m.table() == "" && !m.graphOn() && !m.archived() {
 		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})

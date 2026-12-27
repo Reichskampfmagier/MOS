@@ -116,14 +116,19 @@ func (m model) formatOverlay(st theme.Styles, l layout, rows []string) []string 
 		items[i] = winItem{key: it.key, name: it.name, on: m.format.on[it.kind], plain: it.kind == "clear" || it.kind == "link"}
 	}
 	box := winBox(st, "format", items, m.format.sel)
-	x, y := 1, 0
+	x, y := m.caretPlace(l, lipgloss.Width(box[0]), len(box))
+	return overlay(rows, box, x, y, l.editW)
+}
+
+// caretPlace — место окна w×h у курсора, от угла редактора: под его строкой, не
+// влезло — над ней.
+func (m model) caretPlace(l layout, w, h int) (x, y int) {
+	x = 1
 	if m.scr != nil {
 		x, y = l.textX-l.editX+m.scr.col-l.gridX, m.scr.row+1
-		if y+len(box) > l.h {
-			y = m.scr.row - len(box)
+		if y+h > l.h {
+			y = m.scr.row - h
 		}
 	}
-	x = max(min(x, l.editW-lipgloss.Width(box[0])-1), 1)
-	y = max(min(y, l.h-len(box)), 0)
-	return overlay(rows, box, x, y, l.editW)
+	return max(min(x, l.editW-w-1), 1), max(min(y, l.h-h), 0)
 }

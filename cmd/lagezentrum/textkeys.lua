@@ -252,6 +252,29 @@ for key, cmd in pairs({['<C-z>'] = 'undo', ['<C-S-Z>'] = 'redo'}) do
 	map('s', key, '<Esc>' .. call)
 end
 
+-- Специальная вставка (insert.go): пока её меню открыто, за текстом следят. Он
+-- изменился — курсор может стоять уже не там: вставлять нельзя, меню закрывается.
+local place -- {buf}
+function _G.lagezentrum_insert_open()
+	local p = {buf = api.nvim_get_current_buf()}
+	place = p
+	local function gone()
+		if place == p then
+			place = nil
+			vim.rpcnotify(0, 'lagezentrum', 'insertgone', false)
+		end
+		return true -- больше не следить
+	end
+	api.nvim_buf_attach(p.buf, false, {on_lines = gone, on_reload = gone, on_detach = gone})
+end
+function _G.lagezentrum_insert_close() place = nil end
+function _G.lagezentrum_insert(text)
+	local p = place
+	place = nil
+	if p and p.buf == api.nvim_get_current_buf() then return lagezentrum_paste(text) end
+	vim.rpcnotify(0, 'lagezentrum', 'insertgone', true)
+end
+
 -- Вставка: у курсора или вместо выделения; одним шагом отмены.
 function _G.lagezentrum_paste(text)
 	local mode = fn.mode()

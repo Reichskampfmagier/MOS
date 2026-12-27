@@ -219,6 +219,10 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 4 && args[0] == "props" {
 		e.send(nvimPropsMsg{toStr(args[1]), toStr(args[2]), toStr(args[3])})
 	}
+	if len(args) == 2 && args[0] == "insertgone" {
+		late, _ := args[1].(bool)
+		e.send(nvimInsertGoneMsg{late})
+	}
 	if len(args) == 1 && args[0] == "stale" {
 		e.send(nvimStaleMsg{})
 	}
