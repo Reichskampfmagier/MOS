@@ -27,12 +27,12 @@ type settings struct {
 	HideSide bool `json:"hideSide,omitempty"`
 	Write    bool `json:"write,omitempty"` // режим write; false — read (Ctrl+I, appmode.go)
 
-	// Сортировка дерева (Alt+S, sort.go): ключ ("" — по имени) и обратный
+	// Сортировка дерева (Ctrl+S, sort.go): ключ ("" — по имени) и обратный
 	// ли порядок (Shift) — относительно порядка ключа по умолчанию.
 	TreeSort string `json:"treeSort,omitempty"`
 	TreeRev  bool   `json:"treeReverse,omitempty"`
 
-	// Окно настроек (Ctrl+S, prefs.go). Нулевое значение — первый вариант.
+	// Окно настроек (Alt+S, prefs.go). Нулевое значение — первый вариант.
 	Theme      string `json:"theme,omitempty"`         // внутренняя тема (theme.PageThemes)
 	TextW      int    `json:"textWidth,omitempty"`     // самая широкая колонка текста; TextFull — без предела
 	PlainHeads bool   `json:"plainHeadings,omitempty"` // заголовки — не крупные

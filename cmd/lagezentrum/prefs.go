@@ -11,7 +11,7 @@ import (
 	"mos/internal/theme"
 )
 
-// Окно настроек (Ctrl+S) — поверх всего приложения, которое под ним тускнеет
+// Окно настроек (Alt+S) — поверх всего приложения, которое под ним тускнеет
 // (prefview.go). Один список: пункты, разделы над ними — подписи.
 //
 //   - Пункт с вариантами: Enter или F раскрывает их список, они же выбирают. Выбор
@@ -163,7 +163,7 @@ func (m model) prefsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if k == "ctrl+s" {
+	if k == "alt+s" {
 		p.open = false
 		return m, nil
 	}

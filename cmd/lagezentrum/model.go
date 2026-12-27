@@ -519,7 +519,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	switch k {
 	case "ctrl+i":
 		return m.toggleMode()
-	case "ctrl+s":
+	case "alt+s":
 		if m.tree.field != nil { // набирают имя: оно пропало бы
 			return m, nil
 		}
@@ -587,7 +587,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
 		return m.treeKey(msg)
 	}
-	if k == "alt+x" || k == "alt+s" && m.focus != focusTree { // ничего не значат; для Neovim это Esc и буква — стёрли бы знак
+	if k == "alt+x" || k == "ctrl+s" && m.focus != focusTree { // ничего не значат: Neovim понял бы их по-своему
 		return m, nil
 	}
 	switch k {
@@ -663,7 +663,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 			theme.KeyHint{Key: "ctrl+e", Do: "archive"},
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
-			theme.KeyHint{Key: "alt+s", Do: "sort"}, theme.KeyHint{Key: "ctrl+alt+←→", Do: "see archive"})
+			theme.KeyHint{Key: "ctrl+s", Do: "sort"}, theme.KeyHint{Key: "ctrl+alt+←→", Do: "see archive"})
 	}
 	if t := m.shownTable(); m.focus == focusSide && t != nil {
 		sh, own := m.sideHints(t) // side.go
@@ -725,5 +725,5 @@ func (m model) hints() []theme.KeyHint {
 	if (m.table() != "" || m.graphOn()) && !m.archived() {
 		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})
 	}
-	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+s", Do: "settings"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
+	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "alt+s", Do: "settings"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
 }

@@ -21,7 +21,7 @@ func prefsAt(t *testing.T, base, name string) model {
 	t.Helper()
 	m := treeModel(t, base)
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	return toPref(t, tkeys(t, mm.(model), "ctrl+s"), name)
+	return toPref(t, tkeys(t, mm.(model), "alt+s"), name)
 }
 
 // toPref — курсор на пункт name.
@@ -39,43 +39,43 @@ func toPref(t *testing.T, m model, name string) model {
 
 func shownFrame(m model) string { return ansi.Strip(m.render()) }
 
-// Окно открывается из любой зоны, закрывается Esc и Ctrl+S; Alt+S сортирует только с
+// Окно открывается из любой зоны, закрывается Esc и Alt+S; Ctrl+S сортирует только с
 // фокусом на дереве; пока окно открыто, клавиши до приложения не доходят.
 func TestPrefsOpen(t *testing.T) {
 	fresh(t)
 	m := treeModel(t, treeBase(t))
 	for _, f := range []focus{focusTree, focusEditor} {
 		m.focus = f
-		for _, closing := range []string{"esc", "ctrl+s", "backspace"} {
-			m = tkeys(t, m, "ctrl+s")
+		for _, closing := range []string{"esc", "alt+s", "backspace"} {
+			m = tkeys(t, m, "alt+s")
 			if !m.prefs.open || !strings.Contains(shownFrame(m), "settings") {
 				t.Fatalf("окна нет:\n%s", shownFrame(m))
 			}
-			if m = tkeys(t, m, "alt+s ctrl+a "+closing); m.prefs.open || m.tree.menu || m.tree.create || m.focus != f {
+			if m = tkeys(t, m, "ctrl+s ctrl+a "+closing); m.prefs.open || m.tree.menu || m.tree.create || m.focus != f {
 				t.Fatalf("%s не закрыл окно или клавиши прошли мимо", closing)
 			}
 		}
 	}
-	if m = tkeys(t, m, "alt+s"); m.tree.menu {
-		t.Error("alt+s из редактора открыл сортировку")
+	if m = tkeys(t, m, "ctrl+s"); m.tree.menu {
+		t.Error("ctrl+s из редактора открыл сортировку")
 	}
 	m.focus = focusTree
-	if m = tkeys(t, m, "alt+s"); !m.tree.menu {
-		t.Error("alt+s в дереве не открыл сортировку")
+	if m = tkeys(t, m, "ctrl+s"); !m.tree.menu {
+		t.Error("ctrl+s в дереве не открыл сортировку")
 	}
-	if m = tkeys(t, m, "ctrl+s"); m.tree.menu || !m.prefs.open {
+	if m = tkeys(t, m, "alt+s"); m.tree.menu || !m.prefs.open {
 		t.Error("меню сортировки осталось под окном")
 	}
 	set := setupModel(t, settings{}) // базы нет — настроек тоже
-	if set = press(t, set, keyed("ctrl+s")); set.prefs.open {
+	if set = press(t, set, keyed("alt+s")); set.prefs.open {
 		t.Error("окно на экране первого входа")
 	}
 }
 
-// Набирают имя файла — Ctrl+S его не теряет.
+// Набирают имя файла — Alt+S его не теряет.
 func TestPrefsWhileNaming(t *testing.T) {
 	fresh(t)
-	m := tkeys(t, treeModel(t, treeBase(t)), "ctrl+n 'имя ctrl+s")
+	m := tkeys(t, treeModel(t, treeBase(t)), "ctrl+n 'имя alt+s")
 	if m.prefs.open || m.tree.field == nil {
 		t.Error("набранное имя пропало")
 	}
@@ -85,7 +85,7 @@ func TestPrefsWhileNaming(t *testing.T) {
 // остаётся, Esc закрывает сначала его.
 func TestPrefsVariants(t *testing.T) {
 	fresh(t)
-	m := tkeys(t, treeModel(t, treeBase(t)), "ctrl+s enter down")
+	m := tkeys(t, treeModel(t, treeBase(t)), "alt+s enter down")
 	if !m.prefs.list || m.prefs.opt != 1 || m.set.Theme != "" {
 		t.Fatalf("список: %+v", m.prefs)
 	}
@@ -566,7 +566,7 @@ func TestPrefsMoveLive(t *testing.T) {
 	lv.press("ctrl+i")
 	lv.press("'новое_")
 	to := filepath.Join(t.TempDir(), "другая")
-	lv.press("ctrl+s")
+	lv.press("alt+s")
 	lv.m = toPref(t, lv.m, "move data")
 	lv.press("f up")
 	for range lv.m.places() {
@@ -617,7 +617,7 @@ func TestMovingLocks(t *testing.T) {
 	if !strings.Contains(shownFrame(m), "moving 45 %") {
 		t.Errorf("хода не видно:\n%s", shownFrame(m))
 	}
-	if m = tkeys(t, m, "ctrl+s enter down"); !m.prefs.open || m.saveTree() != nil || m.move.ctx.Err() != nil {
+	if m = tkeys(t, m, "alt+s enter down"); !m.prefs.open || m.saveTree() != nil || m.move.ctx.Err() != nil {
 		t.Error("приложение не заперто")
 	}
 	if m = tkeys(t, m, "esc"); m.move.ctx.Err() == nil {
@@ -657,7 +657,7 @@ func TestPrefsThemeHeads(t *testing.T) {
 		lv.wait(100 * time.Millisecond)
 		lv.m.prefs.open = false
 		lv.pump(name, big(1))
-		lv.press("ctrl+s")
+		lv.press("alt+s")
 		lv.pump(name+" под окном", func(m model) bool { return big(1)(m.painted()) })
 	}
 }
