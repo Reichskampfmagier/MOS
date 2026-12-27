@@ -1,0 +1,14 @@
+# MOS powermenu: автосон «всегда». Когда в системе нет ни одной сессии
+# человека 30 секунд, усыпляет компьютер; после пробуждения считает заново.
+# Включает и выключает powermenu (помощник power-conf autosleep always|off).
+[Unit]
+Description=MOS powermenu: sleep after logout
+
+[Service]
+# Отсчёт до сна для экрана входа (/run/mos-autosleep/status.json); служба остановлена — каталога нет.
+RuntimeDirectory=mos-autosleep
+ExecStart=/usr/lib/mos/power-conf autosleep-watch always
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

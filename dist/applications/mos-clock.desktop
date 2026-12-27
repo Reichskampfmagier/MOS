@@ -1,0 +1,11 @@
+# Часы MOS: своё окно mos-clock (служба mos-clock), как по win+w. --show только открывает, не закрывает.
+# Id файла (mos-clock) — app_id окна: лаунчер узнаёт, что часы уже открыты, и переключает на них.
+[Desktop Entry]
+Type=Application
+Name=clock
+Comment=Time, timers, alarms, calendar, stopwatches
+Keywords=time;timer;alarm;calendar;stopwatch;часы;таймер;будильник;календарь;секундомер;
+Exec=mos-clock --show
+Terminal=false
+Categories=Utility;Clock;
+X-MOS-Mode=full

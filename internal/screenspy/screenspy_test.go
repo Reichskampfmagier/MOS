@@ -165,13 +165,13 @@ func TestParseOutputs(t *testing.T) {
 }
 
 func TestInstance(t *testing.T) {
-	if o, ok := instance("magicos-replay@HDMI-A-1.service", replayPrefix); !ok || o != "HDMI-A-1" {
+	if o, ok := instance("mos-replay@HDMI-A-1.service", replayPrefix); !ok || o != "HDMI-A-1" {
 		t.Errorf("instance = %q %v", o, ok)
 	}
-	if _, ok := instance("magicos-replay@.service", replayPrefix); ok {
+	if _, ok := instance("mos-replay@.service", replayPrefix); ok {
 		t.Error("empty instance accepted")
 	}
-	if ReplayUnit("DP-1") != "magicos-replay@DP-1.service" || RecordUnit("DP-1") != "magicos-record@DP-1.service" {
+	if ReplayUnit("DP-1") != "mos-replay@DP-1.service" || RecordUnit("DP-1") != "mos-record@DP-1.service" {
 		t.Error("unit names")
 	}
 }

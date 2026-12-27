@@ -1,7 +1,7 @@
 #!/bin/sh
-# MagicOS VPN: килл-свич для wg-quick. Конфиги MagicOS вызывают его сами:
-#   PostUp  = /usr/lib/magicos/vpn-killswitch up %i
-#   PreDown = /usr/lib/magicos/vpn-killswitch down %i
+# MOS VPN: килл-свич для wg-quick. Конфиги MOS вызывают его сами:
+#   PostUp  = /usr/lib/mos/vpn-killswitch up %i
+#   PreDown = /usr/lib/mos/vpn-killswitch down %i
 #
 # Пока туннель поднят, наружу (IPv4 и IPv6) уходит только:
 #   - то, что идёт через туннель, и сами пакеты туннеля (метка wg-quick);
@@ -26,7 +26,7 @@
 # туннеля есть своё такое же, с его меткой: число 1 вместо 0 — чтобы wg-quick
 # не принял его за своё.
 #
-# Все правила — в своих цепочках MAGICOS-*-<интерфейс>; down убирает их
+# Все правила — в своих цепочках MOS-*-<интерфейс>; down убирает их
 # целиком и никогда не падает: иначе wg-quick не опустит туннель.
 # Если up не удался, он убирает за собой всё, и wg-quick туннель не
 # поднимает — без защиты подключение не работает.
@@ -46,10 +46,10 @@ case $ifc in
 esac
 [ ${#ifc} -le 15 ] || usage
 
-out=MAGICOS-O-$ifc   # OUTPUT: что машине можно отправлять
-fwd=MAGICOS-F-$ifc   # FORWARD: виртуальные машины
-nat=MAGICOS-N-$ifc   # nat POSTROUTING: маскарадинг в туннель
-mss=MAGICOS-M-$ifc   # mangle FORWARD: MSS под MTU туннеля
+out=MOS-O-$ifc   # OUTPUT: что машине можно отправлять
+fwd=MOS-F-$ifc   # FORWARD: виртуальные машины
+nat=MOS-N-$ifc   # nat POSTROUTING: маскарадинг в туннель
+mss=MOS-M-$ifc   # mangle FORWARD: MSS под MTU туннеля
 vm='virbr+'          # мосты libvirt
 
 # unhook IPTABLES TABLE CHAIN OURS — убрать все переходы из CHAIN в OURS и саму OURS.

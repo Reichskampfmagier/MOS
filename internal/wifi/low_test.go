@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Кадр не выше терминала: лишние строки пропали бы сверху — вместе с

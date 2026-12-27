@@ -6,7 +6,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // evilNames — имена, которые может раздать любая точка доступа рядом: iwd

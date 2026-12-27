@@ -1,4 +1,4 @@
-// Package clock — таймеры, будильники и секундомеры MagicOS: логика (Store), которой
+// Package clock — таймеры, будильники и секундомеры MOS: логика (Store), которой
 // пользуется служба clockd, и клиент, через который окно clock с ней говорит.
 // Окно и служба связаны сессионной шиной D-Bus.
 package clock
@@ -8,7 +8,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/userbus"
+	"mos/internal/userbus"
 )
 
 // ConnectBus подключается к шине пользователя, на которой живёт служба
@@ -17,9 +17,9 @@ func ConnectBus() (*dbus.Conn, error) { return userbus.Connect() }
 
 // Имена на шине.
 const (
-	BusName    = "org.magicos.Clock"
-	ObjectPath = dbus.ObjectPath("/org/magicos/Clock")
-	Interface  = "org.magicos.Clock1"
+	BusName    = "org.mos.Clock"
+	ObjectPath = dbus.ObjectPath("/org/mos/Clock")
+	Interface  = "org.mos.Clock1"
 
 	// Changed — сигнал «таймеры, будильники или секундомеры изменились»:
 	// окно перечитывает списки.

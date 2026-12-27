@@ -6,7 +6,7 @@ import (
 	"image/color"
 	"math"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Объекты холста на кадре карты — поверх тайлов и подписей, под прицелом.

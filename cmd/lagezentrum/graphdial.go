@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Круг графа: где чьё место. Каждая папка — сектор внешнего кольца, файлы в нём — по

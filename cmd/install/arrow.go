@@ -6,7 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Стрелки в цепочке шагов user — как в powermenu: линия «──» и

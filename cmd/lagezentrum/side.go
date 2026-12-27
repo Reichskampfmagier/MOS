@@ -9,8 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/database"
-	"magicos/internal/theme"
+	"mos/internal/database"
+	"mos/internal/theme"
 )
 
 // Боковое меню таблицы: справа от неё, разделы столбиком, раскрываются как папки.

@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // fakeMounts — список точек монтирования для hasMount: корень и points.

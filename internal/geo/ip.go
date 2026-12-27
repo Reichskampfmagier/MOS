@@ -7,8 +7,8 @@ import (
 )
 
 // DBPath — база «IP → страна» DB-IP Lite (CC BY 4.0, https://db-ip.com).
-// Её держит пакет magicos: скачивает и обновляет geoip-update по таймеру.
-const DBPath = "/var/lib/magicos-geoip/country.mmdb"
+// Её держит пакет mos: скачивает и обновляет geoip-update по таймеру.
+const DBPath = "/var/lib/mos-geoip/country.mmdb"
 
 // DB — открытая база стран.
 type DB struct{ r *maxminddb.Reader }

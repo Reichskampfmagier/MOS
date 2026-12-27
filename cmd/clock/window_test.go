@@ -12,8 +12,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/clock"
-	"magicos/internal/theme"
+	"mos/internal/clock"
+	"mos/internal/theme"
 )
 
 // testWindow — окно w×h со списками, как после ответа службы.
@@ -338,7 +338,7 @@ func TestOldService(t *testing.T) {
 	unknown := busError(dbus.Error{Name: "org.freedesktop.DBus.Error.UnknownMethod"})
 	m, _ = send(m, listsMsg{timers: []clock.Timer{{ID: 1, Status: clock.Wait, Total: 60000, Name: "tea"}}, trouble: unknown})
 	s := screenText(m)
-	if m.volume != 45 || m.err != "" || !strings.Contains(s, "tea") || !strings.Contains(s, "restart magicos-clockd") {
+	if m.volume != 45 || m.err != "" || !strings.Contains(s, "tea") || !strings.Contains(s, "restart mos-clockd") {
 		t.Fatalf("volume %d, err %q\n%s", m.volume, m.err, s)
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Тайлы на карте: какие нужны, загрузка в фоне, состояние источника,

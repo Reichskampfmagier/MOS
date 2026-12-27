@@ -13,7 +13,7 @@ import (
 )
 
 // Холсты — то, что нарисовано поверх карты. Холст — папка
-// $XDG_DATA_HOME/magicos/map/canvases/<имя>/:
+// $XDG_DATA_HOME/mos/map/canvases/<имя>/:
 //   - canvas.geojson — объекты, координаты в градусах (GeoJSON, чтобы
 //     холст открывался и в других картах), стиль — в properties;
 //   - images/ — копии картинок точек.
@@ -22,7 +22,7 @@ import (
 // временный файл рядом, потом переименование (writeFile).
 
 const (
-	CanvasesDir = "magicos/map/canvases"
+	CanvasesDir = "mos/map/canvases"
 	CanvasFile  = "canvas.geojson"
 	CanvasMax   = 40 // длина имени холста, в знаках
 )
@@ -139,7 +139,7 @@ func canvasExists(name string) bool {
 type geoCollection struct {
 	Type     string       `json:"type"`
 	Features []geoFeature `json:"features"`
-	MagicOS  *geoMeta     `json:"magicos,omitempty"` // своё: группы (в том числе пустые)
+	MOS      *geoMeta     `json:"mos,omitempty"` // своё: группы (в том числе пустые)
 }
 
 type geoMeta struct {
@@ -198,7 +198,7 @@ func open(r []lonLat) []lonLat {
 func (c *canvas) marshal() ([]byte, error) {
 	fc := geoCollection{Type: "FeatureCollection", Features: []geoFeature{}}
 	if len(c.groups) > 0 {
-		fc.MagicOS = &geoMeta{Groups: c.groups}
+		fc.MOS = &geoMeta{Groups: c.groups}
 	}
 	for _, o := range c.objs {
 		var g geoGeometry
@@ -249,8 +249,8 @@ func parseCanvas(name string, b []byte) (*canvas, error) {
 		return nil, errors.New("not GeoJSON")
 	}
 	c := &canvas{name: name}
-	if fc.MagicOS != nil {
-		c.groups = fc.MagicOS.Groups
+	if fc.MOS != nil {
+		c.groups = fc.MOS.Groups
 	}
 	seen := map[int]bool{}
 	for _, f := range fc.Features {

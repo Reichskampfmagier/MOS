@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Архив в дереве: второй его вид, с теми же папками и клавишами. Переключают

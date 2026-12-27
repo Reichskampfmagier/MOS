@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Графика kitty. Карта — картинка в клетках текста (Unicode placeholders,

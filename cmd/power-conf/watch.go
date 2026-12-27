@@ -9,7 +9,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Сторож автосна: считает сессии людей и, когда никого нет

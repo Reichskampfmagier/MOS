@@ -3,7 +3,7 @@ package main
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Файловая система — строка шага layout над шифрованием:

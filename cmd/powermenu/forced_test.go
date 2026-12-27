@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 func newForcedModel(f *fake) model {

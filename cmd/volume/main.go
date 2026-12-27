@@ -1,9 +1,9 @@
-// volume — утилита MagicOS для звука. Звук ведёт PipeWire, утилита
+// volume — утилита MOS для звука. Звук ведёт PipeWire, утилита
 // показывает и меняет его состояние через pactl (pulse.go). Своих служб нет.
 //
 //	volume           — строчная: блок прямо под командой в терминале;
 //	volume --window  — окно с вкладками output, input и apps (его запускает
-//	                   служба magicos-volume, sway ставит его в центр);
+//	                   служба mos-volume, sway ставит его в центр);
 //	volume --toggle  — win+shift+v: окна нет — открыть, есть — закрыть;
 //	volume --up      — клавиши громкости: выход по умолчанию на шаг громче
 //	volume --down      (не выше 100 %) или тише, баланс — тот же.
@@ -16,8 +16,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/notify"
-	"magicos/internal/theme"
+	"mos/internal/notify"
+	"mos/internal/theme"
 )
 
 func main() {

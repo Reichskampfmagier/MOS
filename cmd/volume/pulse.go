@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Звук ведёт PipeWire; утилита говорит с ним через pactl (сервер
@@ -34,7 +34,7 @@ const MaxPercent = 150
 
 // MeterApp — метка потока индикатора уровня (meter.go): по ней свой поток
 // не попадает в список приложений и не считается записью.
-const MeterApp = "magicos.volume.meter"
+const MeterApp = "mos.volume.meter"
 
 // port — вход или выход устройства (динамики, наушники, HDMI).
 type port struct {

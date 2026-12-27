@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/notify"
-	"magicos/internal/screenspy"
+	"mos/internal/notify"
+	"mos/internal/screenspy"
 )
 
 // notes — перехватить уведомления: «заголовок|текст», ошибки — с «!».

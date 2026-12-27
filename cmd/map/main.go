@@ -1,4 +1,4 @@
-// map — карта MagicOS: карта OSM, спутниковые снимки по дате и
+// map — карта MOS: карта OSM, спутниковые снимки по дате и
 // облачности, рисование поверх карты с сохранением холстов. Полноэкранная
 // утилита. План — claude/plans/map.md; сейчас — этап 1: каркас окна с
 // заглушками и тестовая картинка на месте карты.
@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func main() {

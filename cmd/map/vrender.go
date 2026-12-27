@@ -6,7 +6,7 @@ import (
 	"image/draw"
 	"math"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Свой рендер векторного тайла в картинку TileSize×TileSize. Слои снизу

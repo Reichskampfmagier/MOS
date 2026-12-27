@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Типы файлов базы: окончание, значок (icons/*.svg автора) и пункт меню

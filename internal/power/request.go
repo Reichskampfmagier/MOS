@@ -3,7 +3,7 @@
 // выхода.
 //
 // Своего состояния у powermenu нет: отложенное действие — таймер systemd
-// (magicos-power-*.timer), автосон — служба-сторож magicos-autosleep
+// (mos-power-*.timer), автосон — служба-сторож mos-autosleep
 // (включена или нет). Утилита их показывает и меняет.
 package power
 

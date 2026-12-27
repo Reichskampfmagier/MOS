@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Теги дороги: мост, тоннель, одностороннее движение (и подразумеваемое

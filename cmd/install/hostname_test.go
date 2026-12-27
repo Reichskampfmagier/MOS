@@ -7,13 +7,13 @@ import (
 
 // hostname: Enter — поле с нынешним именем, буквы — в поле (f, q, h — не
 // команды), заглавные остаются, Enter — сохранить, Esc — как было,
-// пустое — magicos.
+// пустое — mos.
 func TestHostname(t *testing.T) {
 	m := newModel()
 	m.width, m.height = 160, 50
 	m.cursor = itemHostname
 	m = press(m, "enter")
-	if !m.inside || string(m.host.text) != "magicos" {
+	if !m.inside || string(m.host.text) != "mos" {
 		t.Fatalf("enter: inside %v, text %q", m.inside, string(m.host.text))
 	}
 	for range 7 {
@@ -57,7 +57,7 @@ func TestHostname(t *testing.T) {
 		m = press(m, "backspace")
 	}
 	m = press(m, "enter")
-	if m.inside || m.value[itemHostname] != "magicos" {
+	if m.inside || m.value[itemHostname] != "mos" {
 		t.Errorf("empty: value %q", m.value[itemHostname])
 	}
 }

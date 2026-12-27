@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Спутник — справа в секции image на обе строки, если влезает; тесно или

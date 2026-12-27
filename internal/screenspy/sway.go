@@ -99,7 +99,7 @@ func Focused(outs []Output) string {
 	return ""
 }
 
-// ValidOutput — годится ли имя монитора в имя службы (magicos-replay@<имя>):
+// ValidOutput — годится ли имя монитора в имя службы (mos-replay@<имя>):
 // только знаки, которые systemd берёт в имя юнита без экранирования. Имена
 // мониторов sway (HDMI-A-1, DP-2, eDP-1) такие и есть.
 func ValidOutput(name string) bool {

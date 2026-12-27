@@ -1,0 +1,87 @@
+# Службы пакет не включает (так принято в Arch) — только подсказывает. Исключения — экран входа (greetd): его пакет
+# включает сам, один раз (метка в /var/lib/mos), чтобы не включать заново, если его выключили; и служба часов
+# clockd: без неё молчат будильники (ссылка в default.target.wants, PKGBUILD).
+
+# enable_greeter — включить greetd (экран входа) при первой установке или первом обновлении с ним. Сразу не запускает:
+# greetd занимает tty1 и закрыл бы открытую там сессию. Другой экран входа (display-manager) не трогает.
+enable_greeter() {
+	mark=/var/lib/mos/greeter-enabled
+	[ -e "$mark" ] && return
+	dm=/etc/systemd/system/display-manager.service
+	if [ -e "$dm" ] && [ "$(readlink -f "$dm")" != /usr/lib/systemd/system/greetd.service ]; then
+		echo "==> MOS login screen: another display manager is on, greetd is not enabled."
+		return
+	fi
+	if systemctl enable greetd.service >/dev/null 2>&1; then
+		mkdir -p /var/lib/mos && touch "$mark"
+		echo "==> MOS login screen is on after reboot. Plain console login: ctrl+alt+F2."
+	else
+		echo "==> MOS login screen: could not enable greetd (sudo systemctl enable greetd)."
+	fi
+}
+
+# Имя системы — MOS, а не Arch Linux (его читают superfetch, hostnamectl, fastfetch и др.).
+# /etc/os-release принадлежит пакету: pacman кладёт туда наш файл вместо ссылки на Arch (на Arch
+# этот путь ничей — pacman не конфликтует). /usr/lib/os-release принадлежит пакету filesystem: пакет
+# файл туда положить не может (pacman запретил бы установку), поэтому скрипт перезаписывает его
+# при установке и обновлении. При обновлении filesystem /usr/lib снова становится архиевым до
+# следующего обновления mos — незаметно: /etc читается первым и всегда наш. Только на чистом
+# Arch (ID=arch): другие дистрибутивы (EndeavourOS и т. п.) оставляют свой /usr/lib.
+OSREL_LIB=/usr/lib/os-release
+OSREL_OURS=/usr/share/mos/os-release
+
+set_os_release() {
+	[ -f "$OSREL_LIB" ] || return 0
+	grep -Eqx 'ID="?arch"?' "$OSREL_LIB" || return 0 # не чистый Arch
+	# Временный файл и mv: файл заменяется сразу целиком, без мига без имени.
+	cp -f "$OSREL_OURS" "$OSREL_LIB.mos" && chmod 644 "$OSREL_LIB.mos" && mv -f "$OSREL_LIB.mos" "$OSREL_LIB"
+}
+
+# resolved_hint — DNS подключений VPN (вкладка vpn в wifi) держит systemd-resolved: выключен — VPN не включится.
+# Службу пакет не включает, только подсказывает.
+resolved_hint() {
+	systemctl is-enabled --quiet systemd-resolved.service 2>/dev/null && return 0
+	cat <<'MSG'
+==> wifi: VPN needs systemd-resolved for DNS. Turn it on:
+      sudo systemctl enable --now systemd-resolved
+      sudo ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+MSG
+}
+
+post_install() {
+	set_os_release
+	enable_greeter
+	resolved_hint
+	cat <<'MSG'
+==> MOS: Wi-Fi is run by iwd, everything else by NetworkManager.
+    Turn on iwd and stop wpa_supplicant (NetworkManager no longer needs it for Wi-Fi):
+      sudo systemctl enable --now iwd
+      sudo systemctl mask --now wpa_supplicant
+      sudo systemctl restart NetworkManager
+==> clock: alarms work from the next login. To start them now:
+      systemctl --user start mos-clockd
+    sway reads /etc/sway/config.d only if your config includes it: include /etc/sway/config.d/*
+==> screenspy: instant replay is off until you turn it on in the screenspy window.
+    Remove your own Print bindings and recorder autostart from the sway config: screenspy has its own.
+    Screenshots and recordings older than 30 days go to trash: change it in the screenspy window (auto-clean).
+MSG
+}
+
+post_upgrade() {
+	set_os_release
+	enable_greeter
+	resolved_hint
+	cat <<'MSG'
+==> MOS: restart the graphical layer to use the new version:
+      systemctl --user restart mos-shell
+    and the clock service (running timers and alarms are kept):
+      systemctl --user restart mos-clockd
+MSG
+}
+
+# post_remove — /etc/os-release принадлежал пакету, pacman его удалил: вернуть архиеву ссылку.
+post_remove() {
+	if [ ! -e /etc/os-release ]; then
+		ln -sfn ../usr/lib/os-release /etc/os-release
+	fi
+}

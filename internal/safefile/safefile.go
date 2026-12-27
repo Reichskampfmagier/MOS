@@ -124,7 +124,7 @@ func lock(path string) (unlock func(), err error) {
 			return nil, err
 		}
 	}
-	dir = filepath.Join(dir, "magicos-locks")
+	dir = filepath.Join(dir, "mos-locks")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}

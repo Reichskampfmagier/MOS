@@ -9,8 +9,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/polkit"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/theme"
 )
 
 // arkancrypt create — строчное окно: пароль дважды, Enter — создать.
@@ -26,7 +26,7 @@ func runCreate(p paths) {
 		fail(err)
 	}
 	defer conn.Close()
-	agent, err := polkit.New(conn, "/org/magicos/arkancrypt/polkit", actLoopSetup, actTakeOwnership)
+	agent, err := polkit.New(conn, "/org/mos/arkancrypt/polkit", actLoopSetup, actTakeOwnership)
 	if err != nil {
 		fail(err)
 	}

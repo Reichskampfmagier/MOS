@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/screenspy"
-	"magicos/internal/theme"
+	"mos/internal/screenspy"
+	"mos/internal/theme"
 )
 
 // PollEvery — как часто перечитывать состояние: время записи идёт по

@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // swayKeys — имена клавиш Bubble Tea → имена клавиш sway (xkb). Буквы и

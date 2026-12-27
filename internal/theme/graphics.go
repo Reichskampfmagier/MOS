@@ -105,8 +105,8 @@ const RequestCellSize = "\x1b[16t"
 const shmDir = "/dev/shm"
 
 // ShmName — имя объекта общей памяти для этого процесса с меткой tag
-// («/magicos-1234-probe»).
-func ShmName(tag string) string { return fmt.Sprintf("/magicos-%d-%s", os.Getpid(), tag) }
+// («/mos-1234-probe»).
+func ShmName(tag string) string { return fmt.Sprintf("/mos-%d-%s", os.Getpid(), tag) }
 
 // WriteShm кладёт data в общую память под именем name. Объект читает и
 // удаляет терминал; если не прочитал — RemoveShm.

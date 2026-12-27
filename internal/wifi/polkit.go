@@ -6,16 +6,16 @@ import (
 	"os"
 	"os/exec"
 
-	"magicos/internal/polkit"
+	"mos/internal/polkit"
 )
 
 // Пароль системы — внутри интерфейса, через общего агента polkit
 // (internal/polkit): поле под строкой сети или под формой VPN.
 
 const (
-	showAction      = "org.magicos.wifi.show-password"
-	vpnAddAction    = "org.magicos.vpn.add"
-	vpnDeleteAction = "org.magicos.vpn.delete"
+	showAction      = "org.mos.wifi.show-password"
+	vpnAddAction    = "org.mos.vpn.add"
+	vpnDeleteAction = "org.mos.vpn.delete"
 )
 
 // authRequest — polkitd просит пароль системы.

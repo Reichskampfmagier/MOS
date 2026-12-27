@@ -7,10 +7,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
-// Окно arkancrypt (--window, служба magicos-arkancrypt, win+shift+a) — в
+// Окно arkancrypt (--window, служба mos-arkancrypt, win+shift+a) — в
 // рамке со всех сторон, как окна volume и wifi, размер постоянный
 // (WindowCols×WindowRows). Строчный вид — точно такой же, только без
 // боковых линий (framed). Слева — текст, справа — значок на всю высоту
@@ -36,7 +36,7 @@ import (
 // может быть длиннее поля: точки всё равно ничего не говорят, видны
 // последние.
 
-// Размер окна в знаках: его задаёт служба magicos-arkancrypt (TestWindowFits).
+// Размер окна в знаках: его задаёт служба mos-arkancrypt (TestWindowFits).
 // Высота — по самому высокому экрану: новый архив (строки состояния с
 // линией, два поля, подпись) или смена пароля (настройки с линией, три
 // поля). Ширина — текст (WindowText: строки состояния и подпись нового
@@ -48,7 +48,7 @@ const (
 	WindowRows = 10
 	WindowText = 38
 	IconGap    = 2 // пустые колонки между текстом и значком
-	AppID      = "magicos-arkancrypt"
+	AppID      = "mos-arkancrypt"
 )
 
 func (m model) windowView() string {

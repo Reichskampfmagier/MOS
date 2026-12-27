@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func press(m model, k string) model {

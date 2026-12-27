@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Что показывать о звуке: имена, состояние, громкость — из снимка

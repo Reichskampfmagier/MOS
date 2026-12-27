@@ -5,7 +5,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Строчный вид — блок прямо под командой:

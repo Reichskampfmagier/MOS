@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"magicos/internal/screenspy"
+	"mos/internal/screenspy"
 )
 
 // tab — вкладка окна. Номер совпадает с разделом screenspy.Kind (папка,

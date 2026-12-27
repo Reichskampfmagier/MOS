@@ -1,8 +1,8 @@
-NAME="MagicOS"
-PRETTY_NAME="MagicOS"
-ID=magicos
+NAME="MOS"
+PRETTY_NAME="MOS"
+ID=mos
 ID_LIKE=arch
 BUILD_ID=rolling
-HOME_URL="https://github.com/Reichskampfmagier/magicos"
-BUG_REPORT_URL="https://github.com/Reichskampfmagier/magicos/issues"
+HOME_URL="https://github.com/Reichskampfmagier/MOS"
+BUG_REPORT_URL="https://github.com/Reichskampfmagier/MOS/issues"
 LOGO=archlinux-logo

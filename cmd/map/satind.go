@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/image/vector"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Индикатор со спутником справа в блоке image — картинкой kitty на обе

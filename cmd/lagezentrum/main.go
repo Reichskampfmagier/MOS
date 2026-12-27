@@ -1,4 +1,4 @@
-// lagezentrum — база знаний MagicOS: дерево заметок слева, редактор
+// lagezentrum — база знаний MOS: дерево заметок слева, редактор
 // (встроенный Neovim) в центре. Полноэкранная утилита для kitty, команда
 // запуска — lage. План — docs/specs/lagezentrum.md; сейчас — этап 1.2:
 // база в архиве arkancrypt.
@@ -11,7 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // TestFile — заметка с пробными метками (marks.go).

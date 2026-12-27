@@ -13,7 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Корзина на T (bin.go). Корзина тестов — в своём HOME (homeTrash).

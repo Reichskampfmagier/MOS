@@ -1,0 +1,41 @@
+// Графический слой MOS на quickshell: один процесс на весь сеанс
+// (служба mos-shell): круговое меню раскладок и помощники intrusive —
+// перерывы eye-saver (рамка и блокировка экрана), sleep-saver (рамка,
+// ужелтение экрана, принудительное меню выключения) и охрана neugier-guard
+// (рамка и невидимые окна, которые забирают ввод);
+// закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a).
+//
+// Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
+// посреди обновления пакета, пока pacman подменяет файлы, и падает на
+// недописанном («EyeSaver is not a type»). Новая версия берётся после
+// systemctl --user restart mos-shell (об этом пишет установщик).
+import Quickshell
+import Quickshell.Io
+
+ShellRoot {
+	settings.watchFiles: false
+
+	LayoutMenu {}
+	KillMode {}
+	ArkanStatus {}
+	RecordSign {}
+	EyeSaver { id: eyeSaver; guarded: neugierGuard.armed; secure: screenLock.secure }
+	SleepSaver { guarded: neugierGuard.armed }
+	NeugierGuard { id: neugierGuard; covered: eyeSaver.locked; secure: screenLock.secure }
+	ScreenLock { id: screenLock; eye: eyeSaver; guard: neugierGuard }
+
+	// win+q — общая клавиша intrusive: охрана взведена — авторизация,
+	// иначе перерыв eye-saver.
+	IpcHandler {
+		target: "intrusive"
+		function winq(): void {
+			console.info("win+q")
+			if (!neugierGuard.auth())
+				eyeSaver.lock()
+		}
+		function arm(): void {
+			console.info("win+alt+q")
+			neugierGuard.armNow()
+		}
+	}
+}

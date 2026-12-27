@@ -14,9 +14,9 @@ import (
 
 // Службы screenspy в systemd пользователя (dist/systemd/user).
 const (
-	ReplayTarget = "magicos-replay.target" // запускает правило sway при входе
-	replayPrefix = "magicos-replay@"
-	recordPrefix = "magicos-record@"
+	ReplayTarget = "mos-replay.target" // запускает правило sway при входе
+	replayPrefix = "mos-replay@"
+	recordPrefix = "mos-record@"
 	unitSuffix   = ".service"
 )
 
@@ -76,7 +76,7 @@ type unitStatus struct {
 }
 
 // ReadState — состояние служб screenspy. Включённый повтор — это ссылка
-// magicos-replay@<монитор>.service в magicos-replay.target.wants (её ставит
+// mos-replay@<монитор>.service в mos-replay.target.wants (её ставит
 // systemctl --user enable). Список файлов юнитов systemd показывает только
 // сам шаблон, поэтому имена берутся из папок .wants и загруженных служб, а
 // включена ли служба, отвечает systemd (GetUnitFileState).
@@ -134,7 +134,7 @@ func ReadState(conn *dbus.Conn) (State, error) {
 	return st, nil
 }
 
-// wantsReplays — мониторы, у которых есть ссылка в magicos-replay.target.wants
+// wantsReplays — мониторы, у которых есть ссылка в mos-replay.target.wants
 // (свои службы пользователя и общие из /etc).
 func wantsReplays() []string {
 	conf := os.Getenv("XDG_CONFIG_HOME")
@@ -154,7 +154,7 @@ func wantsReplays() []string {
 	return outs
 }
 
-// instance — монитор из имени службы шаблона (magicos-replay@HDMI-A-1.service).
+// instance — монитор из имени службы шаблона (mos-replay@HDMI-A-1.service).
 func instance(name, prefix string) (string, bool) {
 	rest, ok := strings.CutPrefix(name, prefix)
 	if !ok {

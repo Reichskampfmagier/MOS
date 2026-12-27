@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Здоровье архива — счётчики ошибок btrfs внутри него: записи, чтения,

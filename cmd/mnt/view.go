@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Колонки раздела: имя, размер, ФС, метка, точка монтирования (или почему

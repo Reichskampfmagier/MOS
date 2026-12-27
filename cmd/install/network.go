@@ -3,8 +3,8 @@ package main
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
-	"magicos/internal/wifi"
+	"mos/internal/theme"
+	"mos/internal/wifi"
 )
 
 // Пункт network. Провод живая среда поднимает сама — если кабель есть и

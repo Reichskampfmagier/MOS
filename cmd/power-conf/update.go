@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Команды служб отложенных действий (internal/power/units.go). Их вывод
@@ -29,7 +29,7 @@ const (
 
 // keyrings — пакеты ключей: после долгого перерыва без новых ключей
 // остальные пакеты не прошли бы проверку подписи.
-var keyrings = []string{"archlinux-keyring", "magicos-keyring"}
+var keyrings = []string{"archlinux-keyring", "mos-keyring"}
 
 // errTold — причину уже сказал pacman.
 var errTold = errors.New("")

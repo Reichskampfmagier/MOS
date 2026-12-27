@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/clock"
-	"magicos/internal/theme"
+	"mos/internal/clock"
+	"mos/internal/theme"
 )
 
 // Экран таймеров: табло с остатком выбранного таймера, под ним список.

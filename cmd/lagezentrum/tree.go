@@ -19,7 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Дерево базы слева. Обычные папки базы; скрытые (с точкой в начале), а

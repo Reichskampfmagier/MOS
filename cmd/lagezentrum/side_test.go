@@ -12,7 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // withMenu — таблица shelf с меню, фокус в меню.

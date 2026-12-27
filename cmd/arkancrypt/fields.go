@@ -9,8 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/polkit"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/theme"
 )
 
 // Поля секретов: пароль архива (secretField) и пароль системы (authField).

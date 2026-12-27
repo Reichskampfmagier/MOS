@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Панель графа — о том, что выбрано. Разделы — секторы: стоят на местах, название — в

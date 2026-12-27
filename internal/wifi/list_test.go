@@ -13,7 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 const dev = dbus.ObjectPath("/net/connman/iwd/0/29")

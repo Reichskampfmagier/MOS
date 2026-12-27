@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // layoutModel — место под Linux выбрано (249G на nvme0n1), открыт layout.

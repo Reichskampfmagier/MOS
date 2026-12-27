@@ -3,11 +3,11 @@ package main
 import (
 	"time"
 
-	"magicos/internal/screenspy"
+	"mos/internal/screenspy"
 )
 
 // clean — автоочистка: файлы screenspy старше заданного в каждом разделе
-// уходят в корзину. Запускает таймер magicos-screenspy-clean раз в день.
+// уходят в корзину. Запускает таймер mos-screenspy-clean раз в день.
 func clean() error {
 	s, err := screenspy.Load()
 	if err != nil {

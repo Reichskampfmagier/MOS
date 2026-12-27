@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // noted — та же база, где вид файла выбран: note.

@@ -11,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/polkit"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/theme"
 )
 
 var (

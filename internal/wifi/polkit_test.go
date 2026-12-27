@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/polkit"
+	"mos/internal/polkit"
 )
 
 // Пароль системы — в поле под строкой: неверный — «wrong password»

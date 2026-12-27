@@ -1,0 +1,12 @@
+# MOS powermenu: автосон «только в этот раз». Запускает помощник
+# power-conf autosleep once при выходе из системы: служба один раз усыпляет
+# компьютер, когда в системе никого нет 30 секунд, и завершается, как только
+# человек вернулся (компьютер проснулся или открылась сессия).
+[Unit]
+Description=MOS powermenu: sleep after logout, only this time
+
+[Service]
+# Отсчёт до сна для экрана входа (/run/mos-autosleep/status.json); служба остановлена — каталога нет.
+RuntimeDirectory=mos-autosleep
+ExecStart=/usr/lib/mos/power-conf autosleep-watch once
+Restart=on-failure

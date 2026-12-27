@@ -102,7 +102,7 @@ func (g *Gamma) Set(temp int) error {
 		if gc.size == 0 {
 			continue
 		}
-		f, err := unix.MemfdCreate("magicos-gamma", unix.MFD_CLOEXEC)
+		f, err := unix.MemfdCreate("mos-gamma", unix.MFD_CLOEXEC)
 		if err != nil {
 			return err
 		}

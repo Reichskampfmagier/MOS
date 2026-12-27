@@ -28,7 +28,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
 // collector — один ключ сводки и способ получить его значение. every —

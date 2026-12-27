@@ -17,28 +17,21 @@ import (
 // logind для этого не годится: он срабатывает один раз за простой, и
 // разбуженный компьютер, в который так никто и не вошёл, больше не засыпал.
 //
-//   - always — служба magicos-autosleep включена (systemctl enable):
+//   - always — служба mos-autosleep включена (systemctl enable):
 //     положение живёт в systemd и переживает перезагрузку;
-//   - once — запущена служба magicos-autosleep-once: усыпляет один раз после
+//   - once — запущена служба mos-autosleep-once: усыпляет один раз после
 //     выхода и завершается, когда человек вернулся (проснулся компьютер или
 //     открылась сессия);
 //   - off — обе выключены.
 //
 // Включает и выключает службы помощник power-conf через pkexec (polkit:
-// org.magicos.power.autosleep). Узнать положение может кто угодно.
+// org.mos.power.autosleep). Узнать положение может кто угодно.
 
 const (
-	AutosleepUnit     = "magicos-autosleep.service"
-	AutosleepOnceUnit = "magicos-autosleep-once.service"
-	ConfHelper        = "/usr/lib/magicos/power-conf"
+	AutosleepUnit     = "mos-autosleep.service"
+	AutosleepOnceUnit = "mos-autosleep-once.service"
+	ConfHelper        = "/usr/lib/mos/power-conf"
 )
-
-// LegacyAutosleepConf — файлы настройки logind, которыми автосон был
-// устроен раньше. Помощник их убирает.
-var LegacyAutosleepConf = []string{
-	"/etc/systemd/logind.conf.d/50-magicos-autosleep.conf",
-	"/run/systemd/logind.conf.d/50-magicos-autosleep-once.conf",
-}
 
 // autosleepState — положение по состоянию служб: включена ли основная
 // (UnitFileState) и работает ли разовая.

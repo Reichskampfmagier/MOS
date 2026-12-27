@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Чтение базы данных (.database) — в фоне: сам файл и свойства заметок из её

@@ -6,9 +6,9 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/polkit"
-	"magicos/internal/power"
-	"magicos/internal/userbus"
+	"mos/internal/polkit"
+	"mos/internal/power"
+	"mos/internal/userbus"
 )
 
 // backend — всё, что модель просит у системы. Тесты подставляют своё.
@@ -28,7 +28,7 @@ type backend interface {
 // обновлением (systemd) и автосон (помощник power-conf).
 const (
 	manageUnits     = "org.freedesktop.systemd1.manage-units"
-	autosleepAction = "org.magicos.power.autosleep"
+	autosleepAction = "org.mos.power.autosleep"
 )
 
 // system — настоящая система: systemd пользователя и системный, logind.
@@ -47,7 +47,7 @@ func connect() (*system, error) {
 		user.Close()
 		return nil, err
 	}
-	agent, err := polkit.New(sys, "/org/magicos/powermenu/polkit", manageUnits, autosleepAction)
+	agent, err := polkit.New(sys, "/org/mos/powermenu/polkit", manageUnits, autosleepAction)
 	if err != nil {
 		user.Close()
 		sys.Close()

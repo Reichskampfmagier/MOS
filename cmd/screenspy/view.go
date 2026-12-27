@@ -9,8 +9,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/screenspy"
-	"magicos/internal/theme"
+	"mos/internal/screenspy"
+	"mos/internal/theme"
 )
 
 // Окно — строчное, без рамки, как intrusive. Сверху — заголовок с

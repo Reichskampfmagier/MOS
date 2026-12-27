@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Сокет: первое окно слушает, второе — нет; нажатие доходит и подтверждается.

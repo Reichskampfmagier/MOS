@@ -15,7 +15,7 @@ import (
 	"golang.org/x/image/math/f64"
 	"golang.org/x/image/math/fixed"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Подписи на карте рисуются в самой картинке кадра, без фона: буквы с

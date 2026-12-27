@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // randomObjects — n объектов вокруг (lon, lat): точки, линии и зоны

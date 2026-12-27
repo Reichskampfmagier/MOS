@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/clock"
-	"magicos/internal/theme"
+	"mos/internal/clock"
+	"mos/internal/theme"
 )
 
 // В 11:00 событие в 23:00 — тусклое; в 22:59 — яркое; через сутки — нет.

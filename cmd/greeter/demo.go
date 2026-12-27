@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // demoSleep — отсчёт автосна понарошку: 30 секунд от start, по кругу (как

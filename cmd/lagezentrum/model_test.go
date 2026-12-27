@@ -8,7 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // sized — модель окна w×h с настройками set.

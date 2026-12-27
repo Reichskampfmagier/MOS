@@ -11,9 +11,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/notify"
-	"magicos/internal/screenspy"
-	"magicos/internal/userbus"
+	"mos/internal/notify"
+	"mos/internal/screenspy"
+	"mos/internal/userbus"
 )
 
 // runRecord — запись монитора в файл: настройки из файла и gpu-screen-recorder

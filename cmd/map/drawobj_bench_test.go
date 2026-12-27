@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Замеры отрисовки объектов на большом кадре: одна точка — доли

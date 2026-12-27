@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // D на экране времени — компактный режим; в нём работает только D;

@@ -10,7 +10,7 @@ import (
 	"sort"
 	"sync"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Слой объектов холста — тайлами, как сама карта: тысячи объектов не

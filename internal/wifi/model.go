@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
-	"magicos/internal/wg"
+	"mos/internal/theme"
+	"mos/internal/wg"
 )
 
 // DiagEvery — как часто спрашивать у iwd сигнал и скорости, пока есть

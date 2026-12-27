@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"magicos/internal/desktop"
+	"mos/internal/desktop"
 )
 
 func noLook(string) (string, error) { return "", errors.New("not found") }
@@ -34,7 +34,7 @@ Keywords[ru]=интернет;сеть\;веб;
 Exec=/usr/lib/firefox/firefox %u
 Terminal=false
 StartupWMClass=firefox
-X-MagicOS-Mode=bogus
+X-MOS-Mode=bogus
 
 [Desktop Action new-window]
 Name=New Window
@@ -79,7 +79,7 @@ func TestParseEntryDBus(t *testing.T) {
 }
 
 func TestParseEntryNameFallback(t *testing.T) {
-	a, ok := parse(t, "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\nX-MagicOS-Mode=full\n", env{})
+	a, ok := parse(t, "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\nX-MOS-Mode=full\n", env{})
 	if !ok || a.Name != "Foo" || a.Mode != ModeFull {
 		t.Fatalf("%v %+v", ok, a)
 	}
@@ -88,7 +88,7 @@ func TestParseEntryNameFallback(t *testing.T) {
 // Высота строки — только число с px или %: другое до kitty не доходит.
 func TestParseEntryCellHeight(t *testing.T) {
 	for in, want := range map[string]string{"3px": "3px", "10%": "10%", "3": "", "": "", "3px\\nshell=x": "", "-o x": ""} {
-		if a, ok := parse(t, "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\nTerminal=true\nX-MagicOS-CellHeight="+in+"\n", env{}); !ok || a.CellH != want {
+		if a, ok := parse(t, "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo\nTerminal=true\nX-MOS-CellHeight="+in+"\n", env{}); !ok || a.CellH != want {
 			t.Errorf("%q: %v %q", in, ok, a.CellH)
 		}
 	}

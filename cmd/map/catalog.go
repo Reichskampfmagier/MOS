@@ -166,7 +166,7 @@ func catalogPath() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(base, "magicos", "map", CatalogFile)
+	return filepath.Join(base, "mos", "map", CatalogFile)
 }
 
 // loadCatalog — каталог из кеша path, если он свежий, иначе с сервера url

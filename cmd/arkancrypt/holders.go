@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // holder — процесс, который держит файл внутри архива: как у fuser -m —

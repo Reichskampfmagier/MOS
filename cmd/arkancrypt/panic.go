@@ -15,7 +15,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Тревожная кнопка (ctrl+win+a, arkancrypt panic):
@@ -414,7 +414,7 @@ func (m model) panicRows(st theme.Styles, w, n int) []string {
 // окошко ArkanStatus (quickshell) переносит окно за фокусом: сменили
 // монитор или рабочий стол — окно переходит туда же, как принудительное
 // меню выключения.
-const PanicMark = "magicos-arkancrypt-panic"
+const PanicMark = "mos-arkancrypt-panic"
 
 // pinPanic — экран тревоги открылся (on) — пометить окно и перенести на
 // рабочий стол в фокусе, по центру, с фокусом; закрылся — снять метку,

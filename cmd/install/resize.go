@@ -30,7 +30,7 @@ var runOut = func(name string, args ...string) ([]byte, error) {
 }
 
 // probeDir — где на время подсчёта подключается btrfs; тесты подменяют.
-var probeDir = func() (string, error) { return os.MkdirTemp("", "magicos-probe-") }
+var probeDir = func() (string, error) { return os.MkdirTemp("", "mos-probe-") }
 
 // resizable — можно ли вообще менять размер куска; "" — можно, иначе почему
 // нет (коротко, для строки).

@@ -28,7 +28,7 @@ import (
 	"math/rand"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Геометрия платы — размеры макета (строка 120 HTML), уменьшенные на 40%

@@ -7,8 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
-	"magicos/internal/wifi"
+	"mos/internal/theme"
+	"mos/internal/wifi"
 )
 
 // Экран — весь терминал, всё по центру: маленькое «welcome to», логотип,
@@ -19,7 +19,7 @@ import (
 // Подсказки клавиш — по центру нижней линии рамки.
 //
 //	                    welcome to
-//	                 MAGICOS (картинка)
+//	                 MOS (картинка)
 //	  ──────────────────────────────────────────
 //
 //	┌─ installer ───────────┬──────────────────────────────────┐
@@ -30,7 +30,7 @@ import (
 //	│  ○ disk               │                                  │
 //	│                       │                                  │
 //	├───────────────────────┴──────────────────────────────────┤
-//	│  install magicos   user, disk first                      │
+//	│  install mos   user, disk first                          │
 //	└──────────── ↑↓ move · enter open · q quit ───────────────┘
 const (
 	leftMin  = 14         // левая часть — не уже (и не уже заголовка в верхней линии)
@@ -48,7 +48,7 @@ var about = [...]string{
 	itemKeyboard: "keyboard layouts",
 	itemHostname: "name of this computer in the network",
 	itemUser:     "your account: name and password",
-	itemDisk:     "where magicos goes",
+	itemDisk:     "where mos goes",
 }
 
 func (m model) View() tea.View {
@@ -182,7 +182,7 @@ func (m model) leftLines(w int) []string {
 // задано; иначе — чего не хватает. С вопросом — «install?».
 func (m model) installLine(w int) string {
 	st := m.st
-	label := "install magicos"
+	label := "install mos"
 	cur := m.cursor == itemInstall
 	lead := "  "
 	if cur {

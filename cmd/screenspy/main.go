@@ -1,4 +1,4 @@
-// screenspy — строчная утилита MagicOS: скриншоты, запись экрана и
+// screenspy — строчная утилита MOS: скриншоты, запись экрана и
 // мгновенный повтор. Без аргументов — окно (строчное, прямо под командой):
 // сводка, вкладки screenshots, recording, instant replay и их настройки.
 // Команды — их вызывают клавиши sway, службы systemd и само окно:
@@ -15,12 +15,12 @@
 //	screenspy record toggle-all        — запись всех мониторов (win+shift+Print)
 //	screenspy clean                    — автоочистка: старые файлы в корзину (таймер раз в день)
 //	screenspy run replay|record <монитор> — сам повтор или запись: запускают службы
-//	                                     magicos-replay@ и magicos-record@
+//	                                     mos-replay@ и mos-record@
 //	screenspy saved <файл> <тип>       — после сохранения повтора: вызывает gpu-screen-recorder (-sc)
-//	screenspy failed <служба>          — запись или повтор упали: уведомление (magicos-screenspy-failed@)
+//	screenspy failed <служба>          — запись или повтор упали: уведомление (mos-screenspy-failed@)
 //
-// Что включено, живёт в systemd (службы magicos-replay@ и magicos-record@), параметры —
-// в ~/.config/magicos/screenspy.json (internal/screenspy).
+// Что включено, живёт в systemd (службы mos-replay@ и mos-record@), параметры —
+// в ~/.config/mos/screenspy.json (internal/screenspy).
 package main
 
 import (
@@ -30,8 +30,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/notify"
-	"magicos/internal/theme"
+	"mos/internal/notify"
+	"mos/internal/theme"
 )
 
 const usage = `usage:

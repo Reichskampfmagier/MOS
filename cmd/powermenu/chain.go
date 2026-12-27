@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 // Верхний блок — строка статуса и цепочка: что произойдёт, по шагам.

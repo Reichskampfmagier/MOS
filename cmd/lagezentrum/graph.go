@@ -13,8 +13,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/database"
-	"magicos/internal/theme"
+	"mos/internal/database"
+	"mos/internal/theme"
 )
 
 // Глобальный граф (Ctrl+Y): каждый файл базы — точка, ссылка — линия. Это вкладка, как

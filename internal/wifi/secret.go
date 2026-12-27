@@ -16,20 +16,20 @@ import (
 	"github.com/godbus/dbus/v5"
 	"rsc.io/qr"
 
-	"magicos/internal/polkit"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/theme"
 )
 
 // Пароль и QR известной сети. Сохранённые пароли iwd лежат в /var/lib/iwd,
 // их читает только root, поэтому их читает помощник wifi-pass, запущенный
 // через pkexec по своему polkit-правилу: пароль системы спрашивается
-// каждый раз (dist/polkit-1/actions/org.magicos.wifi.policy) — в поле под
+// каждый раз (dist/polkit-1/actions/org.mos.wifi.policy) — в поле под
 // строкой, через нашего агента polkit (polkit.go). Пароль сети приходит
 // через канал из вывода помощника, показывается под строкой и сам
 // скрывается через RevealFor или по любой клавише; после этого затирается.
 
 // helperPath — помощник (cmd/wifi-pass, ставится пакетом).
-const helperPath = "/usr/lib/magicos/wifi-pass"
+const helperPath = "/usr/lib/mos/wifi-pass"
 
 // RevealFor — сколько показывать пароль или QR.
 const RevealFor = 30 * time.Second

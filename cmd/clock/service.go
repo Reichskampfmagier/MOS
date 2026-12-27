@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // Таймеры, будильники, секундомеры и события календаря живут в службе
@@ -171,7 +171,7 @@ func busError(err error) string {
 	case "org.freedesktop.DBus.Error.ServiceUnknown":
 		return "clockd not running"
 	case "org.freedesktop.DBus.Error.UnknownMethod":
-		return "clockd is outdated: systemctl --user restart magicos-clockd" // пакет обновили, а служба прежняя
+		return "clockd is outdated: systemctl --user restart mos-clockd" // пакет обновили, а служба прежняя
 	}
 	return err.Error()
 }

@@ -60,14 +60,14 @@ func TestCheck(t *testing.T) {
 
 func TestUnitNameRoundTrip(t *testing.T) {
 	cases := map[string]Request{
-		"magicos-power-logout":                 {Action: Logout},
-		"magicos-power-suspend":                {Action: Suspend},
-		"magicos-power-reboot":                 {Action: Reboot},
-		"magicos-power-poweroff-update":        {Action: Poweroff, Update: true},
-		"magicos-power-reboot-update-anyway":   {Action: Reboot, Update: true, OnError: GoOnError},
-		"magicos-power-poweroff-update-anyway": {Action: Poweroff, Update: true, OnError: GoOnError},
-		"magicos-power-logout-locked":          {Action: Logout, Locked: true},
-		"magicos-power-reboot-update-locked":   {Action: Reboot, Update: true, Locked: true},
+		"mos-power-logout":                 {Action: Logout},
+		"mos-power-suspend":                {Action: Suspend},
+		"mos-power-reboot":                 {Action: Reboot},
+		"mos-power-poweroff-update":        {Action: Poweroff, Update: true},
+		"mos-power-reboot-update-anyway":   {Action: Reboot, Update: true, OnError: GoOnError},
+		"mos-power-poweroff-update-anyway": {Action: Poweroff, Update: true, OnError: GoOnError},
+		"mos-power-logout-locked":          {Action: Logout, Locked: true},
+		"mos-power-reboot-update-locked":   {Action: Reboot, Update: true, Locked: true},
 	}
 	for name, r := range cases {
 		if got := r.UnitName(); got != name {
@@ -80,9 +80,9 @@ func TestUnitNameRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []string{"magicos-clockd.service", "magicos-power-", "magicos-power-halt.timer",
-		"magicos-power-suspend-update.timer", "magicos-power-reboot-anyway", "magicos-power-reboot-update-x",
-		"magicos-power-locked", "magicos-power-logout-locked-locked"} {
+	for _, bad := range []string{"mos-clockd.service", "mos-power-", "mos-power-halt.timer",
+		"mos-power-suspend-update.timer", "mos-power-reboot-anyway", "mos-power-reboot-update-x",
+		"mos-power-locked", "mos-power-logout-locked-locked"} {
 		if r, ok := parseUnit(bad); ok {
 			t.Errorf("parse %q: %+v, want not ours", bad, r)
 		}
@@ -130,13 +130,13 @@ func TestCalendar(t *testing.T) {
 func TestPendings(t *testing.T) {
 	deadline := time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)
 	us := []unitStatus{
-		{Name: "magicos-power-poweroff-update.service", ActiveState: "activating"},
-		{Name: "magicos-power-poweroff-update.timer", ActiveState: "active", Path: "/t1"},
-		{Name: "magicos-power-suspend.timer", ActiveState: "active", Path: "/t2"},
-		{Name: "magicos-power-suspend.service", ActiveState: "inactive"},
-		{Name: "magicos-power-reboot-update-anyway.service", ActiveState: "failed"},
-		{Name: "magicos-power-logout.timer", ActiveState: "inactive"},
-		{Name: "magicos-power-weird.timer", ActiveState: "active"},
+		{Name: "mos-power-poweroff-update.service", ActiveState: "activating"},
+		{Name: "mos-power-poweroff-update.timer", ActiveState: "active", Path: "/t1"},
+		{Name: "mos-power-suspend.timer", ActiveState: "active", Path: "/t2"},
+		{Name: "mos-power-suspend.service", ActiveState: "inactive"},
+		{Name: "mos-power-reboot-update-anyway.service", ActiveState: "failed"},
+		{Name: "mos-power-logout.timer", ActiveState: "inactive"},
+		{Name: "mos-power-weird.timer", ActiveState: "active"},
 	}
 	since := deadline.Add(-time.Hour)
 	next := func(p dbus.ObjectPath) (time.Time, time.Time, error) {

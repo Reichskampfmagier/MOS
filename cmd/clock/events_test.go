@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/clock"
-	"magicos/internal/theme"
+	"mos/internal/clock"
+	"mos/internal/theme"
 )
 
 func TestEventState(t *testing.T) {

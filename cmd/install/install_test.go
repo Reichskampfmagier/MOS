@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
-// fakeInstaller — скрипт вместо magicos-install: печатает строки, проверяет,
+// fakeInstaller — скрипт вместо mos-install: печатает строки, проверяет,
 // что файл паролей есть и данные для плагина переданы, и выходит с кодом code.
 func fakeInstaller(t *testing.T, ok bool) {
 	t.Helper()
@@ -21,10 +21,10 @@ func fakeInstaller(t *testing.T, ok bool) {
 	}
 	script := "#!/bin/sh\n" +
 		"for a; do case $prev in --creds) test -s \"$a\" || exit 3;; esac; prev=$a; done\n" +
-		"test -s \"$MAGICOS_EXTRA\" || exit 4\n" +
+		"test -s \"$MOS_EXTRA\" || exit 4\n" +
 		"echo 'Formatting /dev/nvme0n1p4'\nprintf '\\033[32mInstalling packages\\033[0m\\n'\n" +
 		"echo '" + last + "'\nexit " + code + "\n"
-	p := filepath.Join(dir, "magicos-install")
+	p := filepath.Join(dir, "mos-install")
 	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestInstall(t *testing.T) {
 		t.Error("creds file must be removed after install")
 	}
 	fr := frame(m)
-	for _, s := range []string{"magicos is installed", "Installing packages", "enter reboot"} {
+	for _, s := range []string{"mos is installed", "Installing packages", "enter reboot"} {
 		if !strings.Contains(fr, s) {
 			t.Errorf("frame has no %q:\n%s", s, fr)
 		}

@@ -1,6 +1,6 @@
 package main
 
-import "magicos/internal/theme"
+import "mos/internal/theme"
 
 // Своё поверх Neovim: метки Lagezentrum привязаны к тексту через extmark
 // и едут вместе с ним, когда выше вставляют или удаляют строки. Рисует

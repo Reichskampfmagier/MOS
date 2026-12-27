@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/image/vector"
 
-	"magicos/internal/geo"
-	"magicos/internal/theme"
+	"mos/internal/geo"
+	"mos/internal/theme"
 )
 
 // Карта VPN — справа от списка на вкладке vpn (docs/specs/wifi.md, «Карта

@@ -6,13 +6,13 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Логотип знаками — под размер экрана: клетками или словом.
 func TestLogoChars(t *testing.T) {
 	st := theme.New()
-	for _, c := range []struct{ w, h, rows int }{{200, 60, Rows}, {30, 60, 1}, {200, 3, 1}} {
+	for _, c := range []struct{ w, h, rows int }{{200, 60, Rows}, {20, 60, 1}, {200, 3, 1}} {
 		l := Chars(st, c.w, c.h)
 		if len(l) != c.rows {
 			t.Errorf("%dx%d: %d rows, want %d", c.w, c.h, len(l), c.rows)

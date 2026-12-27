@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // На шкале дня шириной 52 (2 знака на час, отступ 1) — ▲ на часах

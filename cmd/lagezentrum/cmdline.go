@@ -8,7 +8,7 @@ import (
 
 // Командная строка, меню дополнения и сообщения Neovim (ext_cmdline,
 // ext_popupmenu, ext_messages): Neovim их не рисует, а присылает
-// событиями; рисует Lagezentrum в стиле MagicOS (cmdview.go).
+// событиями; рисует Lagezentrum в стиле MOS (cmdview.go).
 //
 // Сообщения Neovim сам не убирает (msg_clear почти не приходит):
 // сообщение висит до следующей клавиши, ушедшей в Neovim (clearMessages).

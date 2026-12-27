@@ -7,12 +7,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Пункт hostname — имя компьютера в сети. Справа:
 //
-//	 hostname  ● magicos
+//	 hostname  ● mos
 //
 //	 name of this computer in the network
 //	 ┌──────────────────────────────────┐
@@ -22,10 +22,10 @@ import (
 //
 // Enter (или →) на пункте — поле с нынешним именем. Буквы в поле — просто
 // буквы, заглавные можно. Enter — сохранить, Esc — вернуть
-// как было. Сохранить пустое поле — имя по умолчанию, magicos.
+// как было. Сохранить пустое поле — имя по умолчанию, mos.
 
 const (
-	hostDefault = "magicos"
+	hostDefault = "mos"
 	hostMax     = 63 // длиннее имя в сети быть не может
 )
 

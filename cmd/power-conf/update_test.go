@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Лишнего помощник не принимает. Верных команд здесь нет: они настоящие.

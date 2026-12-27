@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/geo"
+	"mos/internal/geo"
 )
 
 // Навигация: стрелки, зум клавишами + и −, перетаскивание мышью (левая

@@ -1,8 +1,8 @@
-// install — установщик MagicOS. Полноэкранный: на живом образе его
+// install — установщик MOS. Полноэкранный: на живом образе его
 // открывает kitty на весь экран (cage). Сверху логотип, посередине то, что
 // настраивает каждый (сеть, раскладки, имя, пользователь, диск), внизу —
 // install. Ставит систему archinstall, тихо, по файлам, которые готовит
-// установщик (config.go, install.go). На образе — команда magicos-installer
+// установщик (config.go, install.go). На образе — команда mos-installer
 // (iso/build.sh).
 //
 //	install            — меню установки;
@@ -15,8 +15,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
-	"magicos/internal/wifi"
+	"mos/internal/theme"
+	"mos/internal/wifi"
 )
 
 func main() {

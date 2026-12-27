@@ -25,7 +25,7 @@ var Actions = []Action{AreaClip, AreaEdit, Full, RecordOne, RecordAll, ReplaySav
 
 // DefaultKeys — клавиши по умолчанию: как было в конфиге sway автора, плюс
 // запись (win+ctrl — монитор с фокусом, win+shift — все). Те же стоят в
-// dist/sway/config.d/50-magicos-screenspy.conf.
+// dist/sway/config.d/50-mos-screenspy.conf.
 var DefaultKeys = map[Action]string{
 	AreaClip:   "Print",
 	AreaEdit:   "Ctrl+Print",
@@ -152,7 +152,7 @@ func (s *Settings) SetKey(a Action, combo string) error {
 }
 
 // KeysFile — файл переназначенных клавиш в ConfDir. Его подключает
-// /etc/sway/config.d/50-magicos-screenspy.conf (include): нет файла —
+// /etc/sway/config.d/50-mos-screenspy.conf (include): нет файла —
 // остаются клавиши по умолчанию.
 const KeysFile = "screenspy-keys.conf"
 

@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Компактный режим: D на экране времени. Остаётся только клетка «local
@@ -17,7 +17,7 @@ import (
 // сработало. В настройках — открывать ли окно сразу в компактном режиме.
 
 // Размер окна в знаках: компактный и полный (полный — как в
-// magicos-clock.service).
+// mos-clock.service).
 const (
 	CompactCols, CompactRows = 40, 11 // клетка впритык: без пустых строк сверху и снизу
 	FullCols, FullRows       = 80, 20

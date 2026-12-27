@@ -773,9 +773,9 @@ const WorldVersion = 2
 // regionMeta — наши метаданные в файле PMTiles: версия тайлов и контур
 // области (для перевода заново без каталога).
 type regionMeta struct {
-	Tiles int            `json:"magicos_tiles"`
-	Rings [][][2]float64 `json:"magicos_rings,omitempty"`
-	Holes [][][2]float64 `json:"magicos_holes,omitempty"`
+	Tiles int            `json:"mos_tiles"`
+	Rings [][][2]float64 `json:"mos_rings,omitempty"`
+	Holes [][][2]float64 `json:"mos_holes,omitempty"`
 }
 
 // tilesMeta — метаданные PMTiles (JSON) для области с контуром poly,

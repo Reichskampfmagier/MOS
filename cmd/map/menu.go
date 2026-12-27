@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Меню (CLAUDE.md): клавиша открывает список поверх карты, ↑↓ — выбрать

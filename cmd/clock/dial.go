@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Аналоговый циферблат на экране времени — обычным текстом, точками

@@ -4,7 +4,7 @@ import (
 	"image/color"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Анимация значка при открытии и закрытии. Открытие — с поля пароля до

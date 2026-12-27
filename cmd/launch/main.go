@@ -1,11 +1,11 @@
-// launch — меню запуска приложений MagicOS (win+d).
+// launch — меню запуска приложений MOS (win+d).
 //
-//	launch          — само меню (в окне, которое держит служба magicos-launch)
+//	launch          — само меню (в окне, которое держит служба mos-launch)
 //	launch --toggle — win+d: показать, спрятать или перенести окно меню
 //	launch --list   — какие приложения видит лаунчер
 //
 // Окно — обычное плавающее kitty-окно (правило sway), его держит скрытым
-// в scratchpad служба magicos-launch; win+d показывает и прячет его через
+// в scratchpad служба mos-launch; win+d показывает и прячет его через
 // sway (internal/menuwin) — та же схема, что у часов.
 package main
 
@@ -15,7 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func main() {

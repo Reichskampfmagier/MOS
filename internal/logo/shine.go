@@ -9,7 +9,7 @@ import (
 	"math"
 	"sync"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Блик (shine sweep) — анимация логотипа на экране входа, как в аниме:

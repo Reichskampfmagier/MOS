@@ -1,7 +1,7 @@
 // geoip-update — скачивает и обновляет базу «IP → страна» DB-IP Lite для
-// карты на вкладке vpn утилиты wifi (internal/geo). Ставится пакетом magicos.
+// карты на вкладке vpn утилиты wifi (internal/geo). Ставится пакетом mos.
 //
-// Запускает его таймер systemd (dist/geoip/magicos-geoip-update.timer):
+// Запускает его таймер systemd (dist/geoip/mos-geoip-update.timer):
 // вскоре после загрузки и раз в день. Решает сам:
 //   - базы нет (первый запуск) — качает;
 //   - база моложе недели — ничего не делает;
@@ -13,7 +13,7 @@
 // же файл и только этой датой: дата последней проверки не годится — новый
 // месяц, собранный до неё, выглядел бы неизменившимся и пропускался.
 //
-// Работает от своего пользователя magicos-geoip и пишет только в свою папку
+// Работает от своего пользователя mos-geoip и пишет только в свою папку
 // ($STATE_DIRECTORY от systemd). Новая база качается рядом, распаковывается
 // с ограничением размера, проверяется и только потом одним rename заменяет
 // старую: битый файл карту не ломает.
@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/geo"
+	"mos/internal/geo"
 )
 
 const (
@@ -117,7 +117,7 @@ func fetch(client *http.Client, url, since, path string) (got bool, modified str
 	if err != nil {
 		return false, "", err
 	}
-	req.Header.Set("User-Agent", "magicos-geoip")
+	req.Header.Set("User-Agent", "mos-geoip")
 	if since != "" {
 		req.Header.Set("If-Modified-Since", since)
 	}

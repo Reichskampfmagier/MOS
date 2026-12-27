@@ -10,7 +10,7 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Быстрые метки в линии под секцией mode — картинкой kitty, как шкала

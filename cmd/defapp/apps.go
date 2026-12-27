@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"magicos/internal/desktop"
+	"mos/internal/desktop"
 )
 
 // appInfo — приложение для списка выбора. mimes — типы, которые оно само

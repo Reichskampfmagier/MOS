@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // Сработавшее и не погашенное: таймер (alert), будильник и событие

@@ -1,6 +1,6 @@
 package main
 
-// aliastool — строчная утилита MagicOS для алиасов шелла входа. Показывает
+// aliastool — строчная утилита MOS для алиасов шелла входа. Показывает
 // алиасы из rc-файла (~/.bashrc или ~/.zshrc): F или Enter правит команду
 // выбранного алиаса, a добавляет новый (имя + команда), x убирает с
 // подтверждением. Свои алиасы утилита держит в блоке-маркерах rc-файла.
@@ -15,7 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // NameLimit — самое длинное имя алиаса, в знаках.

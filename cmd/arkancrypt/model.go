@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/polkit"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/theme"
 )
 
 // arkancrypt — окно архива: состояние, место, кто держит файлы. F — открыть
@@ -28,7 +28,7 @@ import (
 const RefreshEvery = time.Second
 
 // runWindow — окно архива; window — в своём окне kitty (служба
-// magicos-arkancrypt, win+shift+a), а не в строках терминала.
+// mos-arkancrypt, win+shift+a), а не в строках терминала.
 func runWindow(p paths, window bool) {
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
@@ -37,7 +37,7 @@ func runWindow(p paths, window bool) {
 	defer conn.Close()
 	// Пароль системы: подключить файл как диск (открытие и создание) и права
 	// на новую файловую систему (создание).
-	agent, err := polkit.New(conn, "/org/magicos/arkancrypt/polkit", actLoopSetup, actTakeOwnership)
+	agent, err := polkit.New(conn, "/org/mos/arkancrypt/polkit", actLoopSetup, actTakeOwnership)
 	if err != nil {
 		fail(err)
 	}

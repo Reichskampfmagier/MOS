@@ -10,8 +10,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
-	"magicos/internal/wg"
+	"mos/internal/theme"
+	"mos/internal/wg"
 )
 
 // longNames — снимок, где у известных сетей имена по n знаков.

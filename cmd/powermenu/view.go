@@ -12,9 +12,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/polkit"
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 // passLimit — самый длинный пароль системы, в знаках.
@@ -157,7 +157,7 @@ func (m model) body(st theme.Styles, w int) []string {
 }
 
 // Окно (--window): рамка, внутри поле в знак слева и справа и пустая
-// строка сверху и снизу. Размер окна (служба magicos-powermenu) — такой,
+// строка сверху и снизу. Размер окна (служба mos-powermenu) — такой,
 // чтобы меню влезало целиком при любом выборе: это проверяет
 // TestWindowFits.
 const (

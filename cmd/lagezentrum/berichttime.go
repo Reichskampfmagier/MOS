@@ -5,8 +5,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/database"
-	"magicos/internal/theme"
+	"mos/internal/database"
+	"mos/internal/theme"
 )
 
 // Время блока журнала (bericht.go) меняется на своём месте, слева от листа: ← в

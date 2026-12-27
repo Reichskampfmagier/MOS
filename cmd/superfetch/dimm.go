@@ -4,8 +4,8 @@ package main
 // кэш хранит до перезагрузки.
 //
 // SMBIOS (dmidecode -t memory -t processor) без root не читается. Утилита
-// запускает помощника /usr/lib/magicos/superfetch-helper через pkexec — без
-// пароля: действие org.magicos.superfetch.memory разрешено в активной
+// запускает помощника /usr/lib/mos/superfetch-helper через pkexec — без
+// пароля: действие org.mos.superfetch.memory разрешено в активной
 // сессии (allow_active=yes, как у списка VPN в wifi). Помощник печатает
 // сводку конфигурации первой строкой, ниже — планки. Ответ идёт прямо в
 // модель, а его копия — в кэш ~/.cache/superfetch, с номером загрузки
@@ -24,12 +24,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
 const (
 	// helperPath — куда пакет ставит помощника (PKGBUILD).
-	helperPath = "/usr/lib/magicos/superfetch-helper"
+	helperPath = "/usr/lib/mos/superfetch-helper"
 
 	// dash — неизвестное значение, как в wifi.
 	dash = "—"

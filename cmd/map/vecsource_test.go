@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // testRegion — файл региона в памяти: один тайл z14 (testMVT: дорога и

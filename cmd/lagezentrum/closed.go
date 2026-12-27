@@ -3,7 +3,7 @@ package main
 import (
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Нет доступа к архиву: база в архиве arkancrypt (так выбрано на экране

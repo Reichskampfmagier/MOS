@@ -19,20 +19,20 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
 // Маркеры блока: свои алиасы утилита держит между ними; блок виден
 // в файле и выкидывается вручную.
 const (
-	blockStart = "# magicos alias: start"
-	blockEnd   = "# magicos alias: end"
+	blockStart = "# mos alias: start"
+	blockEnd   = "# mos alias: end"
 )
 
-// hookLine — подключение оболочки MagicOS (функция ex и что появится потом).
+// hookLine — подключение оболочки MOS (функция ex и что появится потом).
 // Живёт первой строкой блока; ставит её ensureHook (aliastool --ensure при
 // каждом входе в сеанс). Нет файла (пакет удалён) — строка ничего не делает.
-const hookLine = "[ -r /usr/share/magicos/shellrc ] && . /usr/share/magicos/shellrc"
+const hookLine = "[ -r /usr/share/mos/shellrc ] && . /usr/share/mos/shellrc"
 
 var (
 	// ErrExists — алиас с таким именем уже есть.

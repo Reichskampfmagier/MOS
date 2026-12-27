@@ -7,9 +7,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/logo"
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/logo"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 // Вход — как в консоли (tty): одно поле, сначала логин, Enter — greetd

@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/clock"
-	"magicos/internal/theme"
+	"mos/internal/clock"
+	"mos/internal/theme"
 )
 
 // Экран секундомеров: табло ЧЧ:ММ:СС.д выбранного секундомера, под ним

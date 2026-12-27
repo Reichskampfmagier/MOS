@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Выделение в дереве — как в ex: Space — ровно строка под курсором,

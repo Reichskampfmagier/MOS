@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Список под верхним блоком. Вкладки — в линии-разделителе над ним,

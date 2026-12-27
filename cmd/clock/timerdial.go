@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Циферблат выбранного таймера (схема clock_timer_screen_v1): круг — вся

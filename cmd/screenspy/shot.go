@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/screenspy"
+	"mos/internal/screenspy"
 )
 
 // Скриншоты — как было в конфиге sway автора: slurp выделяет зону, grim
 // снимает, wl-copy кладёт в буфер обмена, swappy — редактор (до своего
-// редактора скриншотов MagicOS).
+// редактора скриншотов MOS).
 //
 //	area — зона → файл в папке скриншотов и буфер обмена
 //	edit — зона → swappy (сохраняет он сам, по своей кнопке)

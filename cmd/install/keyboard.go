@@ -9,8 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/layouts"
-	"magicos/internal/theme"
+	"mos/internal/layouts"
+	"mos/internal/theme"
 )
 
 // Пункт keyboard — раскладки клавиатуры, как в layouttool, только без

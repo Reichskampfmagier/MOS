@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Все сочетания приложения — с модификаторами, во всех панелях: буквы без

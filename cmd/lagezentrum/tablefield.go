@@ -11,8 +11,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/database"
-	"magicos/internal/theme"
+	"mos/internal/database"
+	"mos/internal/theme"
 )
 
 // Правка ячейки. Поле — прямо в ней: Enter сохраняет, Esc оставляет как было,

@@ -15,7 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/neovim/go-client/nvim"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Запись правок таблицы. На экране правка видна сразу, на диск она ложится в

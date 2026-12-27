@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Векторные тайлы скачанных областей (PMTiles, переведённые из файлов
@@ -20,7 +20,7 @@ import (
 
 // RegionsDir — папка скачанных областей по умолчанию, от $XDG_DATA_HOME:
 // в ней <имя>.pmtiles и <имя>.osm.pbf (имя — catArea.fileID).
-const RegionsDir = "magicos/map/regions"
+const RegionsDir = "mos/map/regions"
 
 // vecSource — открытый файл области.
 type vecSource struct {

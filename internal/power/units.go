@@ -7,7 +7,7 @@ import (
 )
 
 // Отложенное действие — таймер systemd с одноимённой службой. Имя говорит,
-// что будет: magicos-power-<действие>[-update[-anyway]][-locked]. Без обновления
+// что будет: mos-power-<действие>[-update[-anyway]][-locked]. Без обновления
 // таймер живёт у systemd пользователя: пароль не нужен (logind разрешает
 // своей активной сессии выключать, усыплять и выходить). С обновлением —
 // у системного systemd: pacman работает от root, поэтому запуск такого
@@ -21,7 +21,7 @@ import (
 // командами службы, поэтому их вид менять нельзя.
 
 // UnitPrefix — начало имён таймеров и служб powermenu.
-const UnitPrefix = "magicos-power-"
+const UnitPrefix = "mos-power-"
 
 // StayUnit — отметка «после обновления не выключаться»: системная служба,
 // которая ничего не делает, а только есть. Запустить её — с паролем, как и
@@ -88,7 +88,7 @@ func (r Request) Commands(session string) []Command {
 		cmds = append(cmds, Command{
 			Argv: []string{inhibit,
 				"--what=shutdown:sleep:idle:handle-lid-switch",
-				"--who=MagicOS powermenu",
+				"--who=MOS powermenu",
 				"--why=Updating before " + r.Action.Name(),
 				ConfHelper, "update"},
 			IgnoreFailure: r.OnError == GoOnError,
@@ -108,7 +108,7 @@ func (r Request) Commands(session string) []Command {
 
 // Description — подпись таймера и службы (видна в systemctl list-timers).
 func (r Request) Description() string {
-	s := "MagicOS powermenu: " + r.Action.Name()
+	s := "MOS powermenu: " + r.Action.Name()
 	if r.Update {
 		s += " after update"
 	}

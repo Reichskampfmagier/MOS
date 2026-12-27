@@ -10,14 +10,14 @@ import (
 )
 
 // Когда что-нибудь срабатывает, служба включает сигнал на RingFor и зовёт
-// окно часов: magicos-clock --show — открыть его, достать из scratchpad sway,
+// окно часов: mos-clock --show — открыть его, достать из scratchpad sway,
 // где его спрятал win+w, или перенести на рабочий стол, где фокус. Окно
 // одно: оно открывается через systemd (WindowUnit) и само видит
 // сработавшее по сигналу Changed. Не вышло вызвать — просим systemd
 // открыть окно напрямую.
 
 // WindowUnit — единица systemd с окном часов.
-const WindowUnit = "magicos-clock.service"
+const WindowUnit = "mos-clock.service"
 
 // systemd — имя systemd пользователя на шине.
 const systemd = "org.freedesktop.systemd1"
@@ -51,7 +51,7 @@ func (a *alerter) Update() {
 }
 
 // ShowCmd — команда, которая зовёт окно часов.
-var ShowCmd = []string{"magicos-clock", "--show"}
+var ShowCmd = []string{"mos-clock", "--show"}
 
 // showWindow — позвать окно часов.
 func showWindow(conn *dbus.Conn) {

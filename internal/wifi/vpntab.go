@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Вкладка vpn — подключения WireGuard (vpn.go — как они живут в системе).
@@ -26,7 +26,7 @@ import (
 type vpnData struct {
 	loaded  bool
 	err     string             // список не прочитать — почему (в линии с вкладками)
-	confs   []vpnConf          // подключения MagicOS по имени
+	confs   []vpnConf          // подключения MOS по имени
 	states  map[string]vpnUnit // имя → служба: ActiveState и автозапуск
 	op      map[string]string  // что сейчас делаем: имя → start, stop, delete
 	errs    map[string]string  // ошибка в строке

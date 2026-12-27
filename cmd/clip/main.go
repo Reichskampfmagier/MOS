@@ -1,9 +1,9 @@
-// clip — история буфера обмена MagicOS (win+v).
+// clip — история буфера обмена MOS (win+v).
 //
-//	clip          — само меню (в окне, которое держит служба magicos-clip)
+//	clip          — само меню (в окне, которое держит служба mos-clip)
 //	clip --toggle — win+v: показать, спрятать или перенести окно меню
 //
-// Историю пишет cliphist (служба magicos-clipboard), clip её показывает:
+// Историю пишет cliphist (служба mos-clipboard), clip её показывает:
 // Enter кладёт запись обратно в буфер. Окно — то же окно-меню, что у
 // launch (internal/menuwin).
 package main
@@ -14,12 +14,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/menuwin"
-	"magicos/internal/theme"
+	"mos/internal/menuwin"
+	"mos/internal/theme"
 )
 
 // menu — окно clip: служба, которая его держит, и его app_id в sway.
-var menu = menuwin.Window{Unit: "magicos-clip.service", AppID: "magicos-clip"}
+var menu = menuwin.Window{Unit: "mos-clip.service", AppID: "mos-clip"}
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--toggle" {

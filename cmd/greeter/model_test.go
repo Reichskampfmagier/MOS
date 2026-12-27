@@ -12,8 +12,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 func init() {

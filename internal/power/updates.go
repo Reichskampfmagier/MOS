@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
 // Updates — что ждёт обновления: сколько пакетов и какие из них — ядра
@@ -49,7 +49,7 @@ func CheckUpdates() (Updates, error) {
 	if run == "" {
 		return askUpdates()
 	}
-	return cachedUpdates(filepath.Join(run, "magicos-updates.json"), installedDir, time.Now(), askUpdates)
+	return cachedUpdates(filepath.Join(run, "mos-updates.json"), installedDir, time.Now(), askUpdates)
 }
 
 // savedUpdates — ответ checkupdates в файле; At — когда спросили, мс от эпохи.

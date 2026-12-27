@@ -13,7 +13,7 @@ import (
 
 	"github.com/neovim/go-client/nvim"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Ссылки идут за файлами: файл или папку переименовали или перенесли — каждая

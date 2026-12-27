@@ -1,0 +1,16 @@
+# MOS: (пере)запустить таймер обновления базы стран при установке
+# и обновлении пакета, чтобы база появилась без перезагрузки: OnBootSec
+# уже прошёл, и таймер срабатывает тут же (свежую базу обновлялка не
+# трогает). Не в post_install: он выполняется раньше хуков systemd, и
+# пользователя mos-geoip ещё нет. Номер 90 — после
+# 20-systemd-sysusers и 30-systemd-daemon-reload-system.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/systemd/system/mos-geoip-update.timer
+
+[Action]
+Description = Starting MOS IP-to-country database updates...
+When = PostTransaction
+Exec = /usr/bin/systemctl restart mos-geoip-update.timer

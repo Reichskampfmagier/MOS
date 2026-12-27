@@ -1,4 +1,4 @@
-// Package layouts — раскладки клавиатуры MagicOS: каталог xkeyboard-config,
+// Package layouts — раскладки клавиатуры MOS: каталог xkeyboard-config,
 // поиск раскладки и строки списка. Общее у layouttool и установщика.
 package layouts
 

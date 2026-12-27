@@ -1,0 +1,5 @@
+# Мгновенный повтор MOS: запускает все включённые службы mos-replay@<монитор> (они WantedBy этой цели).
+# Саму цель запускает правило sway при входе (/etc/sway/config.d/50-mos-screenspy.conf) — тогда у служб уже
+# есть WAYLAND_DISPLAY. Остановить цель — остановить весь повтор до следующего входа, не выключая его.
+[Unit]
+Description=MOS instant replay

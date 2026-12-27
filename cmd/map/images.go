@@ -23,7 +23,7 @@ import (
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Картинки точек. F → image: путь к файлу (Tab дописывает по диску, «~» —

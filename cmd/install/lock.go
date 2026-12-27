@@ -8,7 +8,7 @@ import (
 	"math"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Замок в пункте user — значок из тонких линий, как рамки окна. Дужка —

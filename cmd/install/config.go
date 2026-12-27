@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"magicos/internal/layouts"
+	"mos/internal/layouts"
 )
 
 // Файлы для archinstall 4.5: настройки (user_configuration.json) и пароли
@@ -250,9 +250,9 @@ func (m model) installCreds(mask bool) ([]byte, error) {
 	return json.MarshalIndent(creds, "", "  ")
 }
 
-// extraName — файл для плагина MagicOS (archinstall-plugin.py): то, чего
-// archinstall не умеет. Плагин находит его по переменной MAGICOS_EXTRA.
-const extraName = "magicos.json"
+// extraName — файл для плагина MOS (archinstall-plugin.py): то, чего
+// archinstall не умеет. Плагин находит его по переменной MOS_EXTRA.
+const extraName = "mos.json"
 
 // installExtra — данные для плагина: файл раскладок sway (в /etc/skel —
 // у каждого нового пользователя) и шифровать ли swap случайным ключом.
@@ -266,7 +266,7 @@ func (m model) installExtra() ([]byte, error) {
 }
 
 // dryDir — куда --dry-run кладёт файлы; тесты подменяют.
-var dryDir = filepath.Join(os.TempDir(), "magicos-install")
+var dryDir = filepath.Join(os.TempDir(), "mos-install")
 
 // saveConfig — --dry-run: сохранить файлы archinstall (пароли — точками),
 // чтобы их можно было посмотреть и проверить archinstall --dry-run.

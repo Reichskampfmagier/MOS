@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func v(x any) dbus.Variant { return dbus.MakeVariant(x) }

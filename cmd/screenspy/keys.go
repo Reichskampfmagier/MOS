@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"magicos/internal/safefile"
-	"magicos/internal/screenspy"
+	"mos/internal/safefile"
+	"mos/internal/screenspy"
 )
 
 // keysList — клавиши действий: своя помечена звёздочкой.

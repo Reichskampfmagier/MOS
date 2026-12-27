@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
 // Замки safefile — в своей папке, а не в настоящей папке сеанса.
@@ -247,7 +247,7 @@ func TestAddCreatesBlock(t *testing.T) {
 	if err := s.add("qwen4", "$HOME/bin/q.sh"); err != nil {
 		t.Fatal(err)
 	}
-	want := "alias ls='ls --color=auto'\n# magicos alias: start\nalias qwen4='$HOME/bin/q.sh'\n# magicos alias: end\n"
+	want := "alias ls='ls --color=auto'\n# mos alias: start\nalias qwen4='$HOME/bin/q.sh'\n# mos alias: end\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -291,7 +291,7 @@ func TestSetInPlace(t *testing.T) {
 // блок не переезжает.
 func TestBlockInMiddle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".bashrc")
-	writeTestFile(t, path, "alias first='1'\n# magicos alias: start\nalias in1='1'\nalias in2='2'\n# magicos alias: end\nalias last='3'\n")
+	writeTestFile(t, path, "alias first='1'\n# mos alias: start\nalias in1='1'\nalias in2='2'\n# mos alias: end\nalias last='3'\n")
 	s, err := loadStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -303,7 +303,7 @@ func TestBlockInMiddle(t *testing.T) {
 	if err := s.set(ents[1], "changed"); err != nil { // первая строка блока
 		t.Fatal(err)
 	}
-	want := "alias first='1'\n# magicos alias: start\nalias in1='changed'\nalias in2='2'\n# magicos alias: end\nalias last='3'\n"
+	want := "alias first='1'\n# mos alias: start\nalias in1='changed'\nalias in2='2'\n# mos alias: end\nalias last='3'\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -313,7 +313,7 @@ func TestBlockInMiddle(t *testing.T) {
 // и маркеры: файл возвращается к прежнему виду.
 func TestRemoveLastKillsBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".bashrc")
-	writeTestFile(t, path, "alias first='1'\n# magicos alias: start\nalias only='x'\n# magicos alias: end\nalias last='3'\n")
+	writeTestFile(t, path, "alias first='1'\n# mos alias: start\nalias only='x'\n# mos alias: end\nalias last='3'\n")
 	s, err := loadStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -531,7 +531,7 @@ func TestEnsureHookCreatesBlock(t *testing.T) {
 	if after, _ := os.Stat(path); !os.SameFile(before, after) {
 		t.Fatal("second ensureHook rewrote the file")
 	}
-	want := "alias ls='ls --color=auto'\n# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
+	want := "alias ls='ls --color=auto'\n# mos alias: start\n" + hookLine + "\n# mos alias: end\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -550,7 +550,7 @@ func TestEnsureHookMissingFile(t *testing.T) {
 	if err := s.ensureHook(); err != nil {
 		t.Fatal(err)
 	}
-	want := "# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
+	want := "# mos alias: start\n" + hookLine + "\n# mos alias: end\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -560,7 +560,7 @@ func TestEnsureHookMissingFile(t *testing.T) {
 // уже стоит (даже с отступом) — второй раз не дописывается.
 func TestEnsureHookExistingBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".bashrc")
-	writeTestFile(t, path, "alias first='1'\n# magicos alias: start\nalias in='x'\n# magicos alias: end\nalias last='3'\n")
+	writeTestFile(t, path, "alias first='1'\n# mos alias: start\nalias in='x'\n# mos alias: end\nalias last='3'\n")
 	s, err := loadStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -568,12 +568,12 @@ func TestEnsureHookExistingBlock(t *testing.T) {
 	if err := s.ensureHook(); err != nil {
 		t.Fatal(err)
 	}
-	want := "alias first='1'\n# magicos alias: start\n" + hookLine + "\nalias in='x'\n# magicos alias: end\nalias last='3'\n"
+	want := "alias first='1'\n# mos alias: start\n" + hookLine + "\nalias in='x'\n# mos alias: end\nalias last='3'\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
 
-	writeTestFile(t, path, "# magicos alias: start\nalias in='x'\n  "+hookLine+"\n# magicos alias: end\n")
+	writeTestFile(t, path, "# mos alias: start\nalias in='x'\n  "+hookLine+"\n# mos alias: end\n")
 	s, err = loadStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -608,7 +608,7 @@ func TestEnsureHookOutsideBlock(t *testing.T) {
 // строка подключения; новый алиас встаёт после неё.
 func TestHookKeepsBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".bashrc")
-	writeTestFile(t, path, "# magicos alias: start\n"+hookLine+"\nalias only='x'\n# magicos alias: end\n")
+	writeTestFile(t, path, "# mos alias: start\n"+hookLine+"\nalias only='x'\n# mos alias: end\n")
 	s, err := loadStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +619,7 @@ func TestHookKeepsBlock(t *testing.T) {
 	if err := s.add("next", "y"); err != nil {
 		t.Fatal(err)
 	}
-	want := "# magicos alias: start\n" + hookLine + "\nalias next='y'\n# magicos alias: end\n"
+	want := "# mos alias: start\n" + hookLine + "\nalias next='y'\n# mos alias: end\n"
 	if got := fileOf(t, path); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}
@@ -649,7 +649,7 @@ func TestSaveKeepsSymlink(t *testing.T) {
 	if fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("link replaced by a regular file")
 	}
-	want := "alias a='1'\n# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
+	want := "alias a='1'\n# mos alias: start\n" + hookLine + "\n# mos alias: end\n"
 	if got := fileOf(t, real); got != want {
 		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
 	}

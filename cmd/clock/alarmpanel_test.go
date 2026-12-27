@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // В среду в 13:00 будильник по будням в 07:30: пн–ср — прошёл, чт–пт —

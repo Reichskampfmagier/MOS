@@ -1,11 +1,11 @@
-// Package wg — подключения WireGuard в MagicOS: разбор конфига от
+// Package wg — подключения WireGuard в MOS: разбор конфига от
 // провайдера, проверка полей и сборка своего конфига для wg-quick.
 //
 // Из конфига провайдера берутся только данные подключения: ключи,
 // адреса, DNS, сервер. Его PostUp, PreDown и прочие команды отбрасываются —
 // wg-quick выполняет их от root, а файл скачан из интернета. Свой конфиг
 // собирается заново из проверенных полей, и его команды — только
-// килл-свич MagicOS (KillSwitch).
+// килл-свич MOS (KillSwitch).
 package wg
 
 import (
@@ -26,11 +26,11 @@ const Dir = "/etc/wireguard"
 
 // KillSwitch — килл-свич: wg-quick вызывает его после подъёма туннеля
 // и перед его остановкой (dist/vpn/vpn-killswitch).
-const KillSwitch = "/usr/lib/magicos/vpn-killswitch"
+const KillSwitch = "/usr/lib/mos/vpn-killswitch"
 
-// Marker — первая строка конфига, собранного MagicOS: по ней утилита
+// Marker — первая строка конфига, собранного MOS: по ней утилита
 // отличает свои подключения от чужих и чужие не трогает.
-const Marker = "# MagicOS VPN"
+const Marker = "# MOS VPN"
 
 // MaxFile — самый большой конфиг, который читаем.
 const MaxFile = 64 << 10
@@ -57,7 +57,7 @@ type Config struct {
 }
 
 // Split — по конфигу провайдера в туннель идёт не весь трафик, а только к
-// сетям AllowedIPs: так делают VPN до офиса. В MagicOS такой станет полным.
+// сетям AllowedIPs: так делают VPN до офиса. В MOS такой станет полным.
 func (c Config) Split() bool {
 	var low, high bool // 0.0.0.0/1 и 128.0.0.0/1 — тоже весь трафик, двумя половинами
 	for _, a := range c.AllowedIPs {
@@ -370,7 +370,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Render собирает конфиг MagicOS. Весь трафик — через туннель
+// Render собирает конфиг MOS. Весь трафик — через туннель
 // (AllowedIPs = 0.0.0.0/0, ::/0): на этом стоит килл-свич.
 func Render(c Config) (string, error) {
 	if err := c.Validate(); err != nil {
@@ -402,7 +402,7 @@ func Render(c Config) (string, error) {
 	return b.String(), nil
 }
 
-// Ours — собран ли конфиг MagicOS (по первой строке).
+// Ours — собран ли конфиг MOS (по первой строке).
 func Ours(text string) bool { return strings.HasPrefix(text, Marker) }
 
 // Unit — служба systemd, которая держит подключение: wg-quick@<имя>.

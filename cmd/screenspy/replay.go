@@ -12,9 +12,9 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/notify"
-	"magicos/internal/screenspy"
-	"magicos/internal/userbus"
+	"mos/internal/notify"
+	"mos/internal/screenspy"
+	"mos/internal/userbus"
 )
 
 // hookEnv — путь к скрипту после сохранения вместо SavedHook: для проверки

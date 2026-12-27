@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Наблюдатель: о старом сбое молчит, о новом говорит один раз и, когда

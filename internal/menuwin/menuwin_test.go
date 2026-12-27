@@ -18,7 +18,7 @@ const toggleTreeJSON = `{"id":1,"type":"root","nodes":[
    {"id":6,"type":"con","pid":11,"focused":true}%s]},
   {"id":7,"type":"workspace","name":"__i3_scratch","rect":{"x":0,"y":0,"width":0,"height":0},"nodes":[],"floating_nodes":[%s]}]}]}`
 
-const launchNode = `,{"id":42,"type":"con","app_id":"magicos-launch","pid":42}`
+const launchNode = `,{"id":42,"type":"con","app_id":"mos-launch","pid":42}`
 
 func TestDecide(t *testing.T) {
 	cases := []struct {
@@ -45,7 +45,7 @@ func TestDecide(t *testing.T) {
 		if err := json.Unmarshal([]byte(fmt.Sprintf(toggleTreeJSON, s[0], s[1], s[2])), &n); err != nil {
 			t.Fatal(err)
 		}
-		got, _, _ := Window{AppID: "magicos-launch"}.Decide(n, true)
+		got, _, _ := Window{AppID: "mos-launch"}.Decide(n, true)
 		if got != c.want {
 			t.Errorf("%s: what = %d, want %d", c.name, got, c.want)
 		}

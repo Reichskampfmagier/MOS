@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Цвета редактора. Своей цветовой схемы у Neovim нет: все группы

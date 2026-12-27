@@ -6,16 +6,16 @@ import (
 )
 
 // Список раскладок переживает сеанс в файле настроек sway: его подключает
-// /etc/sway/config.d/50-magicos-layout.conf (include). Путь — именно
+// /etc/sway/config.d/50-mos-layout.conf (include). Путь — именно
 // ~/.config: так он записан в include.
 
-// ConfDir — каталог настроек MagicOS в домашнем каталоге.
-const ConfDir = ".config/magicos"
+// ConfDir — каталог настроек MOS в домашнем каталоге.
+const ConfDir = ".config/mos"
 
 // LayoutFile — файл раскладок в ConfDir, в синтаксисе sway.
 const LayoutFile = "layout.conf"
 
-// SwayConf — содержимое файла раскладок ~/.config/magicos/layout.conf:
+// SwayConf — содержимое файла раскладок ~/.config/mos/layout.conf:
 // раскладки ls и что делает win+space. Пишут layouttool и установщик.
 func SwayConf(ls []Layout, radial bool) string {
 	names := make([]string, len(ls))
@@ -32,19 +32,19 @@ func SwayConf(ls []Layout, radial bool) string {
 
 // WinSpace — что делает win+space. При включённом круговом меню — два
 // сигнала для него (nop: sway ничего не делает, сигнал слышит quickshell,
-// dist/quickshell/magicos/LayoutMenu.qml): нажатие — показать меню,
+// dist/quickshell/mos/LayoutMenu.qml): нажатие — показать меню,
 // отпускание — выбор (а если меню не успело появиться — следующая
 // раскладка, как без меню). --no-repeat:
 // без него sway, пока клавиши зажаты, повторяет сигнал с частотой
 // автоповтора. Выключено — следующая раскладка. --no-warn в обоих
-// случаях: строка заменяет win+space из 50-magicos-layout.conf (даже
+// случаях: строка заменяет win+space из 50-mos-layout.conf (даже
 // такой же), и без флага sway при каждой загрузке показывает об этом
 // предупреждение.
 func WinSpace(radial bool) []string {
 	if radial {
 		return []string{
-			"bindsym --no-repeat --no-warn --to-code Mod4+space nop magicos-layoutmenu open",
-			"bindsym --release Mod4+space nop magicos-layoutmenu release",
+			"bindsym --no-repeat --no-warn --to-code Mod4+space nop mos-layoutmenu open",
+			"bindsym --release Mod4+space nop mos-layoutmenu release",
 		}
 	}
 	return []string{"bindsym --no-warn --to-code Mod4+space input type:keyboard xkb_switch_layout next"}

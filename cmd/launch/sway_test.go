@@ -9,14 +9,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Стол 3: лаунчер открыт из окна 94 (kitty), до него был 78; стол 6: Steam и
 // второй firefox; в scratchpad (в focus его нет) — clip.
 const treeJSON = `{"id":1,"type":"root","focus":[2],"nodes":[
  {"id":90,"type":"output","focus":[91],"nodes":[{"id":91,"type":"workspace","focus":[92],"nodes":[],
-  "floating_nodes":[{"id":92,"type":"floating_con","app_id":"magicos-clip"}]}]},
+  "floating_nodes":[{"id":92,"type":"floating_con","app_id":"mos-clip"}]}]},
  {"id":2,"type":"output","focus":[3,6],"nodes":[
   {"id":6,"type":"workspace","focus":[60,61],"nodes":[{"id":61,"type":"con","app_id":"firefox"}],
    "floating_nodes":[{"id":60,"type":"floating_con","app_id":null,"window_properties":{"class":"Steam"}}]},
@@ -24,7 +24,7 @@ const treeJSON = `{"id":1,"type":"root","focus":[2],"nodes":[
    "nodes":[{"id":78,"type":"con","app_id":"firefox"},
             {"id":94,"type":"con","app_id":"kitty"},
             {"id":5,"type":"con","focus":[39],"nodes":[{"id":39,"type":"con","app_id":"org.telegram.desktop"}]}],
-   "floating_nodes":[{"id":95,"type":"floating_con","app_id":"magicos-launch","focused":true}]}]}]}`
+   "floating_nodes":[{"id":95,"type":"floating_con","app_id":"mos-launch","focused":true}]}]}]}`
 
 // Окна — по порядку фокуса, спрятанные — в конце.
 func TestParseTree(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // dates — поле даты со значением s; сегодня — 24.02.2026.

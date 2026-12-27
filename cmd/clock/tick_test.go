@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 func TestNextChange(t *testing.T) {

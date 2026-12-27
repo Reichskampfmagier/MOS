@@ -1,0 +1,30 @@
+# Мгновенный повтор MOS на одном мониторе (%i — имя монитора в sway, например HDMI-A-1): gpu-screen-recorder
+# держит последние секунды экрана в памяти, screenspy save (win+Print) сохраняет их в файл. Параметры — в
+# ~/.config/mos/screenspy.json, их читает screenspy run. Не запустился кодировщик видеокарты (например, видеопамять
+# занята) — screenspy run перезапускает рекордер с кодированием процессором. Повтор монитора включён — значит служба включена:
+# systemctl --user enable --now mos-replay@HDMI-A-1. Включённые службы запускает mos-replay.target, а его —
+# правило sway при входе (/etc/sway/config.d/50-mos-screenspy.conf). Монитор отключили — служба ждёт его и
+# продолжает, когда он вернётся (событие sway, screenspy run).
+[Unit]
+Description=MOS instant replay on %i
+PartOf=mos-replay.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+# Не поднялась и после всех попыток — уведомление с причиной.
+OnFailure=mos-screenspy-failed@%n.service
+
+[Service]
+Type=exec
+# screenspy run сообщает о себе: ждёт монитор, кодирует процессором, почему упал. Это показывает окно.
+NotifyAccess=main
+ExecStart=/usr/bin/screenspy run replay %i
+Restart=on-failure
+RestartSec=3
+# Между попытками служба не считается упавшей: OnFailure= срабатывает один раз, когда попытки кончились.
+RestartMode=direct
+# Сигналы (SIGUSR1 — сохранить, SIGTERM — остановить) — только главному процессу, screenspy run: он передаёт их
+# рекордеру. Иначе рекордер получил бы остановку дважды.
+KillMode=mixed
+
+[Install]
+WantedBy=mos-replay.target

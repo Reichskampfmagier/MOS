@@ -6,9 +6,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/menuwin"
-	"magicos/internal/notify"
-	"magicos/internal/theme"
+	"mos/internal/menuwin"
+	"mos/internal/notify"
+	"mos/internal/theme"
 )
 
 // QueryLimit — самый длинный запрос поиска, в знаках.

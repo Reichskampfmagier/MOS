@@ -16,7 +16,7 @@ import (
 //   - никогда не передаётся аргументом команды и не пишется в лог.
 
 const (
-	agentPath     = dbus.ObjectPath("/org/magicos/wifi/agent")
+	agentPath     = dbus.ObjectPath("/org/mos/wifi/agent")
 	ifAgent       = iwdName + ".Agent"
 	agentCanceled = iwdName + ".Agent.Error.Canceled"
 )

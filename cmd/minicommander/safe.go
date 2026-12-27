@@ -1,6 +1,6 @@
 package main
 
-import "magicos/internal/theme"
+import "mos/internal/theme"
 
 // safe — имя файла для кадра: без управляющих знаков (theme.Safe).
 func safe(s string) string { return theme.Safe(s) }

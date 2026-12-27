@@ -16,7 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Быстрые метки: 10 слотов, общие для всех холстов. Цифра — прыжок к
@@ -25,7 +25,7 @@ import (
 // (вопрос «clear?», потом Enter). Имя по умолчанию — номер слота.
 
 // MarksFile — файл меток, от $XDG_DATA_HOME.
-const MarksFile = "magicos/map/marks.json"
+const MarksFile = "mos/map/marks.json"
 
 // NMarks — сколько слотов: клавиши 1…9 и 0.
 const NMarks = 10

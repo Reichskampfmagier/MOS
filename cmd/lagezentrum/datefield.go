@@ -9,8 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/database"
-	"magicos/internal/theme"
+	"mos/internal/database"
+	"mos/internal/theme"
 )
 
 // Ввод даты в ячейке: блоки «число-месяц-год» и, если нужно, время. Правила —

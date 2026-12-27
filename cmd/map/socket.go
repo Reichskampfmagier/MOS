@@ -12,11 +12,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"golang.org/x/image/vector"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Секция socket — пока заглушка: настоящего сокета ещё нет, состояние
-// задаётся только для проверки вида (MAGICOS_MAP_SOCKET, см. ниже). Две
+// задаётся только для проверки вида (MOS_MAP_SOCKET, см. ниже). Две
 // строки: состояние и скорость; справа разъём картинкой kitty на обе
 // строки блока, цветом состояния. Разъём — из макета, но отзеркаленный:
 // верхняя половина (контакты, огоньки по углам) повторена внизу вместо
@@ -70,7 +70,7 @@ const (
 )
 
 // sockNames — имена состояний: подпись в секции и значение
-// MAGICOS_MAP_SOCKET.
+// MOS_MAP_SOCKET.
 var sockNames = [nSockKinds]string{"none", "off", "waiting", "connecting", "idle", "transfer", "error"}
 
 // sockState — что показывает секция socket.
@@ -81,8 +81,8 @@ type sockState struct {
 }
 
 // SockEnv — переменная окружения, которой задаётся состояние заглушки
-// для проверки вида: MAGICOS_MAP_SOCKET=transfer bin/map.
-const SockEnv = "MAGICOS_MAP_SOCKET"
+// для проверки вида: MOS_MAP_SOCKET=transfer bin/map.
+const SockEnv = "MOS_MAP_SOCKET"
 
 // sockFromEnv — состояние заглушки из SockEnv; нет или незнакомое — none.
 func sockFromEnv() sockState {

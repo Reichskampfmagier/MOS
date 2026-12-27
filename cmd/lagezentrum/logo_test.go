@@ -4,7 +4,7 @@ import (
 	"image/color"
 	"testing"
 
-	"magicos/internal/logo"
+	"mos/internal/logo"
 )
 
 // logo.svg разбирается целиком: три контура, прорези маски.
@@ -20,7 +20,7 @@ func TestLogoParse(t *testing.T) {
 	}
 }
 
-// Логотип — той же ширины, что логотип MagicOS на экране входа; не влезает
+// Логотип — той же ширины, что логотип MOS на экране входа; не влезает
 // по высоте — меньше. Картинка — с буквами и с прорезями.
 func TestLogoBox(t *testing.T) {
 	want, _, _ := logo.Box(10, 20, 196, 1<<30)

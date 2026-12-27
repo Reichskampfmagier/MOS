@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // nonEmptyRows — по каким строкам картинки что-то нарисовано (первая и

@@ -1,4 +1,4 @@
-// Package wifi — окно Wi-Fi MagicOS: верхний блок с антенной, список сетей,
+// Package wifi — окно Wi-Fi MOS: верхний блок с антенной, список сетей,
 // VPN. Wi-Fi ведёт iwd, окно показывает и меняет его состояние по D-Bus.
 // Своих служб нет.
 //
@@ -10,12 +10,12 @@ package wifi
 import (
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // WindowUnit — служба systemd пользователя с окном wifi: через неё окно
 // всегда одно.
-const WindowUnit = "magicos-wifi.service"
+const WindowUnit = "mos-wifi.service"
 
 // Options — где и как показывается окно.
 type Options struct {

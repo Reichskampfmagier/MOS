@@ -8,17 +8,17 @@ import (
 	"slices"
 	"strings"
 
-	"magicos/internal/layouts"
-	"magicos/internal/safefile"
+	"mos/internal/layouts"
+	"mos/internal/safefile"
 )
 
 // Список раскладок переживает сеанс в файле настроек sway: его подключает
-// /etc/sway/config.d/50-magicos-layout.conf (include), поэтому при входе
+// /etc/sway/config.d/50-mos-layout.conf (include), поэтому при входе
 // sway ставит раскладки сам. Свой конфиг sway пользователя не трогаем.
 // Путь — именно ~/.config: так он записан в include, а XDG_CONFIG_HOME
 // sway при чтении конфига может и не знать.
 
-// ConfDir — каталог настроек MagicOS в домашнем каталоге.
+// ConfDir — каталог настроек MOS в домашнем каталоге.
 const ConfDir = layouts.ConfDir
 
 // Файлы утилиты в ConfDir.

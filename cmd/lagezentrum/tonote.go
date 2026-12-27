@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/neovim/go-client/nvim"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Запись становится заметкой: Enter на её имени. Значения переходят в свойства

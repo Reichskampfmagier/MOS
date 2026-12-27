@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Разделы бокового меню filter и source.

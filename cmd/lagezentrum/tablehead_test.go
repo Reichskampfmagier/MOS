@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // views — три вида: у второго условия и сортировка, у третьего — своё место.

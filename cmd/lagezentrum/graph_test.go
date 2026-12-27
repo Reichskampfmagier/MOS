@@ -17,7 +17,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // randomGraph — n файлов; ссылаются чаще на первые (как в настоящих базах).

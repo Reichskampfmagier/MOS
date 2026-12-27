@@ -14,13 +14,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
-	"magicos/internal/wg"
+	"mos/internal/theme"
+	"mos/internal/wg"
 )
 
 // Добавление подключения VPN (A на вкладке vpn). Провайдер выдаёт готовый
 // конфиг WireGuard; из него берутся только данные подключения, а конфиг
-// MagicOS с килл-свичем собирает помощник (internal/wg, cmd/vpn-conf).
+// MOS с килл-свичем собирает помощник (internal/wg, cmd/vpn-conf).
 //
 //  1. Выбор: конфиги из папки загрузок (новые сверху), ниже — «path…»
 //     (ввести путь самому) и «manually…» (ввести всё руками).

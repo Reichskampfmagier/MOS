@@ -6,7 +6,7 @@ import (
 	"image/draw"
 	"math"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Картинка карты: тайлы, какие уже есть (drawTiles), подписи (labels.go),

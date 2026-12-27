@@ -13,7 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/screenspy"
+	"mos/internal/screenspy"
 )
 
 // fake — backend без системы: службы и мониторы — в памяти, вызовы
@@ -387,7 +387,7 @@ func TestCursorKeepsRow(t *testing.T) {
 // чтения пропадает сама, когда читать снова можно.
 func TestErrorShown(t *testing.T) {
 	f := newFake()
-	f.loadErr = errors.New("open /home/user/.config/magicos/screenspy.json:\npermission denied\x1b[31m " + strings.Repeat("x", 200))
+	f.loadErr = errors.New("open /home/user/.config/mos/screenspy.json:\npermission denied\x1b[31m " + strings.Repeat("x", 200))
 	m := newModel(f)
 	m.width = 80
 	out := frame(m)

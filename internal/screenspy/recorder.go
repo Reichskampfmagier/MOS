@@ -16,7 +16,7 @@ const Recorder = "gpu-screen-recorder"
 // сохранения повтора (-sc): получает путь файла и тип («replay», «regular») и
 // передаёт их screenspy saved. -sc принимает только путь без аргументов,
 // поэтому это отдельный файл, а не сам screenspy.
-const SavedHook = "/usr/lib/magicos/screenspy-saved"
+const SavedHook = "/usr/lib/mos/screenspy-saved"
 
 // common — общее у повтора и записи. h264 и запасное кодирование
 // процессором: там, где у видеокарты нет кодировщика (виртуальная машина,

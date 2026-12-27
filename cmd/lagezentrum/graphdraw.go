@@ -11,7 +11,7 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Кадр графа: кольца с числом связей, линии, точки, кольцо папок с чёрточками. Подписи —

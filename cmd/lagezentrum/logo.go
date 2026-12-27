@@ -18,14 +18,14 @@ import (
 	"charm.land/lipgloss/v2"
 	"golang.org/x/image/vector"
 
-	"magicos/internal/logo"
-	"magicos/internal/theme"
+	"mos/internal/logo"
+	"mos/internal/theme"
 )
 
 // Логотип Lagezentrum — «/agezentrum» с прорезями, которые растут книзу
 // (logo.svg, макет автора «Пустоты растут книзу»). Рисуется из SVG под
 // настоящий размер знака в пикселях: картинка kitty (заполнители,
-// theme.Pics), как логотип MagicOS на экране входа, и той же ширины, что
+// theme.Pics), как логотип MOS на экране входа, и той же ширины, что
 // он в том же окне. Цвет — самый яркий серый темы. Без картинок — слово.
 //
 // Из SVG берётся только то, что в нём есть: контуры букв (M, L, H, Q, Z)
@@ -219,7 +219,7 @@ func drawLogo(c color.Color, w, h int) *image.NRGBA {
 	return img
 }
 
-// logoBox — место логотипа в знаках: ширина — как у логотипа MagicOS на
+// logoBox — место логотипа в знаках: ширина — как у логотипа MOS на
 // экране входа в окне шириной width (знак — cw×ch пикселей), высота — по
 // пропорциям; выше maxRows — меньше. ok — картинка возможна.
 func logoBox(cw, ch, width, maxRows int) (cols, rows int, ok bool) {

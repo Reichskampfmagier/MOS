@@ -9,7 +9,7 @@ import (
 
 // Настройки arkancrypt — вне архива, как у других утилит: они нужны, пока
 // архив закрыт. Пишет окно (меню S), читает служба watch.
-const ConfFile = ".config/magicos/arkancrypt.json" // от домашней папки
+const ConfFile = ".config/mos/arkancrypt.json" // от домашней папки
 
 // DefaultIdle — простой по умолчанию, минуты.
 const DefaultIdle = 15

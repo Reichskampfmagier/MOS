@@ -8,8 +8,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/layouts"
-	"magicos/internal/theme"
+	"mos/internal/layouts"
+	"mos/internal/theme"
 )
 
 // Окно — строчное, без рамки, как mnt и wifi:

@@ -11,8 +11,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/polkit"
-	"magicos/internal/power"
+	"mos/internal/polkit"
+	"mos/internal/power"
 )
 
 // windowSize — размер окна в знаках из службы окна (initial_window_width
@@ -132,7 +132,7 @@ func TestWindowFits(t *testing.T) {
 // размера, что и обычное окно: меню в нём влезает (TestWindowFits).
 func TestForcedPanelSize(t *testing.T) {
 	ww, wh := windowSize(t)
-	b, err := os.ReadFile("../../dist/quickshell/magicos/SleepSaver.qml")
+	b, err := os.ReadFile("../../dist/quickshell/mos/SleepSaver.qml")
 	if err != nil {
 		t.Fatal(err)
 	}

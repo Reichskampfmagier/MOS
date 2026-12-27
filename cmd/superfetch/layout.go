@@ -16,8 +16,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/logo"
-	"magicos/internal/theme"
+	"mos/internal/logo"
+	"mos/internal/theme"
 )
 
 // minArt — уже этого картинка не нужна: лучше отдать место тексту.

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/image/vector"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Тайл из нескольких файлов: снизу — планета (самая подробная из

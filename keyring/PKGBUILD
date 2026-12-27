@@ -1,17 +1,20 @@
-# Ключ подписи пакетов MagicOS для pacman. Устанавливается — и pacman доверяет пакетам репозитория [magicos]
+# Ключ подписи пакетов MOS для pacman. Устанавливается — и pacman доверяет пакетам репозитория [mos]
 # (как archlinux-keyring для пакетов Arch). Новый ключ или отзыв старого — новая версия этого пакета.
 # Собирается из этой папки: makepkg
-pkgname=magicos-keyring
-pkgver=20261202
+pkgname=mos-keyring
+pkgver=20261227
 pkgrel=1
-pkgdesc='MagicOS PGP keyring'
+pkgdesc='MOS PGP keyring'
 arch=('any')
 license=('unknown')
 depends=('pacman')
-install=magicos-keyring.install
+# Прежнее имя пакета — magicos-keyring, ключ тот же.
+replaces=('magicos-keyring')
+conflicts=('magicos-keyring')
+install=mos-keyring.install
 
 package() {
 	cd "$startdir"
-	# magicos.gpg — открытые ключи, magicos-trusted — каким из них доверять полностью, magicos-revoked — отозванные.
-	install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" magicos.gpg magicos-trusted magicos-revoked
+	# mos.gpg — открытые ключи, mos-trusted — каким из них доверять полностью, mos-revoked — отозванные.
+	install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" mos.gpg mos-trusted mos-revoked
 }

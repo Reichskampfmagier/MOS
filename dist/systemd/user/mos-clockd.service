@@ -1,0 +1,17 @@
+# Служба таймеров, будильников, секундомеров и событий календаря MOS. Работает с входа в систему, чтобы то,
+# что сработало, пока компьютер был выключен или спал, сработало сразу, даже если окно clock не открыто.
+# Включена пакетом (ссылка в default.target.wants, PKGBUILD); выключить совсем — systemctl --user mask mos-clockd.
+# Состояние — в ~/.local/state/mos/clock.json. Спящий компьютер будит mos-clock-wake@.timer.
+[Unit]
+Description=MOS clock: timers, alarms, stopwatches and calendar events
+# Включена у всех, кто входит в систему, а пользователю экрана входа (greeter) она ни к чему.
+ConditionUser=!@system
+
+[Service]
+Type=dbus
+BusName=org.mos.Clock
+ExecStart=/usr/bin/mos-clockd
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

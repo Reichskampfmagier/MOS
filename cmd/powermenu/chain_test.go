@@ -7,8 +7,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 // chainText — цепочка без цветов.

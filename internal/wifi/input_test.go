@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/polkit"
+	"mos/internal/polkit"
 )
 
 func pasteIn(m model, s string) model {

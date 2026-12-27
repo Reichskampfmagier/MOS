@@ -1,4 +1,4 @@
-// arkancrypt — зашифрованный архив MagicOS: LUKS2 в файле, всё через
+// arkancrypt — зашифрованный архив MOS: LUKS2 в файле, всё через
 // udisks2. Пока архив закрыт, данных нет совсем; пока открыт — это
 // обычная папка (~/Depot и данные приложений).
 package main
@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 const usageText = `usage: arkancrypt [--window | --toggle | create | status --json | panic | backup | restore <file> | watch]`
@@ -71,7 +71,7 @@ func usage() {
 func leaveDir() { os.Chdir("/") }
 
 // WindowUnit — служба окна arkancrypt (win+shift+a): окно всегда одно.
-const WindowUnit = "magicos-arkancrypt.service"
+const WindowUnit = "mos-arkancrypt.service"
 
 // toggle — окна нет — открыть; есть — закрыть. Закрывается оно само (tell):
 // посреди работы остаётся на экране. Не отвечает — останавливает служба.

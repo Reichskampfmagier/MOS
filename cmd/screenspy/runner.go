@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"magicos/internal/screenspy"
+	"mos/internal/screenspy"
 )
 
 const (

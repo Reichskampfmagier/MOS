@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/peterstace/simplefeatures/geom"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Вычитание зон: зона A → F → subtract → указать зону B (клик по ней на

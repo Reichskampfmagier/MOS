@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // X — вопрос, Enter — удаление, второй X ничего не меняет; Esc снимает

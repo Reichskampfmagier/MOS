@@ -11,7 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Окно — строчное, без рамки, как mnt. Сверху — заголовок, пункт radio
@@ -249,7 +249,7 @@ func fitRows(sc screen, out []string) []string {
 }
 
 // Окно (--window): рамка, внутри поле в знак слева и справа и пустая
-// строка сверху и снизу. Размер окна (служба magicos-wifi) — такой, чтобы
+// строка сверху и снизу. Размер окна (служба mos-wifi) — такой, чтобы
 // рядом со списком влезала карта vpn: это проверяет TestWindowFits.
 const (
 	WindowMargin    = 4 // знаков по бокам: рамка и поле с каждой стороны

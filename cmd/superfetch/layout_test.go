@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // sample — сводка с подставленными значениями: от железа не зависит.
@@ -20,7 +20,7 @@ func sample(t *testing.T, window bool) model {
 	t.Cleanup(func() { cellSize = old })
 	cellSize = func() (int, int) { return 9, 18 }
 	vals := map[string][]string{
-		"who": {"user@machine"}, "os": {"MagicOS"}, "arch": {"x86_64"},
+		"who": {"user@machine"}, "os": {"MOS"}, "arch": {"x86_64"},
 		"kernel": {"6.18.67-1-lts"}, "shell": {"bash 5.3.9"}, "uptime": {"3h 12m"}, "terminal": {"kitty"},
 		"packages": {"812 installed · sync 2h ago"}, "wm": {"sway"}, "layout": {"English (US)"},
 		"timezone": {"Europe/Moscow · UTC+3"},

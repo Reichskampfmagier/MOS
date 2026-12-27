@@ -15,7 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/neovim/go-client/nvim"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Операции в дереве — как в ex:

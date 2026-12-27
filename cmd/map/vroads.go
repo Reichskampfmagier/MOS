@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Дороги и железные дороги (слой roads). Рисуются по уровням: тоннели

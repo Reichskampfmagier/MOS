@@ -14,16 +14,16 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/wg"
+	"mos/internal/wg"
 )
 
 // VPN — подключения WireGuard. Состояние живёт в системе: конфиг —
 // /etc/wireguard/<имя>.conf, подключение держит служба systemd
 // wg-quick@<имя>. Утилита только показывает и меняет его:
 //   - список — помощник vpn-conf list через pkexec, без пароля (конфиги
-//     читает только root); показывает только подключения MagicOS;
+//     читает только root); показывает только подключения MOS;
 //   - включить и выключить — StartUnit и StopUnit у systemd по D-Bus,
-//     без пароля по правилу dist/polkit-1/rules.d/50-magicos-vpn.rules;
+//     без пароля по правилу dist/polkit-1/rules.d/50-mos-vpn.rules;
 //     включённым может быть только одно: при смене сначала поднимается
 //     новое, потом выключается прежнее (vpnStart) — без защиты трафик не
 //     остаётся ни на миг;
@@ -36,7 +36,7 @@ import (
 // Ключи передаются помощнику JSON-ом на вход, никогда аргументом.
 
 // vpnHelper — помощник (cmd/vpn-conf, ставится пакетом).
-const vpnHelper = "/usr/lib/magicos/vpn-conf"
+const vpnHelper = "/usr/lib/mos/vpn-conf"
 
 // VPNEvery — как часто перечитывать состояние подключений.
 const VPNEvery = 2 * time.Second
@@ -113,7 +113,7 @@ func vpnHelperErr(err error, stderr *bytes.Buffer) error {
 	return fmt.Errorf("helper failed (exit %d)", ee.ExitCode())
 }
 
-// vpnList — подключения MagicOS.
+// vpnList — подключения MOS.
 func (w *watcher) vpnList() ([]vpnConf, error) {
 	if _, err := os.Stat(vpnHelper); err != nil {
 		return nil, errNoVPNHelper
@@ -312,7 +312,7 @@ func vpnDescribe(err error) string {
 	switch de.Name {
 	case "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired", "org.freedesktop.DBus.Error.AccessDenied":
 		if !inWheel() {
-			return "not allowed · join group wheel" // без пароля — только ей (50-magicos-vpn.rules)
+			return "not allowed · join group wheel" // без пароля — только ей (50-mos-vpn.rules)
 		}
 		return "not allowed by polkit"
 	case "org.freedesktop.systemd1.NoSuchUnit":

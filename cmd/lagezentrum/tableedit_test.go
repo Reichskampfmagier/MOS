@@ -14,7 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // shelfText — база на все виды столбцов: две записи и папка заметок.

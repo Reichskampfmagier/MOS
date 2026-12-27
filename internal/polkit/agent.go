@@ -1,4 +1,4 @@
-// Package polkit — пароль системы внутри интерфейса утилиты MagicOS.
+// Package polkit — пароль системы внутри интерфейса утилиты MOS.
 package polkit
 
 import (

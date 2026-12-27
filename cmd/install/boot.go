@@ -1,10 +1,10 @@
 package main
 
-// Загрузчик и dual boot: как MagicOS загружается рядом с другими системами.
+// Загрузчик и dual boot: как MOS загружается рядом с другими системами.
 // Решается по дискам (шаг space) и месту под Linux:
 //
 // UEFI — загрузчики лежат файлами в разделе EFI (ESP).
-//   - На диске MagicOS есть ESP (от Windows или другой системы) — общий:
+//   - На диске MOS есть ESP (от Windows или другой системы) — общий:
 //     он подключается в /efi без форматирования, рядом с Windows ложится
 //     systemd-boot, а ядра — в свой раздел /boot (XBOOTLDR, fat32): в ESP
 //     Windows (часто 100M) они не влезут. systemd-boot сам находит Windows на
@@ -34,10 +34,10 @@ const (
 // mbrSlots — разделов в старой таблице MBR.
 const mbrSlots = 4
 
-// bootPlan — как MagicOS будет загружаться.
+// bootPlan — как MOS будет загружаться.
 type bootPlan struct {
 	loader   string
-	esp      int  // общий ESP: номер куска на диске MagicOS; -1 — свой
+	esp      int  // общий ESP: номер куска на диске MOS; -1 — свой
 	osProber bool // GRUB ищет другие системы
 	biosGrub bool // создать раздел bios_grub в начале места под Linux
 	compact  bool // MBR рядом с другими: / один на всё
@@ -130,7 +130,7 @@ func (f *spaceForm) bootPlan() bootPlan {
 }
 
 // bootNote — подсказка после установки: без UEFI GRUB стоит на диске
-// MagicOS, а другие системы — на другом диске; BIOS загружает свой первый
+// MOS, а другие системы — на другом диске; BIOS загружает свой первый
 // диск, и меню GRUB видно, только если первый — этот.
 func (m model) bootNote() string {
 	f := &m.space

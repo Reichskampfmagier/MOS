@@ -1,4 +1,4 @@
-# Lagezentrum MagicOS: база знаний, полноэкранная утилита в окне kitty. Id файла (lagezentrum) — и app_id окна:
+# Lagezentrum MOS: база знаний, полноэкранная утилита в окне kitty. Id файла (lagezentrum) — и app_id окна:
 # лаунчер (launch) открывает программы с Terminal=true в kitty с app_id = id и по нему узнаёт, что окно уже открыто.
 [Desktop Entry]
 Type=Application
@@ -8,6 +8,6 @@ Keywords=lage;notes;knowledge;wiki;markdown;neovim;заметки;база;зн�
 Exec=lagezentrum
 Terminal=true
 Categories=Utility;TextEditor;
-X-MagicOS-Mode=full
+X-MOS-Mode=full
 # Строка на 3 пикселя выше обычной: в базе читают подолгу. Только в этом окне (launch передаёт kitty).
-X-MagicOS-CellHeight=3px
+X-MOS-CellHeight=3px

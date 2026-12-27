@@ -266,7 +266,7 @@ func (d disk) seg(path string) int {
 }
 
 // logical — в старой таблице MBR есть логические разделы (номер 5 и
-// дальше): рядом с ними MagicOS не ставится — archinstall их не умеет.
+// дальше): рядом с ними MOS не ставится — archinstall их не умеет.
 func (d disk) logical() bool {
 	for _, s := range d.segs {
 		if s.kind == segPart && s.partn >= 5 && d.table == "dos" {
@@ -295,7 +295,7 @@ func humanSize(b uint64) string {
 }
 
 // espRows — разделы EFI на всех дисках (диск и кусок), по порядку дисков.
-// Есть такой — MagicOS ставит свой загрузчик рядом с чужими (dual boot).
+// Есть такой — MOS ставит свой загрузчик рядом с чужими (dual boot).
 func espRows(disks []disk) []rowRef {
 	var out []rowRef
 	for i, d := range disks {

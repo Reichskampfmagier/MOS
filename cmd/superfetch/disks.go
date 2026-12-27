@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // disks — по строке на раздел: disk(/), disk(/home)… Подпись, числа и доля

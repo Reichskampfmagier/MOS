@@ -1,4 +1,4 @@
-module magicos
+module mos
 
 go 1.27.4
 

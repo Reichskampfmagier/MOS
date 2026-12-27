@@ -7,7 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Масштабная линейка в нижней линии рамки: отрезок круглой длины (1, 2 или

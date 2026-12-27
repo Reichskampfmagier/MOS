@@ -11,7 +11,7 @@ const sampleTree = `{"id":1,"type":"root","nodes":[
  {"id":2,"type":"output","rect":{"x":0,"y":0,"width":1920,"height":1080},"nodes":[
   {"id":3,"type":"workspace","name":"1","rect":{"x":0,"y":25,"width":1920,"height":1050},
    "nodes":[{"id":4,"type":"con","pid":7,"rect":{"x":0,"y":25,"width":1920,"height":1050}}],
-   "floating_nodes":[{"id":9,"type":"floating_con","app_id":"magicos-clock","pid":42,"rect":{"x":599,"y":352,"width":721,"height":401}}]},
+   "floating_nodes":[{"id":9,"type":"floating_con","app_id":"mos-clock","pid":42,"rect":{"x":599,"y":352,"width":721,"height":401}}]},
   {"id":5,"type":"workspace","name":"2","rect":{"x":0,"y":25,"width":1920,"height":1050},
    "nodes":[{"id":6,"type":"con","pid":8,"focused":true}]}]}]}`
 

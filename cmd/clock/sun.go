@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"magicos/internal/geo"
+	"mos/internal/geo"
 )
 
 // Световой день на шкале суток: от восхода до заката. Место на Земле —

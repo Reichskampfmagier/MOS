@@ -13,14 +13,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Установка: «install?» → Enter. Установщик кладёт файлы archinstall в
-// /run/magicos-install (в памяти, только root) и запускает magicos-install
-// (archinstall с плагином MagicOS) без его меню. Справа:
+// /run/mos-install (в памяти, только root) и запускает mos-install
+// (archinstall с плагином MOS) без его меню. Справа:
 //
-//	 ◌ installing magicos   4:12
+//	 ◌ installing mos   4:12
 //
 //	   Installing packages: base linux-lts …
 //	   … последние строки вывода archinstall
@@ -33,8 +33,8 @@ import (
 // runDir — куда кладутся файлы archinstall; installCmd — чем ставить. Тесты
 // подменяют.
 var (
-	runDir     = "/run/magicos-install"
-	installCmd = "magicos-install"
+	runDir     = "/run/mos-install"
+	installCmd = "mos-install"
 	rebootCmd  = []string{"systemctl", "reboot"}
 )
 
@@ -148,7 +148,7 @@ func (m model) startInstall() (model, tea.Cmd) {
 			return
 		}
 		cmd := exec.Command(installCmd, "--config", cfg, "--creds", creds, "--silent")
-		cmd.Env = append(os.Environ(), "MAGICOS_EXTRA="+extra)
+		cmd.Env = append(os.Environ(), "MOS_EXTRA="+extra)
 		cmd.Stdout, cmd.Stderr = w, w
 		werr := cmd.Run()
 		w.Close()
@@ -231,9 +231,9 @@ func (m model) runLines(w int) []string {
 	var head string
 	switch {
 	case !r.done:
-		head = st.Pulse(m.now).Glyph(theme.Progress) + " " + st.Selected.Render("installing magicos")
+		head = st.Pulse(m.now).Glyph(theme.Progress) + " " + st.Selected.Render("installing mos")
 	case r.ok:
-		head = st.Glyph(theme.Active) + " " + st.Selected.Render("magicos is installed")
+		head = st.Glyph(theme.Active) + " " + st.Selected.Render("mos is installed")
 	default:
 		head = st.Glyph(theme.Error) + " " + st.Error.Render("installation failed")
 	}

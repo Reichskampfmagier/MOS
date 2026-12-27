@@ -10,8 +10,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/screenspy"
-	"magicos/internal/userbus"
+	"mos/internal/screenspy"
+	"mos/internal/userbus"
 )
 
 // snapshot — всё, что показывает окно: настройки, службы в systemd,

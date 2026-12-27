@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Фоновые операции. Одновременно идёт не больше одной: пока она идёт,

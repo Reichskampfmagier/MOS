@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // lsblkJSON — два диска, zram и флешка живой среды. На nvme0n1: EFI,

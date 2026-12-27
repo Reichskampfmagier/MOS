@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"magicos/internal/theme"
-	"magicos/internal/wl"
+	"mos/internal/theme"
+	"mos/internal/wl"
 )
 
 // layouttool --indicator — подпись раскладки прямо в поле ввода.
@@ -43,7 +43,7 @@ import (
 // окна в фокусе.
 
 // IndicatorSocket — имя сокета помощника в XDG_RUNTIME_DIR.
-const IndicatorSocket = "magicos-layout-indicator.sock"
+const IndicatorSocket = "mos-layout-indicator.sock"
 
 // exitNoInput — код выхода: методом ввода стать нельзя (место занято или sway
 // его не даёт), запускать снова незачем. То же число — в Indicator.qml.

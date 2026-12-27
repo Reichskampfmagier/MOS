@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Блок выбранного действия под списком: строка action (на ней Enter

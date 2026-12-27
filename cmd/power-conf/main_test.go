@@ -1,12 +1,10 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Прежняя служба останавливается до запуска новой и до конца (без
@@ -21,26 +19,6 @@ func TestUnitCommands(t *testing.T) {
 		if got := unitCommands(s); !reflect.DeepEqual(got, want) {
 			t.Errorf("%v: %v, want %v", s.Name(), got, want)
 		}
-	}
-}
-
-func TestRemoveLegacy(t *testing.T) {
-	root := t.TempDir()
-	for _, p := range power.LegacyAutosleepConf {
-		p = filepath.Join(root, p)
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte("[Login]\n"), 0o644)
-	}
-	if err := removeLegacy(root); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range power.LegacyAutosleepConf {
-		if _, err := os.Stat(filepath.Join(root, p)); !os.IsNotExist(err) {
-			t.Errorf("%s left", p)
-		}
-	}
-	if err := removeLegacy(root); err != nil {
-		t.Errorf("nothing to remove: %v", err)
 	}
 }
 

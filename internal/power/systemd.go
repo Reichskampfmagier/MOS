@@ -304,7 +304,7 @@ func (m *Manager) Cancel(p Pending) error {
 // stay — после идущего обновления r ничего не делать.
 func (m *Manager) stay(r Request) error {
 	err := m.call(r, "StartTransientUnit", StayUnit, "fail", []property{
-		prop("Description", "MagicOS powermenu: stay on after update"),
+		prop("Description", "MOS powermenu: stay on after update"),
 		prop("Type", "oneshot"),
 		prop("RemainAfterExit", true),
 		prop("ExecStart", []execCommand{{Path: doNothing, Argv: []string{doNothing}}}),
@@ -327,7 +327,7 @@ func exists(err error) bool {
 func (m *Manager) Watch() error {
 	argv := []string{"/usr/bin/powermenu", "--watch"}
 	err := m.user.Object(systemdName, systemdPath).Call(ifManager+".StartTransientUnit", 0, WatchUnit, "fail", []property{
-		prop("Description", "MagicOS powermenu: report failed actions"),
+		prop("Description", "MOS powermenu: report failed actions"),
 		prop("CollectMode", "inactive-or-failed"),
 		prop("ExecStart", []execCommand{{Path: argv[0], Argv: argv}}),
 	}, []auxUnit{}).Err
@@ -338,7 +338,7 @@ func (m *Manager) Watch() error {
 }
 
 // WatchUnit — служба наблюдателя.
-const WatchUnit = "magicos-powermenu-watch.service"
+const WatchUnit = "mos-powermenu-watch.service"
 
 // Schedule — назначить действие: сразу или к сроку. Прежние назначенные
 // действия отменяются, кроме неотменяемых (Locked): при них действие

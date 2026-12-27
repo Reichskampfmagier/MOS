@@ -18,7 +18,7 @@ import (
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Циферблат картинкой — для терминала, который умеет картинки (kitty):

@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/layouts"
+	"mos/internal/layouts"
 )
 
 // keyboard: по умолчанию us; A — поиск (буквы — в поле), Enter — добавить;

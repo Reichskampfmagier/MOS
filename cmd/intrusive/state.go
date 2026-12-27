@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"magicos/internal/clock"
-	"magicos/internal/safefile"
-	"magicos/internal/wl"
+	"mos/internal/clock"
+	"mos/internal/safefile"
+	"mos/internal/wl"
 )
 
 // helper — один из трёх помощников. Порядок — порядок вкладок.
@@ -35,12 +35,12 @@ var priority = [nHelpers]int{neugierGuard: 3, eyeSaver: 2, sleepSaver: 1}
 // состояние помощников он пишет при каждой перемене и раз в 5 секунд («я
 // жив»). Время отхода ко сну хранит clock (служба clockd): оно общее.
 const (
-	ConfFile   = ".config/magicos/intrusive.json" // от домашней папки
-	EyeState   = "magicos-eye-saver.json"         // в $XDG_RUNTIME_DIR
-	SleepState = "magicos-sleep-saver.json"       // в $XDG_RUNTIME_DIR
-	GuardState = "magicos-neugier-guard.json"     // в $XDG_RUNTIME_DIR
-	Preview    = "magicos-night-preview.json"     // в $XDG_RUNTIME_DIR: предпросмотр температуры
-	StaleTime  = 12 * time.Second                 // запись старше — помощник не работает
+	ConfFile   = ".config/mos/intrusive.json" // от домашней папки
+	EyeState   = "mos-eye-saver.json"         // в $XDG_RUNTIME_DIR
+	SleepState = "mos-sleep-saver.json"       // в $XDG_RUNTIME_DIR
+	GuardState = "mos-neugier-guard.json"     // в $XDG_RUNTIME_DIR
+	Preview    = "mos-night-preview.json"     // в $XDG_RUNTIME_DIR: предпросмотр температуры
+	StaleTime  = 12 * time.Second             // запись старше — помощник не работает
 )
 
 // settings — настройки из ConfFile. Время — в секундах.

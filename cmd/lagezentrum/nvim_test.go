@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/neovim/go-client/nvim"
 	"image/color"
-	"magicos/internal/theme"
+	"mos/internal/theme"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,7 +41,7 @@ func newLiveFile(t *testing.T, name, text string, w, h int) *live {
 	}
 	tmp := t.TempDir()
 	// Свой HOME: модель сохраняет настройки (Ctrl+I и т. п.), и они не
-	// должны попасть в настоящие ~/.config/magicos.
+	// должны попасть в настоящие ~/.config/mos.
 	t.Setenv("HOME", filepath.Join(tmp, "home"))
 	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"} {
 		t.Setenv(k, filepath.Join(tmp, k))

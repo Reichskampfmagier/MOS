@@ -28,7 +28,7 @@ var common = map[string]bool{
 	"password": true, "passw0rd": true, "123456": true, "12345678": true, "123456789": true,
 	"qwerty": true, "qwerty123": true, "111111": true, "letmein": true, "admin": true,
 	"iloveyou": true, "welcome": true, "monkey": true, "dragon": true, "abc123": true,
-	"football": true, "sunshine": true, "princess": true, "magicos": true, "linux": true,
+	"football": true, "sunshine": true, "princess": true, "magicos": true, "mos": true, "linux": true,
 	"archlinux": true, "root": true, "toor": true, "changeme": true,
 }
 

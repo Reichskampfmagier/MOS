@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/wg"
+	"mos/internal/wg"
 )
 
 const (
@@ -85,7 +85,7 @@ func TestAddListDelete(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "mine.conf")); err != nil {
 		t.Error("foreign config is gone")
 	}
-	if left, _ := filepath.Glob(filepath.Join(dir, ".magicos-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(dir, ".mos-*")); len(left) != 0 {
 		t.Errorf("temp files left: %v", left)
 	}
 }
@@ -130,7 +130,7 @@ func TestSymlink(t *testing.T) {
 	}
 }
 
-// Автозапуск: включается только выбранное подключение MagicOS, у остальных
+// Автозапуск: включается только выбранное подключение MOS, у остальных
 // своих — снимается; чужие конфиги не трогаются.
 func TestAutostart(t *testing.T) {
 	sandbox(t)

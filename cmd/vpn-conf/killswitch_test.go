@@ -57,16 +57,16 @@ func TestKillSwitchUp(t *testing.T) {
 		t.Fatalf("exit %d:\n%s", code, strings.Join(calls, "\n"))
 	}
 	for _, want := range []string{
-		"iptables -w -A MAGICOS-O-nl-124 -o nl-124 -j RETURN",
-		"iptables -w -A MAGICOS-O-nl-124 -m mark --mark 0xca6c -j RETURN",
-		"iptables -w -A MAGICOS-O-nl-124 -o virbr+ -j RETURN",
-		"iptables -w -A MAGICOS-O-nl-124 -j REJECT",
-		"iptables -w -I OUTPUT 1 -j MAGICOS-O-nl-124",
-		"ip6tables -w -A MAGICOS-O-nl-124 -j REJECT",
-		"ip6tables -w -I OUTPUT 1 -j MAGICOS-O-nl-124",
-		"iptables -w -A MAGICOS-F-nl-124 -i virbr+ ! -o virbr+ -j REJECT",
-		"iptables -w -A MAGICOS-F-nl-124 -i nl-124 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
-		"iptables -w -t nat -A MAGICOS-N-nl-124 -o nl-124 -j MASQUERADE",
+		"iptables -w -A MOS-O-nl-124 -o nl-124 -j RETURN",
+		"iptables -w -A MOS-O-nl-124 -m mark --mark 0xca6c -j RETURN",
+		"iptables -w -A MOS-O-nl-124 -o virbr+ -j RETURN",
+		"iptables -w -A MOS-O-nl-124 -j REJECT",
+		"iptables -w -I OUTPUT 1 -j MOS-O-nl-124",
+		"ip6tables -w -A MOS-O-nl-124 -j REJECT",
+		"ip6tables -w -I OUTPUT 1 -j MOS-O-nl-124",
+		"iptables -w -A MOS-F-nl-124 -i virbr+ ! -o virbr+ -j REJECT",
+		"iptables -w -A MOS-F-nl-124 -i nl-124 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+		"iptables -w -t nat -A MOS-N-nl-124 -o nl-124 -j MASQUERADE",
 		"ip -4 rule add not fwmark 0xca6c table main suppress_prefixlength 1",
 		"ip -6 rule add not fwmark 0xca6c table main suppress_prefixlength 1",
 	} {
@@ -77,11 +77,11 @@ func TestKillSwitchUp(t *testing.T) {
 	// REJECT — последним в цепочке: всё разрешённое — до него.
 	last := map[string]int{}
 	for i, c := range calls {
-		if strings.HasPrefix(c, "iptables -w -A MAGICOS-O-") {
+		if strings.HasPrefix(c, "iptables -w -A MOS-O-") {
 			last[c] = i
 		}
 	}
-	rej := last["iptables -w -A MAGICOS-O-nl-124 -j REJECT"]
+	rej := last["iptables -w -A MOS-O-nl-124 -j REJECT"]
 	for c, i := range last {
 		if i > rej {
 			t.Errorf("after REJECT: %q", c)
@@ -96,12 +96,12 @@ func TestKillSwitchFailsClosed(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	if !has(calls[len(calls)-1:], "ip6tables -w -t mangle -X MAGICOS-M-wg0") {
+	if !has(calls[len(calls)-1:], "ip6tables -w -t mangle -X MOS-M-wg0") {
 		t.Errorf("no cleanup after failure:\n%s", strings.Join(calls, "\n"))
 	}
 	// Правило маршрутов не добавилось — тоже отказ, и тоже всё убрать.
 	calls, code = killswitch(t, "ip -6 rule add", "0xca6c", "up", "wg0")
-	if code != 1 || !has(calls[len(calls)-1:], "ip6tables -w -t mangle -X MAGICOS-M-wg0") {
+	if code != 1 || !has(calls[len(calls)-1:], "ip6tables -w -t mangle -X MOS-M-wg0") {
 		t.Errorf("ip rule failed: exit %d:\n%s", code, strings.Join(calls, "\n"))
 	}
 	// Без метки wg-quick (не весь трафик в туннель) — не включаемся.
@@ -253,7 +253,7 @@ ip -4 rule show; echo --; ip -6 rule show
 // down не падает никогда — иначе wg-quick не опустит туннель.
 func TestKillSwitchDown(t *testing.T) {
 	calls, code := killswitch(t, "-X", "", "down", "wg0")
-	if code != 0 || !has(calls, "iptables -w -t filter -D OUTPUT -j MAGICOS-O-wg0") {
+	if code != 0 || !has(calls, "iptables -w -t filter -D OUTPUT -j MOS-O-wg0") {
 		t.Fatalf("exit %d:\n%s", code, strings.Join(calls, "\n"))
 	}
 	for _, bad := range [][]string{{"up", "a;b"}, {"up", "a b"}, {"up", ""}, {"up", "abcdefghijklmnop"}, {"sideways", "wg0"}} {

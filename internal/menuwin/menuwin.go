@@ -1,4 +1,4 @@
-// Package menuwin — окно-меню MagicOS, которое живёт весь сеанс скрытым:
+// Package menuwin — окно-меню MOS, которое живёт весь сеанс скрытым:
 // обычное плавающее kitty-окно, его держит в scratchpad sway служба
 // systemd, а клавиша (win+d — launch, win+v — clip) показывает и прячет
 // его через sway мгновенно, без запуска заново. Окно одно; где оно —
@@ -23,8 +23,8 @@ const Scratchpad = "__i3_scratch"
 
 // Window — окно-меню: служба systemd, которая его держит, и его app_id в sway.
 type Window struct {
-	Unit  string // например magicos-launch.service
-	AppID string // например magicos-launch
+	Unit  string // например mos-launch.service
+	AppID string // например mos-launch
 }
 
 // Что сделать по клавише меню.

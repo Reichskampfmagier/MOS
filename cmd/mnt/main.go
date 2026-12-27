@@ -1,4 +1,4 @@
-// mnt — строчная утилита MagicOS для дисков и разделов.
+// mnt — строчная утилита MOS для дисков и разделов.
 // Монтирование и извлечение — с вопросом у строки, Enter подтверждает.
 package main
 
@@ -12,8 +12,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/notify"
-	"magicos/internal/theme"
+	"mos/internal/notify"
+	"mos/internal/theme"
 )
 
 func main() {

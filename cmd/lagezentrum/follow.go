@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Базы данных идут за папками: папку переименовали или перенесли — источники,

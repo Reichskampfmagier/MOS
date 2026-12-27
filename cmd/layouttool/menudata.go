@@ -4,16 +4,16 @@ import (
 	"encoding/json"
 	"os"
 
-	"magicos/internal/layouts"
+	"mos/internal/layouts"
 )
 
 // Круговое меню раскладок — графический слой, quickshell
-// (dist/quickshell/magicos/LayoutMenu.qml). Данные ему даёт layouttool
+// (dist/quickshell/mos/LayoutMenu.qml). Данные ему даёт layouttool
 // --menu-data: раскладки по порядку (не больше MaxLayouts) и какая включена.
 // Переключает раскладку меню само — командой sway.
 
 // ShellUnit — служба графического слоя (quickshell), где живёт меню.
-const ShellUnit = "magicos-shell.service"
+const ShellUnit = "mos-shell.service"
 
 // MaxLayouts — предел раскладок; на круговом меню мест столько же.
 const MaxLayouts = layouts.MaxLayouts

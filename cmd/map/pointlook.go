@@ -9,7 +9,7 @@ import (
 
 	xdraw "golang.org/x/image/draw"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Точка на карте: значок, картинка и текст — по настройкам точки (меню F).

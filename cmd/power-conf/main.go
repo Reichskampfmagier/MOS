@@ -1,9 +1,9 @@
 // power-conf — помощник powermenu. Автосон — с правами root:
 //
 //	power-conf autosleep off|once|always  — через pkexec (polkit:
-//	                                        org.magicos.power.autosleep)
-//	power-conf autosleep-watch always|once — сторож: службы magicos-autosleep
-//	                                        и magicos-autosleep-once
+//	                                        org.mos.power.autosleep)
+//	power-conf autosleep-watch always|once — сторож: службы mos-autosleep
+//	                                        и mos-autosleep-once
 //
 // Положение автосна — это состояние служб в systemd (internal/power/
 // autosleep.go): помощник их включает и выключает, сторож усыпляет
@@ -26,11 +26,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 func main() {
@@ -107,35 +106,12 @@ func unitCommands(s power.Autosleep) [][]string {
 	return [][]string{alwaysOff, onceOff}
 }
 
-// setAutosleep — службы в положении s, старая настройка logind убрана.
+// setAutosleep — службы в положении s.
 func setAutosleep(s power.Autosleep) error {
-	if err := removeLegacy("/"); err != nil {
-		return err
-	}
 	for _, args := range unitCommands(s) {
 		if err := systemctl(args...); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// removeLegacy убирает файлы настройки logind, которыми автосон был
-// устроен раньше, и просит logind перечитать настройки, если что-то
-// убрал. root — корень файловой системы ("/" или каталог в тестах).
-func removeLegacy(root string) error {
-	removed := false
-	for _, p := range power.LegacyAutosleepConf {
-		err := os.Remove(filepath.Join(root, p))
-		switch {
-		case err == nil:
-			removed = true
-		case !errors.Is(err, os.ErrNotExist):
-			return err
-		}
-	}
-	if removed && root == "/" {
-		return systemctl("reload", "systemd-logind.service")
 	}
 	return nil
 }

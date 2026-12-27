@@ -11,7 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Окно (--window) — по макету:
@@ -30,17 +30,17 @@ import (
 // список; справа — шкала громкости и индикатор уровня L/R (dBFS). У apps и
 // card правой колонки нет: список во всю ширину.
 
-// Размер окна в знаках: его задаёт служба magicos-volume (TestWindowFits).
+// Размер окна в знаках: его задаёт служба mos-volume (TestWindowFits).
 const (
 	WindowCols = 124
 	WindowRows = 24
 )
 
 // WindowUnit — служба systemd пользователя с окном: через неё окно одно.
-const WindowUnit = "magicos-volume.service"
+const WindowUnit = "mos-volume.service"
 
 // AppID — app_id окна в sway (kitty --class): по нему sway ставит окно.
-const AppID = "magicos-volume"
+const AppID = "mos-volume"
 
 const (
 	rightW  = 24 // правая колонка: шкала и индикатор

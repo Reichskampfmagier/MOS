@@ -1,9 +1,9 @@
-// greeter — экран входа MagicOS. Его запускает greetd на tty1 вместо
+// greeter — экран входа MOS. Его запускает greetd на tty1 вместо
 // обычного входа в консоли: cage (оконный сервер на одно окно), в нём kitty
 // на весь экран, в kitty — эта программа (dist/greeter/greetd.toml). Вход —
 // как в консоли: логин, потом пароль в том же поле. Пароль проверяет сам
 // greetd через PAM, программа только передаёт набранное. После входа
-// greetd запускает сессию человека: /usr/lib/magicos/sway-session.
+// greetd запускает сессию человека: /usr/lib/mos/sway-session.
 //
 //	greeter         — под greetd;
 //	greeter --demo  — понарошку, в обычном kitty: любой логин, пароль magic,
@@ -18,11 +18,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // sessionCmd — сессия человека после входа.
-var sessionCmd = []string{"/usr/lib/magicos/sway-session"}
+var sessionCmd = []string{"/usr/lib/mos/sway-session"}
 
 func main() {
 	var g greeter
@@ -60,13 +60,13 @@ func main() {
 	}
 }
 
-// logged — ошибку писать и в журнал (journalctl -t magicos-greeter): под
+// logged — ошибку писать и в журнал (journalctl -t mos-greeter): под
 // greetd окно с ней сразу закрывается. Не вышло — не беда.
 var logged = os.Getenv("GREETD_SOCK") != ""
 
 func fail(err error) {
 	if logged {
-		if w, lerr := syslog.New(syslog.LOG_ERR|syslog.LOG_AUTH, "magicos-greeter"); lerr == nil {
+		if w, lerr := syslog.New(syslog.LOG_ERR|syslog.LOG_AUTH, "mos-greeter"); lerr == nil {
 			w.Err(err.Error())
 			w.Close()
 		}

@@ -1,0 +1,2 @@
+# Пользователь обновлялки базы стран (mos-geoip-update.service).
+u mos-geoip - "MOS GeoIP updater" /var/lib/mos-geoip

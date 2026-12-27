@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"magicos/internal/power"
+	"mos/internal/power"
 )
 
 // Принудительное меню (--forced) открывает sleep-saver (SleepSaver.qml) в
@@ -32,7 +32,7 @@ import (
 const ForcedLogoutIn = 5 * time.Minute
 
 // ForcedMark — отметка «меню закрыли» в $XDG_RUNTIME_DIR: {"closed": мс}.
-const ForcedMark = "magicos-forced-powermenu.json"
+const ForcedMark = "mos-forced-powermenu.json"
 
 // forcedClose — принудительное меню закрывают в момент now: ставит выход
 // через ForcedLogoutIn, если раньше ничего не случится, и оставляет

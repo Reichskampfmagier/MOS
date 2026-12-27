@@ -41,7 +41,7 @@ const (
 
 	// KeysFile — ключи доступа, от домашней папки: JSON {"esri": "…"},
 	// права 600.
-	KeysFile = ".config/magicos/map-keys"
+	KeysFile = ".config/mos/map-keys"
 )
 
 // errNoKey — ключа Esri нет, а свой адрес снимков не задан.

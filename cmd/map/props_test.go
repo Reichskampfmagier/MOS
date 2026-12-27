@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // F у точки: name, group, points, —, text, color, text position, text

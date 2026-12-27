@@ -35,7 +35,7 @@ import (
 
 const (
 	DefaultTileURL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-	UserAgent      = "MagicOS-map/0.1"
+	UserAgent      = "MOS-map/0.1"
 	Attribution    = "© OpenStreetMap contributors"
 
 	TileTTL      = 7 * 24 * time.Hour    // если сервер не сказал, сколько хранить
@@ -146,7 +146,7 @@ func newTileStore(tmpl, dir string) *tileStore {
 		mem: map[tileKey]memTile{}, flight: map[tileKey]int{}, failed: map[tileKey]time.Time{}}
 }
 
-// tileCacheDir — кеш тайлов источника tmpl: $XDG_CACHE_HOME/magicos/map/tiles/<хост>.
+// tileCacheDir — кеш тайлов источника tmpl: $XDG_CACHE_HOME/mos/map/tiles/<хост>.
 func tileCacheDir(tmpl string) string {
 	base, err := os.UserCacheDir()
 	if err != nil {
@@ -156,7 +156,7 @@ func tileCacheDir(tmpl string) string {
 	if _, rest, ok := strings.Cut(tmpl, "://"); ok {
 		host, _, _ = strings.Cut(rest, "/")
 	}
-	return filepath.Join(base, "magicos", "map", "tiles", host)
+	return filepath.Join(base, "mos", "map", "tiles", host)
 }
 
 // get — тайл из памяти; nil — его там нет.

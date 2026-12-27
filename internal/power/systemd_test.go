@@ -214,7 +214,7 @@ func TestScheduleNowFails(t *testing.T) {
 	if err := m.Schedule(Request{Action: Poweroff}, time.Now()); err != nil {
 		t.Fatalf("started: %v", err)
 	}
-	user.after("magicos-power-poweroff.service", "failed")
+	user.after("mos-power-poweroff.service", "failed")
 	err := m.Schedule(Request{Action: Poweroff}, time.Now())
 	if !errors.Is(err, ErrFailed) || !strings.Contains(err.Error(), "Operation inhibited") {
 		t.Fatalf("%v", err)
@@ -225,7 +225,7 @@ func TestScheduleNowFails(t *testing.T) {
 // её заменяет.
 func TestScheduleKeepsFailed(t *testing.T) {
 	m, _, system := fakeSystem(t)
-	const failed = "magicos-power-reboot-update.service"
+	const failed = "mos-power-reboot-update.service"
 	system.set(failed, "failed")
 	if err := m.Schedule(Request{Action: Suspend}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -246,25 +246,25 @@ func TestScheduleKeepsFailed(t *testing.T) {
 // обновление говорит по-английски.
 func TestScheduleLater(t *testing.T) {
 	m, user, system := fakeSystem(t)
-	user.after("magicos-power-poweroff.timer", "active")
+	user.after("mos-power-poweroff.timer", "active")
 	if err := m.Schedule(Request{Action: Poweroff, Delay: Delay{Mode: In, In: time.Hour}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	pre := user.prop("magicos-power-poweroff.service", "ExecStartPre")
+	pre := user.prop("mos-power-poweroff.service", "ExecStartPre")
 	if !strings.Contains(pre, "on-time") || !strings.Contains(pre, "pacman-idle") {
 		t.Fatalf("checks: %q", pre)
 	}
-	system.after("magicos-power-reboot-update-anyway.timer", "active")
+	system.after("mos-power-reboot-update-anyway.timer", "active")
 	r := Request{Action: Reboot, Update: true, OnError: GoOnError, Delay: Delay{Mode: In, In: time.Hour}}
 	if err := m.Schedule(r, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	const svc = "magicos-power-reboot-update-anyway.service"
+	const svc = "mos-power-reboot-update-anyway.service"
 	if pre, env := system.prop(svc, "ExecStartPre"), system.prop(svc, "Environment"); !strings.Contains(pre, "on-time") || !strings.Contains(env, "LC_ALL=C.UTF-8") {
 		t.Fatalf("%q %q", pre, env)
 	}
 	// Пока вводили пароль, срок прошёл: systemd такой таймер не запускает.
-	system.after("magicos-power-reboot-update-anyway.timer", "")
+	system.after("mos-power-reboot-update-anyway.timer", "")
 	r.Delay.In = time.Minute
 	if err := m.Schedule(r, time.Now().Add(-2*time.Minute)); !errors.Is(err, ErrPassed) {
 		t.Fatalf("%v", err)
@@ -274,7 +274,7 @@ func TestScheduleLater(t *testing.T) {
 // Отказ от действия после обновления: само обновление не трогаем.
 func TestStay(t *testing.T) {
 	m, _, system := fakeSystem(t)
-	system.set("magicos-power-reboot-update.service", "activating")
+	system.set("mos-power-reboot-update.service", "activating")
 	system.after(StayUnit, "active")
 	ps, err := m.List()
 	if err != nil || len(ps) != 1 || ps[0].Status != Running || ps[0].Stay {
@@ -285,7 +285,7 @@ func TestStay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if system.state("magicos-power-reboot-update.service") != "activating" {
+	if system.state("mos-power-reboot-update.service") != "activating" {
 		t.Fatal("the update was interrupted")
 	}
 	if ps, _ = m.List(); len(ps) != 1 || !ps[0].Stay {

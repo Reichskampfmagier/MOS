@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Предпросмотр карты для разработки: файл OSM → тайлы → картинки PNG

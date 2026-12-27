@@ -1,8 +1,8 @@
 package main
 
 import (
-	"magicos/internal/logo"
-	"magicos/internal/theme"
+	"mos/internal/logo"
+	"mos/internal/theme"
 )
 
 // Логотип над рамкой — общий с экраном входа (internal/logo). В kitty —

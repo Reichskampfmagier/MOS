@@ -1,10 +1,10 @@
-// wifi — утилита MagicOS для Wi-Fi. Wi-Fi ведёт iwd, утилита показывает и
+// wifi — утилита MOS для Wi-Fi. Wi-Fi ведёт iwd, утилита показывает и
 // меняет его состояние по D-Bus. Своих служб нет. Само окно — в пакете
 // internal/wifi (его же, мини-версией, показывает установщик).
 //
 //	wifi           — строчная: блок прямо под командой в терминале;
 //	wifi --window  — то же в своём плавающем окне с рамкой (его запускает
-//	                 служба magicos-wifi, sway ставит его в центр);
+//	                 служба mos-wifi, sway ставит его в центр);
 //	wifi --toggle  — окна нет — открыть, есть — закрыть.
 package main
 
@@ -17,8 +17,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
-	"magicos/internal/wifi"
+	"mos/internal/theme"
+	"mos/internal/wifi"
 )
 
 func main() {

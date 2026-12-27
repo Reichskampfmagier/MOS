@@ -13,7 +13,7 @@ import (
 // и убирает, когда служба остановлена: нет файла — автосна нет.
 
 // AutosleepStatusPath — файл отсчёта.
-const AutosleepStatusPath = "/run/magicos-autosleep/status.json"
+const AutosleepStatusPath = "/run/mos-autosleep/status.json"
 
 // statusStale — файл старше этого — сторож не работает.
 const statusStale = 3 * time.Second

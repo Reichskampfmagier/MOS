@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/layouts"
-	"magicos/internal/theme"
+	"mos/internal/layouts"
+	"mos/internal/theme"
 )
 
 // Сообщения.

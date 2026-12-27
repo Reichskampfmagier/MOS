@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // gpuSizes — n карт среднего класса: геометрия столбика зависит от

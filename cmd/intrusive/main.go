@@ -1,4 +1,4 @@
-// intrusive — строчная утилита MagicOS: настройки трёх навязчивых помощников.
+// intrusive — строчная утилита MOS: настройки трёх навязчивых помощников.
 //
 //   - eye-saver — перерывы: пора отдохнуть — рамка вокруг экрана, убрать её
 //     можно только перерывом.
@@ -6,7 +6,7 @@
 //   - neugier-guard — охрана: ПК оставили, а потом за него сели — отсчёт,
 //     за который нужно ввести пароль, иначе сессия завершается.
 //
-// Настройки — в ~/.config/magicos/intrusive.json. eye-saver и sleep-saver
+// Настройки — в ~/.config/mos/intrusive.json. eye-saver и sleep-saver
 // работают в графическом слое (quickshell, EyeSaver.qml и SleepSaver.qml):
 // читают их оттуда и пишут своё состояние в $XDG_RUNTIME_DIR. Forced
 // powermenu у sleep-saver — powermenu --forced. neugier-guard — тоже там
@@ -21,7 +21,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func main() {

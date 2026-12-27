@@ -11,8 +11,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/notify"
-	"magicos/internal/theme"
+	"mos/internal/notify"
+	"mos/internal/theme"
 )
 
 func send(m model, msg tea.Msg) (model, tea.Cmd) {

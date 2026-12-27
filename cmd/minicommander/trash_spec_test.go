@@ -12,7 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // homeTrash — дом и $XDG_DATA_HOME во временной папке; ответ — папка

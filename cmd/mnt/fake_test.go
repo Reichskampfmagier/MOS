@@ -17,13 +17,13 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/notify"
+	"mos/internal/notify"
 )
 
 // Ни один тест не должен дойти до настоящих дисков: системной шины у них нет,
 // lsblk и уведомления подменены. Тесты с udisks2 поднимают свою шину (bus).
 func TestMain(m *testing.M) {
-	os.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/magicos-test")
+	os.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/mos-test")
 	lsblk = func() ([]byte, error) { return nil, errors.New("lsblk is not faked") }
 	notify.Run = func(string, ...string) error { return errors.New("no notifications in tests") }
 	os.Exit(m.Run())

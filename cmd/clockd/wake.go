@@ -11,15 +11,15 @@ import (
 
 // Во сне компьютера служба стоит вместе со всеми программами, поэтому
 // ближайший будильник или конец таймера она отдаёт systemd: таймер
-// пользователя magicos-clock-wake@<секунды Unix>.timer с WakeSystem=yes
+// пользователя mos-clock-wake@<секунды Unix>.timer с WakeSystem=yes
 // будит компьютер, а если службы нет — и запускает её. root для этого не
 // нужен: право будить (CAP_WAKE_ALARM) systemd пользователя получает от
 // pam_systemd. Срок сменился — новый таймер и отмена старого; будить
 // незачем — таймеров нет. Звонит всё равно сама служба, в свой срок.
 
 const (
-	wakeUnit = "magicos-clock-wake@%d.timer"
-	wakeAll  = "magicos-clock-wake@*.timer"
+	wakeUnit = "mos-clock-wake@%d.timer"
+	wakeAll  = "mos-clock-wake@*.timer"
 )
 
 // sleeper держит в systemd один таймер — на момент next().

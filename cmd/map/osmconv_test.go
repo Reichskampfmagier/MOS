@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Маленький файл OSM для тестов: узлы (обычные, не плотные), линии и

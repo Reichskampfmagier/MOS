@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // dragFrameSrc — кадр большого монитора: сплошь тайлы, выделенная зона из

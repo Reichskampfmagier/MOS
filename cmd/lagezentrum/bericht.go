@@ -7,7 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Журнал .brht: текст разбит на блоки, у каждого — своё время. Время стоит слева

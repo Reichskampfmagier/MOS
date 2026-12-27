@@ -11,7 +11,7 @@ import (
 
 // Пакет ставит всё, без чего VPN не включится: wg-quick, iptables для
 // килл-свича и resolvconf — им wg-quick задаёт DNS, а DNS есть в каждом
-// подключении MagicOS.
+// подключении MOS.
 func TestPackageDepends(t *testing.T) {
 	b, err := os.ReadFile("../../PKGBUILD")
 	if err != nil {
@@ -31,7 +31,7 @@ func TestPackageDepends(t *testing.T) {
 // Подсказка про systemd-resolved — только если он выключен, и установка
 // из-за неё не ломается.
 func TestResolvedHint(t *testing.T) {
-	script, _ := filepath.Abs("../../magicos.install")
+	script, _ := filepath.Abs("../../mos.install")
 	for code, want := range map[string]bool{"0": false, "1": true} {
 		bin := t.TempDir()
 		os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit "+code+"\n"), 0o755)

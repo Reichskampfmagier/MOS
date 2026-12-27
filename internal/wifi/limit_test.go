@@ -10,7 +10,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/polkit"
+	"mos/internal/polkit"
 )
 
 // quick — короткие пределы времени на время теста.

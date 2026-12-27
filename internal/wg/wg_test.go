@@ -44,14 +44,14 @@ func TestParseAndRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `# MagicOS VPN — written by wifi, kill switch: /usr/lib/magicos/vpn-killswitch
+	want := `# MOS VPN — written by wifi, kill switch: /usr/lib/mos/vpn-killswitch
 [Interface]
 PrivateKey = ` + keyA + `
 Address = 10.2.0.2/32, fd00::2/128
 DNS = 10.2.0.1
 MTU = 1420
-PostUp = /usr/lib/magicos/vpn-killswitch up %i
-PreDown = /usr/lib/magicos/vpn-killswitch down %i
+PostUp = /usr/lib/mos/vpn-killswitch up %i
+PreDown = /usr/lib/mos/vpn-killswitch down %i
 
 [Peer]
 PublicKey = ` + keyB + `
@@ -210,7 +210,7 @@ func TestKeepalive(t *testing.T) {
 	}
 }
 
-// Split — конфиг пускает в туннель не всё: о том, что в MagicOS пойдёт весь
+// Split — конфиг пускает в туннель не всё: о том, что в MOS пойдёт весь
 // трафик, надо сказать.
 func TestSplit(t *testing.T) {
 	for ips, want := range map[string]bool{

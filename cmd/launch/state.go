@@ -10,17 +10,17 @@ import (
 	"path/filepath"
 	"time"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
 // Состояние лаунчера переживает перезапуск: JSON в
-// ~/.config/magicos/launch.json, как у других утилит (map, intrusive).
+// ~/.config/mos/launch.json, как у других утилит (map, intrusive).
 // Окон лаунчера бывает два (win+d и терминал), поэтому файл перечитывается
 // при каждом показе, а меняется только по свежему содержимому
 // (safefile.Update).
 
 // ConfFile — файл состояния, от домашней папки.
-const ConfFile = ".config/magicos/launch.json"
+const ConfFile = ".config/mos/launch.json"
 
 // NSlots — сколько постоянных слотов: клавиши alt+1 … alt+9, alt+0.
 const NSlots = 10

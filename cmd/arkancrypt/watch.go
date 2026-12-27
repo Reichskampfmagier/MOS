@@ -12,10 +12,10 @@ import (
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/wl"
+	"mos/internal/wl"
 )
 
-// arkancrypt watch — служба автозакрытия (magicos-arkancrypt-watch). Её
+// arkancrypt watch — служба автозакрытия (mos-arkancrypt-watch). Её
 // запускает открытие архива — и sway в начале сеанса: вдруг архив остался
 // открытым с прошлого. Архив закрыт (кем угодно) — она выходит сама.
 // Закрывает архив:
@@ -45,7 +45,7 @@ import (
 // замка (watchInfo).
 
 // WatchUnit — служба автозакрытия.
-const WatchUnit = "magicos-arkancrypt-watch.service"
+const WatchUnit = "mos-arkancrypt-watch.service"
 
 // startWatch запускает службу автозакрытия (уже работает — ничего).
 func startWatch() { systemctl("start", "--no-block", WatchUnit) }

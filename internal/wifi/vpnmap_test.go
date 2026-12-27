@@ -14,8 +14,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/geo"
-	"magicos/internal/theme"
+	"mos/internal/geo"
+	"mos/internal/theme"
 )
 
 // Размер, как у карты в окне: 40×10 знаков по 10×22 пикселя.

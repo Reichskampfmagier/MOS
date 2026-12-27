@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 const (

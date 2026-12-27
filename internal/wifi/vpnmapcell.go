@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/geo"
-	"magicos/internal/theme"
+	"mos/internal/geo"
+	"mos/internal/theme"
 )
 
 // Карта во вкладке vpn: справа от списка, область списка вытягивается до

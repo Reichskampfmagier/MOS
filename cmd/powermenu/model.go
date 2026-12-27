@@ -8,9 +8,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/polkit"
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 // ListEvery — как часто перечитывать назначенные действия: таймер

@@ -13,7 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // upd — сообщение в модель; команды не выполняются.

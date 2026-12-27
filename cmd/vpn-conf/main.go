@@ -1,30 +1,30 @@
 // vpn-conf — помощник утилиты wifi для подключений VPN (WireGuard).
 // Конфиги лежат в /etc/wireguard, их читает и пишет только root, поэтому
 // помощник запускается через pkexec по своим polkit-правилам
-// (dist/polkit-1/actions/org.magicos.vpn.policy; правило выбирается по
+// (dist/polkit-1/actions/org.mos.vpn.policy; правило выбирается по
 // первому аргументу):
 //
-//	vpn-conf list         — подключения MagicOS: «имя<TAB>сервер» по строке
-//	                        (org.magicos.vpn.list, без пароля);
-//	vpn-conf add ИМЯ      — записать новое (org.magicos.vpn.add, пароль системы);
-//	vpn-conf delete ИМЯ   — удалить (org.magicos.vpn.delete, пароль системы);
+//	vpn-conf list         — подключения MOS: «имя<TAB>сервер» по строке
+//	                        (org.mos.vpn.list, без пароля);
+//	vpn-conf add ИМЯ      — записать новое (org.mos.vpn.add, пароль системы);
+//	vpn-conf delete ИМЯ   — удалить (org.mos.vpn.delete, пароль системы);
 //	vpn-conf autostart ИМЯ|-
 //	                      — запускать при загрузке это подключение и никакое
-//	                        другое, «-» — никакое (org.magicos.vpn.autostart,
+//	                        другое, «-» — никакое (org.mos.vpn.autostart,
 //	                        без пароля для wheel: правило в rules.d).
 //
 // Автозапуск — обычный systemctl enable службы wg-quick@<имя>. Сама
 // утилита его не делает: право systemd на enable не сузить до одной службы,
-// а помощник трогает только службы подключений MagicOS.
+// а помощник трогает только службы подключений MOS.
 //
 // Помощник делает минимум и ничему не верит:
 //   - add принимает данные подключения JSON-ом на входе (ключи — никогда
 //     не аргументом), сам проверяет каждое поле (internal/wg) и сам
 //     собирает конфиг: команд из чужого конфига в нём нет, только
-//     килл-свич MagicOS;
+//     килл-свич MOS;
 //   - имя — строгое (буквы, цифры, - _ .), путь всегда внутри
 //     /etc/wireguard; существующий файл не перезаписывается;
-//   - list и delete видят только конфиги MagicOS (первая строка —
+//   - list и delete видят только конфиги MOS (первая строка —
 //     wg.Marker): чужие не показывает и не трогает;
 //   - delete не удаляет поднятое подключение — его сначала выключают;
 //     автозапуск снимает только с удаляемого;
@@ -48,7 +48,7 @@ import (
 	"strings"
 	"syscall"
 
-	"magicos/internal/wg"
+	"mos/internal/wg"
 )
 
 const (
@@ -107,7 +107,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 
 func path(name string) string { return filepath.Join(dir, name+".conf") }
 
-// list печатает подключения MagicOS по имени: «имя<TAB>сервер».
+// list печатает подключения MOS по имени: «имя<TAB>сервер».
 func list(out io.Writer) error {
 	confs, err := ours()
 	if err != nil {
@@ -119,7 +119,7 @@ func list(out io.Writer) error {
 	return nil
 }
 
-// ours — подключения MagicOS по имени (без ключей).
+// ours — подключения MOS по имени (без ключей).
 func ours() ([]wg.Config, error) {
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -148,7 +148,7 @@ func ours() ([]wg.Config, error) {
 	return confs, nil
 }
 
-// autostart — при загрузке запускать подключение name (своё, MagicOS)
+// autostart — при загрузке запускать подключение name (своё, MOS)
 // и никакое другое; «-» — никакое.
 func autostart(name string) error {
 	if name != "-" {
@@ -210,7 +210,7 @@ func add(name string, in io.Reader) error {
 	// Сначала — во временный файл (0600), потом ссылкой на настоящее имя:
 	// link не перезаписывает существующий файл, а читатель никогда не
 	// увидит недописанный конфиг.
-	tmp, err := os.CreateTemp(dir, ".magicos-*")
+	tmp, err := os.CreateTemp(dir, ".mos-*")
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func add(name string, in io.Reader) error {
 	return nil
 }
 
-// remove удаляет выключенное подключение MagicOS.
+// remove удаляет выключенное подключение MOS.
 func remove(name string) error {
 	if err := wg.CheckName(name); err != nil {
 		return fail(exitUsage, "%v", err)

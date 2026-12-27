@@ -10,11 +10,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/logo"
-	"magicos/internal/theme"
+	"mos/internal/logo"
+	"mos/internal/theme"
 )
 
-// Сверху — логотип MagicOS, как у установщика (internal/logo); когда экран
+// Сверху — логотип MOS, как у установщика (internal/logo); когда экран
 // входа появился, по нему один раз пробегает блик. Под логотипом — поле
 // входа.
 //

@@ -113,7 +113,7 @@ func TestConfig(t *testing.T) {
 	}
 
 	extra, _ := m.installExtra()
-	if !strings.Contains(string(extra), `xkb_layout \"us\"`) || !strings.Contains(string(extra), `"swap_crypt": true`) || !strings.Contains(string(extra), ".config/magicos/layout.conf") {
+	if !strings.Contains(string(extra), `xkb_layout \"us\"`) || !strings.Contains(string(extra), `"swap_crypt": true`) || !strings.Contains(string(extra), ".config/mos/layout.conf") {
 		t.Errorf("extra:\n%s", extra)
 	}
 	if _, err := os.Stat(filepath.Join(dryDir, extraName)); err != nil {

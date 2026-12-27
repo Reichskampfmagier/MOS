@@ -10,11 +10,11 @@ import (
 	"syscall"
 	"time"
 
-	"magicos/internal/clock"
-	"magicos/internal/safefile"
+	"mos/internal/clock"
+	"mos/internal/safefile"
 )
 
-// Состояние служба держит в файле ~/.local/state/magicos/clock.json
+// Состояние служба держит в файле ~/.local/state/mos/clock.json
 // ($XDG_STATE_HOME, если задан): это не настройки, а то, что служба
 // помнит между запусками.
 
@@ -28,7 +28,7 @@ func statePath() (string, error) {
 		}
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "magicos", "clock.json"), nil
+	return filepath.Join(dir, "mos", "clock.json"), nil
 }
 
 // load читает сохранённое состояние. Файла ещё нет — пустое состояние.

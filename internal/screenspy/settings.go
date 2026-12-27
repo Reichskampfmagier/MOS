@@ -3,7 +3,7 @@
 // служб в systemd.
 //
 // Что включено, живёт в systemd: повтор монитора — это включённая служба
-// magicos-replay@<монитор>, запись — работающая magicos-record@<монитор>.
+// mos-replay@<монитор>, запись — работающая mos-record@<монитор>.
 // В файле настроек — только параметры: кадры, битрейт, длина буфера, звук,
 // папки и клавиши.
 package screenspy
@@ -20,11 +20,11 @@ import (
 	"strings"
 	"sync"
 
-	"magicos/internal/safefile"
+	"mos/internal/safefile"
 )
 
-// ConfDir — каталог настроек MagicOS в домашнем каталоге (как у layouttool).
-const ConfDir = ".config/magicos"
+// ConfDir — каталог настроек MOS в домашнем каталоге (как у layouttool).
+const ConfDir = ".config/mos"
 
 // ConfFile — файл настроек screenspy в ConfDir.
 const ConfFile = "screenspy.json"

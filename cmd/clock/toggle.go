@@ -20,8 +20,8 @@ import (
 
 // WindowUnit — единица systemd с окном часов; AppID — имя окна в sway.
 const (
-	WindowUnit = "magicos-clock.service"
-	AppID      = "magicos-clock"
+	WindowUnit = "mos-clock.service"
+	AppID      = "mos-clock"
 )
 
 // Scratchpad — рабочий стол, где sway держит спрятанные окна.

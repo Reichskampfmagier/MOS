@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/wg"
+	"mos/internal/wg"
 )
 
 // fake — подделка iwd: запоминает, что у неё просили.

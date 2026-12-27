@@ -1,0 +1,18 @@
+# Доверие ключу подписи MOS: pacman-key берёт ключи из /usr/share/pacman/keyrings/mos*
+# (как у archlinux-keyring). Связки ключей pacman ещё нет (pacman-key --init не запускали) — ничего не делаем.
+
+populate_mos() {
+	if usr/bin/pacman-key -l >/dev/null 2>&1; then
+		usr/bin/pacman-key --populate mos
+	fi
+}
+
+post_install() {
+	if [ -x usr/bin/pacman-key ]; then
+		populate_mos
+	fi
+}
+
+post_upgrade() {
+	populate_mos
+}

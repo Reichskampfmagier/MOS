@@ -34,7 +34,7 @@ func (s prepStep) String() string {
 }
 
 // prepMount — куда btrfs подключается для изменения размера.
-var prepMount = "/run/magicos-install/mnt"
+var prepMount = "/run/mos-install/mnt"
 
 // prepCommand — команда шага; тесты подменяют.
 var prepCommand = exec.Command

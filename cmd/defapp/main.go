@@ -1,4 +1,4 @@
-// defapp — строчная утилита MagicOS для смены приложения, открывающего
+// defapp — строчная утилита MOS для смены приложения, открывающего
 // тип файла по умолчанию. Показывает связи («txt — nano», «html — firefox»):
 // F открывает список приложений для выбранного типа, a добавляет новую
 // связь, x убирает с подтверждением. Хранилище системное: в
@@ -11,8 +11,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/desktop"
-	"magicos/internal/theme"
+	"mos/internal/desktop"
+	"mos/internal/theme"
 )
 
 func main() {

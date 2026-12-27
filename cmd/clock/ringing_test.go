@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // Окно открылось, а сработали будильник и событие — сразу к будильнику;

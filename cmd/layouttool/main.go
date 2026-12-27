@@ -1,4 +1,4 @@
-// layouttool — строчная утилита MagicOS для раскладок клавиатуры.
+// layouttool — строчная утилита MOS для раскладок клавиатуры.
 // Раскладки ведёт sway: утилита показывает и меняет их командами sway,
 // а список сохраняет в файл, который sway подключает при входе.
 package main
@@ -9,8 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/layouts"
-	"magicos/internal/theme"
+	"mos/internal/layouts"
+	"mos/internal/theme"
 )
 
 func main() {

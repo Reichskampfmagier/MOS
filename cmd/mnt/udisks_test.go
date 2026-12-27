@@ -9,7 +9,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func row0(t *testing.T) row {
@@ -152,7 +152,7 @@ func TestWatch(t *testing.T) {
 	if soon(t, ch) {
 		t.Fatal("the bus is gone")
 	}
-	os.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/magicos-test") // t.Setenv вернёт
+	os.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/mos-test") // t.Setenv вернёт
 	if watchDisks() != nil {
 		t.Fatal("no bus — no watch")
 	}

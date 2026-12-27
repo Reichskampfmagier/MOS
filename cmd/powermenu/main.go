@@ -1,10 +1,10 @@
-// powermenu — утилита MagicOS: выход, сон, перезагрузка и выключение —
+// powermenu — утилита MOS: выход, сон, перезагрузка и выключение —
 // сразу или отложенно, с обновлением перед выключением и автосном после
 // выхода. Логика — internal/power.
 //
 //	powermenu           — строчная: меню прямо под командой в терминале;
 //	powermenu --window  — то же в своём плавающем окне (его запускает
-//	                      служба magicos-powermenu, sway ставит его в центр);
+//	                      служба mos-powermenu, sway ставит его в центр);
 //	powermenu --toggle  — win+o: окна нет — открыть, есть — закрыть;
 //	powermenu --logout  — выйти из системы сразу, без меню; с --notify
 //	                      (shift+alt+o) ошибка — ещё и уведомлением;
@@ -22,15 +22,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/godbus/dbus/v5"
 
-	"magicos/internal/notify"
-	"magicos/internal/power"
-	"magicos/internal/theme"
-	"magicos/internal/userbus"
+	"mos/internal/notify"
+	"mos/internal/power"
+	"mos/internal/theme"
+	"mos/internal/userbus"
 )
 
 // WindowUnit — служба systemd пользователя с окном powermenu: через неё
 // окно всегда одно.
-const WindowUnit = "magicos-powermenu.service"
+const WindowUnit = "mos-powermenu.service"
 
 func main() {
 	window, forced, locked := false, false, false

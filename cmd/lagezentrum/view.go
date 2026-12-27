@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // WindowTitle — заголовок окна. Без имени файла: заголовки окон видны
@@ -30,7 +30,7 @@ func (m model) View() tea.View {
 }
 
 // cursor — курсор терминала там, где курсор Neovim, и его вида: блок в
-// normal, черта в insert. Не мигает: мигание в MagicOS — перерисовка, а
+// normal, черта в insert. Не мигает: мигание в MOS — перерисовка, а
 // не атрибут терминала. Фокус не в редакторе, поверх меню или подсказки,
 // Neovim занят — курсора нет.
 func (m model) cursor() *tea.Cursor {

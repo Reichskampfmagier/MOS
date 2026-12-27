@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 func write(t *testing.T, data string) string {
@@ -61,7 +61,7 @@ func TestSaveLoad(t *testing.T) {
 	if err := s.SetVolume(0); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "magicos", "clock.json")
+	path := filepath.Join(t.TempDir(), "mos", "clock.json")
 	if err := save(path, s.State()); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestWakeName(t *testing.T) {
 	}{
 		{time.Time{}, ""},
 		{now, ""},
-		{now.Add(90*time.Second + 300*time.Millisecond), "magicos-clock-wake@1800000090.timer"},
+		{now.Add(90*time.Second + 300*time.Millisecond), "mos-clock-wake@1800000090.timer"},
 	} {
 		if got := wakeName(c.at, now); got != c.want {
 			t.Errorf("%v: %q, want %q", c.at, got, c.want)

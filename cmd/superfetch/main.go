@@ -1,12 +1,12 @@
-// superfetch — утилита MagicOS для системной сводки: что за машина и что
+// superfetch — утилита MOS для системной сводки: что за машина и что
 // за система.
 //
 //	superfetch           — строчная: блок прямо под командой, без
 //	                       alt-screen, с отступом theme.BottomGap;
 //	superfetch --open    — открыть новое окно: заменяет себя на kitty с
-//	                       app_id magicos-superfetch, в котором работает
+//	                       app_id mos-superfetch, в котором работает
 //	                       --window (так его запускает лаунчер,
-//	                       magicos-superfetch.desktop; окон может быть
+//	                       mos-superfetch.desktop; окон может быть
 //	                       несколько, sway ставит их в центр);
 //	superfetch --window  — то же, что строчная, в рамке во весь терминал:
 //	                       форма для окна, которое открывает --open.
@@ -23,7 +23,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 func main() {

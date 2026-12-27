@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Тесты по находкам второго аудита (docs/audits, 2026-12-23).

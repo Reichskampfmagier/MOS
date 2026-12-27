@@ -3,8 +3,8 @@ package main
 import (
 	"time"
 
-	"magicos/internal/notify"
-	"magicos/internal/power"
+	"mos/internal/notify"
+	"mos/internal/power"
 )
 
 // Наблюдатель (--watch): служба пользователя, которая живёт, пока что-то

@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/notify"
+	"mos/internal/notify"
 )
 
 // home — своя домашняя папка с файлом состояния text ("" — без него).

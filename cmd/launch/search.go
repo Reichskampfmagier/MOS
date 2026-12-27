@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Поиск — в любой раскладке: запрос ищется как есть и в переводе по

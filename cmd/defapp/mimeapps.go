@@ -17,8 +17,8 @@ import (
 	"slices"
 	"strings"
 
-	"magicos/internal/desktop"
-	"magicos/internal/safefile"
+	"mos/internal/desktop"
+	"mos/internal/safefile"
 )
 
 // defaultHeader — раздел с приложениями по умолчанию. Другие написания

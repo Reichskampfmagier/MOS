@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Программы — полным путём: своя cryptsetup, подложенная раньше в PATH,
@@ -87,7 +87,7 @@ var unfuse = func(point string) {
 }
 
 // NoteUnit — служба с полосой сообщения (notify).
-const NoteUnit = "magicos-arkancrypt-note.service"
+const NoteUnit = "mos-arkancrypt-note.service"
 
 // MinFree — меньше этого свободного места на диске архив не открывается, а
 // открытый показывает оранжевое предупреждение. CritFree — место вот-вот

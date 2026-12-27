@@ -8,10 +8,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
-// Пункт disk, первый шаг — space: где будет MagicOS. Справа:
+// Пункт disk, первый шаг — space: где будет MOS. Справа:
 //
 //	 space ──▶ layout
 //	──────────────────────────────────────────┬──────────────
@@ -47,7 +47,7 @@ var uefi = func() bool {
 	return err == nil
 }
 
-// minLinux — меньше места MagicOS не поместится.
+// minLinux — меньше места MOS не поместится.
 const minLinux = 20 << 30
 
 // askKind — вопрос у строки.
@@ -235,7 +235,7 @@ func (f *spaceForm) question(r rowRef, k string) (askKind, string) {
 		case k == "x":
 			return askWipe, ""
 		case d.size < minLinux:
-			return askNone, "too small: magicos needs " + humanSize(minLinux)
+			return askNone, "too small: mos needs " + humanSize(minLinux)
 		}
 		return askWhole, ""
 	}
@@ -260,7 +260,7 @@ func (f *spaceForm) question(r rowRef, k string) (askKind, string) {
 		return askNone, "old msdos table: use the whole disk: f on " + d.name
 	case k == "f" && (st == stFree || st == stDeleted):
 		if g := f.around(r.disk, r.seg); g.end-g.start < minLinux {
-			return askNone, "too small: magicos needs " + humanSize(minLinux)
+			return askNone, "too small: mos needs " + humanSize(minLinux)
 		}
 		return askLinux, ""
 	}

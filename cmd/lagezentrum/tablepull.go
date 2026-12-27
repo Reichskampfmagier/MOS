@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"magicos/internal/database"
+	"mos/internal/database"
 )
 
 // Столбец таблицы тянут за заголовок. Он сразу встаёт туда, где мышь, соседи

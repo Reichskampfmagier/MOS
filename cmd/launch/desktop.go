@@ -7,23 +7,23 @@ import (
 	"slices"
 	"strings"
 
-	"magicos/internal/desktop"
-	"magicos/internal/theme"
+	"mos/internal/desktop"
+	"mos/internal/theme"
 )
 
 // Список приложений — .desktop-файлы (internal/desktop). Здесь — какие из них
-// показывать в меню и что из файла нужно лаунчеру. Утилиты MagicOS — такие же
-// файлы с ключом X-MagicOS-Mode.
+// показывать в меню и что из файла нужно лаунчеру. Утилиты MOS — такие же
+// файлы с ключом X-MOS-Mode.
 
-// Полноэкранные утилиты MagicOS (map, clock, powermenu) помечены ключом
-// X-MagicOS-Mode=full: в списке у них метка «full» вместо «app».
+// Полноэкранные утилиты MOS (map, clock, powermenu) помечены ключом
+// X-MOS-Mode=full: в списке у них метка «full» вместо «app».
 // Запускаются они как обычные приложения (map — с Terminal=true, в kitty).
 const (
 	ModeApp  = ""     // обычное приложение
-	ModeFull = "full" // полноэкранная утилита MagicOS
+	ModeFull = "full" // полноэкранная утилита MOS
 )
 
-// cellRe — X-MagicOS-CellHeight: на сколько выше строка в окне kitty (modify_font
+// cellRe — X-MOS-CellHeight: на сколько выше строка в окне kitty (modify_font
 // cell_height) — «3px» или «10%». Другое не передаётся.
 var cellRe = regexp.MustCompile(`^\d{1,2}(px|%)$`)
 
@@ -91,10 +91,10 @@ func menuApp(d desktop.Entry, e env) (a app, ok bool) {
 	default:
 		return app{}, false
 	}
-	if d.Keys["X-MagicOS-Mode"] == ModeFull {
+	if d.Keys["X-MOS-Mode"] == ModeFull {
 		a.Mode = ModeFull
 	}
-	if h := d.Keys["X-MagicOS-CellHeight"]; cellRe.MatchString(h) {
+	if h := d.Keys["X-MOS-CellHeight"]; cellRe.MatchString(h) {
 		a.CellH = h
 	}
 

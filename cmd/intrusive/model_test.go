@@ -12,7 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // fakeClock — clockd в памяти.

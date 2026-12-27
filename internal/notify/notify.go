@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // wait — сколько ждать чужую программу.
@@ -45,7 +45,7 @@ func Error(app, text string) {
 	if Run("notify-send", "-a", app, "-u", "critical", "--", app, text) == nil {
 		return
 	}
-	unit := "magicos-" + app + "-note.service"
+	unit := "mos-" + app + "-note.service"
 	_ = Run("systemctl", "--user", "stop", unit) // полоса одна: новая вместо прошлой
 	st := theme.New()
 	// Отдельной службой: полоса переживает процесс, который её показал.

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Краски графа. Кадр — картинка из 256 цветов: PNG выходит маленьким и рисуется быстро.

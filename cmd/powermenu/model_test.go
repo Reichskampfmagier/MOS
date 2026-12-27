@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"magicos/internal/polkit"
-	"magicos/internal/power"
-	"magicos/internal/theme"
+	"mos/internal/polkit"
+	"mos/internal/power"
+	"mos/internal/theme"
 )
 
 type fake struct {

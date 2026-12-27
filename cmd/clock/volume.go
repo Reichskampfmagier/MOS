@@ -1,7 +1,7 @@
 package main
 
 import (
-	"magicos/internal/clock"
+	"mos/internal/clock"
 )
 
 // Громкость сигнала меняется в настройках (settings.go): ←/→ — на

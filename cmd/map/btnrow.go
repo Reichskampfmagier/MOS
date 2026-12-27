@@ -12,7 +12,7 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Ряды кнопок верхнего блока (режим, источник снимков, акцент) — как в

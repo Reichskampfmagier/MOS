@@ -42,7 +42,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 
-	"magicos/internal/theme"
+	"mos/internal/theme"
 )
 
 // Стартовый размер окна в знаках: с ним openWindow открывает kitty
@@ -53,7 +53,7 @@ const (
 )
 
 // AppID — app_id окна в sway (kitty --class): по нему sway ставит окно.
-const AppID = "magicos-superfetch"
+const AppID = "mos-superfetch"
 
 // windowPad — отступ тела от рамки по бокам, в знаках: один — без
 // пустот у рамки (решение автора 2026-12-10).

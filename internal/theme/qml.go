@@ -9,8 +9,8 @@ import (
 
 // Графический слой (quickshell, QML) не может прочитать этот пакет, поэтому
 // палитра для него — файл Theme.qml, который делает QML из этого пакета.
-// Файл лежит в dist/quickshell/magicos; TestThemeQML следит, чтобы он
-// совпадал с палитрой (обновить: MAGICOS_UPDATE=1 go test ./internal/theme).
+// Файл лежит в dist/quickshell/mos; TestThemeQML следит, чтобы он
+// совпадал с палитрой (обновить: MOS_UPDATE=1 go test ./internal/theme).
 // Окна графического слоя — поверх рабочего стола, фон у них чёрный, поэтому
 // палитра — тёмная, на чёрном.
 
@@ -19,7 +19,7 @@ import (
 const FontPoint = 11.0
 
 // QMLFile — путь к Theme.qml от корня репозитория.
-const QMLFile = "dist/quickshell/magicos/Theme.qml"
+const QMLFile = "dist/quickshell/mos/Theme.qml"
 
 // stateNames — имена состояний в QML (как State в Go, с маленькой буквы).
 var stateNames = [nStates]string{"inactive", "active", "busy", "progress", "error", "paused", "alert", "seen", "off"}
@@ -36,8 +36,8 @@ func QML() string {
 		return fmt.Sprintf("\"#%02X%02X%02X\"", r>>8, g>>8, b>>8)
 	}
 	var b strings.Builder
-	b.WriteString("// Палитра MagicOS для графического слоя. Файл сделан из internal/theme\n")
-	b.WriteString("// (theme.QML) — не править руками: MAGICOS_UPDATE=1 go test ./internal/theme\n")
+	b.WriteString("// Палитра MOS для графического слоя. Файл сделан из internal/theme\n")
+	b.WriteString("// (theme.QML) — не править руками: MOS_UPDATE=1 go test ./internal/theme\n")
 	b.WriteString("pragma Singleton\n\nimport QtQuick\nimport Quickshell\n\nSingleton {\n")
 	prop := func(name string, c color.Color) { fmt.Fprintf(&b, "\treadonly property color %s: %s\n", name, hex(c)) }
 	prop("bg", p.Bg)
