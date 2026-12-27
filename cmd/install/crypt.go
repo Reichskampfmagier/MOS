@@ -14,7 +14,7 @@ import (
 // Шифрование в шаге layout — строки под размерами:
 //
 //	 ● encryption  on   luks
-//	     ● passphrase  ••••••••   from pzgr
+//	     ● passphrase  ••••••••   from anna
 //	     ● repeat      ••••••••   match
 //
 // Поля пароля — вложенные строки, чуть правее.

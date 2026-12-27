@@ -102,7 +102,7 @@ func machineName() []string {
 	return []string{host}
 }
 
-// whoami — «pzgr@MWM-2»: кто за машиной и как она зовётся. Это адресная
+// whoami — «anna@magicbox»: кто за машиной и как она зовётся. Это адресная
 // строка сводки (решение автора: вместо строк user и machine). Нет имени — только
 // хост, нет хоста — только имя.
 func whoami() string {
