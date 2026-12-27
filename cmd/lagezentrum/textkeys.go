@@ -83,7 +83,7 @@ func (m model) paste(text string) (model, tea.Cmd) {
 		if n := m.notes; n.field != nil {
 			return m.noteType(noteTypeMsg{n.field, text}), nil
 		} else {
-			return m.notePaste(notePasteMsg{n.id, n.row, n.left1(), text}), nil
+			return m.notePaste(notePasteMsg{n.id, n.row, n.leftmost(), text}), nil
 		}
 	}
 	if m.open && m.focus == focusEditor && !m.menu && !m.format.open && !m.inConflict() && m.ed != nil && !m.nvimDown &&

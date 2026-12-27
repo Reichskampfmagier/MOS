@@ -255,7 +255,7 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		used += s.w
 	}
 	line := b.String() + strings.Repeat(" ", max(w-used, 0))
-	if last := spans[len(spans)-1]; last.col < len(t.fields)-1 || last.w < wide[last.col]+2 && last.col > 0 {
+	if last := spans[len(spans)-1]; last.col < len(t.fields)-1 || last.w < wide[last.col]+2 {
 		line = ansi.Truncate(line, w-1, "") + st.Dim.Render("›")
 	}
 	if t.first > 0 {

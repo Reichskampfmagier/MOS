@@ -16,6 +16,9 @@ func TestNoteTableEdit(t *testing.T) {
 		{"дописать", "down enter '0 enter", table(head, rule, "| 10 | 2 | 3 |", "| 4 | 5 | 6 |")},
 		{"Esc оставляет", "down enter '0 esc", plan},
 		{"черта", "down enter '|_б enter", table(head, rule, `| 1\| б | 2 | 3 |`, "| 4 | 5 | 6 |")},
+		{"черта со своей \\", "down 'a\\|b enter", table(head, rule, `| a\|b | 2 | 3 |`, "| 4 | 5 | 6 |")},
+		{"вопрос и read", "down x ctrl+i enter", plan},
+		{"текст вплотную", "down down down 'п|р", strings.Replace(plan, "\n\nниже", "\n\nп|р\nниже", 1)},
 		{"Tab", "down '7 tab '8 enter", table(head, rule, "| 7 | 28 | 3 |", "| 4 | 5 | 6 |")},
 		{"Shift+Tab", "down right '7 shift+tab '8 enter", table(head, rule, "| 18 | 7 | 3 |", "| 4 | 5 | 6 |")},
 		{"щёлкнули в другую зону", "down '7 ctrl+i", table(head, rule, "| 7 | 2 | 3 |", "| 4 | 5 | 6 |")},
@@ -113,8 +116,9 @@ func TestNoteTableNew(t *testing.T) {
 		{"заголовки", "", "ctrl+p b 'а enter 'б enter 'в enter", named},
 		{"под абзацем", "один\nдва\n\nтри", "ctrl+p b", "один\nдва\n\n" + empty + "\n\nтри"},
 		{"на пустой строке", "один\n\nтри", "down ctrl+p b", "один\n\n" + empty + "\n\nтри"},
-		{"вплотную", "один\n# два", "ctrl+p b", "один\n# два\n\n" + empty},
+		{"вплотную", "один\n# два", "ctrl+p b", "один\n\n" + empty + "\n\n# два"},
 		{"под заголовком", "# один\nдва", "ctrl+p b", "# один\n\n" + empty + "\n\nдва"},
+		{"над кодом", "один\n```\nкод\n\nкод\n```", "ctrl+p b", "один\n\n" + empty + "\n\n```\nкод\n\nкод\n```"},
 		{"в коде", "```\nкод\n```\nдва", "down ctrl+p b", "```\nкод\n```\nдва\n\n" + empty},
 		{"отменить", "один", "ctrl+p b esc ctrl+z", "один"},
 		{"ниже — текст", "один", "ctrl+p b esc esc 'я", "один\n\n" + empty + "\n\nя"},
@@ -140,5 +144,42 @@ func TestNoteTableBericht(t *testing.T) {
 	want = strings.Replace(want, "\x00", "| а | б | в |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n\nпод", 1)
 	if got := lv.buf(); got != want {
 		t.Fatalf("получилось:\n%s\nнужно:\n%s", got, want)
+	}
+}
+
+// Ctrl+Z и сразу буквы, не дожидаясь Neovim: они ложатся в уже отменённую таблицу.
+func TestNoteTableUndoFast(t *testing.T) {
+	lv := newNoted(t, plan, 80, 24)
+	lv.write()
+	lv.press("down down down '7 enter")
+	lv.typ(keyed("ctrl+z"))
+	lv.typ(txt("щука")...)
+	lv.typ(keyed("enter"))
+	if got := lv.buf(); got != strings.Replace(plan, "| 1 |", "| щука |", 1) {
+		t.Fatalf("получилось:\n%s", got)
+	}
+}
+
+// Без правки — ни знака: ни пробелы внутри ячейки, ни отступ таблицы не меняются.
+func TestNoteTableUntouched(t *testing.T) {
+	const text = "- список\n\n  | а | б |\n  |---|---|\n  | `a  b` | 2 |\n\n."
+	lv := newNoted(t, text, 80, 24)
+	lv.write()
+	lv.press("down down down enter enter")
+	if got := lv.buf(); got != text {
+		t.Fatalf("получилось:\n%s", got)
+	}
+	lv.press("right '3 enter")
+	if got := lv.buf(); got != strings.Replace(text, "| 2 |", "| 3 |", 1) {
+		t.Fatalf("получилось:\n%s", got)
+	}
+}
+
+// Записанное читается обратно тем же.
+func TestNoteCellsBack(t *testing.T) {
+	for _, s := range []string{"", "a", "a|b", `a\\`, `\*`, "[[а|б]]", `\\|`, "||", "`|`"} {
+		if got := noteCells(noteLine([]string{s, "x"})); len(got) != 2 || got[0] != s || got[1] != "x" {
+			t.Errorf("%q → %q", s, got)
+		}
 	}
 }

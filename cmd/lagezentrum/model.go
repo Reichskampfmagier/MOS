@@ -424,7 +424,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case nvimNoteTablesMsg:
 		return m.noteTablesCame(msg), nil // notetable.go
 	case nvimNoteAtMsg:
-		return m.noteAt(msg), nil
+		return m.noteCame(msg)
 	case nvimNoteSelMsg:
 		m.notes.sel = map[int]bool{}
 		for _, id := range msg {

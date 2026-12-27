@@ -32,12 +32,15 @@ type noteTables struct {
 	all map[int]*noteTable
 	seq int
 
+	undoing int               // просьба об отмене: пока не ответили, клавиши ждут
+	late    []tea.KeyPressMsg // эти клавиши
+
 	edited int // просьба с последней правкой и её файл
 	path   string
 
 	id, row, col int  // где курсор; id 0 — не в таблице
 	off          bool // выделение сняли, а уйти некуда: дальше текста нет (read)
-	left         int  // просьба, которой уходили
+	leaving      int  // просьба, которой уходили
 
 	run   *noteRun
 	field *cellField // что вводится — в ячейке row, col
@@ -177,10 +180,16 @@ func noteLine(cells []string) string {
 	return b.String()
 }
 
+// line — строка файла с отступом, какой был у строки row: таблица бывает в списке.
+func (t *noteTable) line(row int, cells []string) string {
+	raw := t.raw[min(row, len(t.raw)-1)]
+	return raw[:len(raw)-len(strings.TrimLeft(raw, " \t"))] + noteLine(cells)
+}
+
 func noteEscape(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) && s[i+1] != '|' {
+		if s[i] == '\\' && i+1 < len(s) { // и «\|»: черта уже записана как надо
 			b.WriteString(s[i : i+2])
 			i++
 			continue
@@ -330,13 +339,40 @@ func (n *noteTables) clamp() {
 	n.col = max(min(n.col, t.cols-1), 0)
 }
 
-// noteAt — Neovim сказал, где курсор.
+// noteCame — Neovim сказал, где курсор. Ждали отмены — теперь клавиши, которые нажали
+// тем временем.
+func (m model) noteCame(msg nvimNoteAtMsg) (model, tea.Cmd) {
+	m = m.noteAt(msg)
+	n := m.notes
+	if n.undoing == 0 || msg.seq < n.undoing {
+		return m, nil
+	}
+	late := n.late
+	n.undoing, n.late = 0, nil
+	var cmds []tea.Cmd
+	for _, k := range late {
+		var cmd tea.Cmd
+		m, cmd = m.key(k)
+		cmds = append(cmds, cmd)
+	}
+	return m, tea.Batch(cmds...)
+}
+
+// noteUndo — общая с текстом отмена: undo или redo.
+func (m model) noteUndo(cmd string) {
+	n := m.notes
+	n.seq++
+	n.undoing = n.seq
+	m.ed.lua("lagezentrum_table_undo(...)", n.seq, cmd)
+}
+
+// noteAt — курсор туда, где он у Neovim.
 func (m model) noteAt(msg nvimNoteAtMsg) model {
 	n := m.notes
 	if msg.seq < n.seq {
 		return m
 	}
-	n.off = n.off && msg.id != 0 && msg.seq == n.left // ушли, а Neovim остался: некуда
+	n.off = n.off && msg.id != 0 && msg.seq == n.leaving // ушли, а Neovim остался: некуда
 	if msg.id == n.id && msg.row == n.row {
 		return m
 	}
@@ -380,7 +416,7 @@ func (m model) noteLeave(t *noteTable, down bool) {
 	n.drop()
 	n.id, n.off = 0, down
 	n.seq++
-	n.left = n.seq
+	n.leaving = n.seq
 	m.ed.lua("lagezentrum_table_leave(...)", n.seq, t.id, down)
 }
 
@@ -401,6 +437,10 @@ func (n *noteTables) mark(t *noteTable, col int) {
 
 // noteKeyOn — клавиша — таблице в заметке; ok — false: она не для неё.
 func (m model) noteKeyOn(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
+	if n := m.notes; n.undoing > 0 && m.focus == focusEditor && !m.help {
+		n.late = append(n.late, msg) // таблица сейчас станет другой
+		return m, nil, true
+	}
 	t := m.noteOn()
 	if t == nil || m.focus != focusEditor || m.help {
 		return m, nil, false
@@ -490,21 +530,24 @@ func (m model) noteKey(t *noteTable, msg tea.KeyPressMsg, k string) (model, tea.
 	return m, nil, true
 }
 
-// noteFollow — открыть первую ссылку ячейки; new — в новой вкладке.
-func (m model) noteFollow(t *noteTable, new bool) (model, tea.Cmd) {
+// noteFollow — открыть первую ссылку ячейки; newTab — в новой вкладке.
+func (m model) noteFollow(t *noteTable, newTab bool) (model, tea.Cmd) {
 	n := m.notes
 	link := valueLink(database.Value{t.cell(n.row, n.col)})
 	if link == "" || m.files == nil {
 		return m, nil
 	}
-	return m.followFrom(t.path, t.path, strings.TrimSuffix(link, `\\`), new)
+	return m.followFrom(t.path, t.path, strings.TrimSuffix(link, `\\`), newTab)
 }
+
+// picked — столбец col выделен, а выделения нет — под курсором.
+func (n *noteTables) picked(col int) bool { return n.run.has(col) || n.run == nil && col == n.col }
 
 // copied — выделенные ячейки или ячейка курсора, как их кладёт в буфер Excel.
 func (n *noteTables) copied(t *noteTable) string {
 	var out []string
 	for c := range t.cols {
-		if n.run.has(c) || n.run == nil && c == n.col {
+		if n.picked(c) {
 			out = append(out, t.cell(n.row, c))
 		}
 	}

@@ -259,8 +259,19 @@ on({'BufWinEnter', 'FileType', 'BufEnter'}, function(buf)
 	if bufs[buf] then tell(buf) end
 	where(true)
 end)
+-- apart — под таблицей, вплотную, набирают текст: в Markdown он стал бы её строкой.
+-- Между ними встаёт пустая. typing — первый знак ещё только ложится в пустую строку.
+local function apart(buf, typing)
+	local l = fn.line('.') - 1
+	local t = l > 0 and at(buf, l - 1)
+	if fn.mode() ~= 'i' or not t or t.last ~= l - 1 or not typing and not getline(buf, l):match('%S') then return end
+	pcall(vim.cmd, typing and 'let &g:undolevels = &g:undolevels' or 'undojoin')
+	api.nvim_buf_set_lines(buf, l, l, true, {''})
+	update(buf)
+end
 on({'TextChanged', 'TextChangedI', 'TextChangedP'}, function(buf)
 	update(buf)
+	apart(buf)
 	settle()
 end)
 on({'CursorMoved', 'CursorMovedI', 'ModeChanged', 'WinEnter'}, function(buf)
@@ -274,7 +285,11 @@ local swallow = false
 vim.on_key(function(key, typed)
 	if typed == '' then return swallow and '' or nil end
 	swallow = false
-	if fn.mode() ~= 'i' or not here() then return end
+	if fn.mode() ~= 'i' then return end
+	if not here() then -- знак раньше, чем TextChangedI: набрать могли сразу и черту
+		if api.nvim_get_current_line() == '' and typed ~= '|' and vim.fn.keytrans(typed):match('^[^<]') then apart(api.nvim_get_current_buf(), true) end
+		return
+	end
 	local name = fn.keytrans(typed)
 	if name:match('Mouse') or name:match('Drag>') or name:match('Release>') or name:match('ScrollWheel') then return end
 	swallow = true
@@ -293,7 +308,7 @@ local function find(id)
 	end
 end
 
--- leave — выделение текста снять: дальше работают с таблицей.
+-- deselect — выделение текста снять: дальше работают с таблицей.
 local function deselect()
 	if visual() then vim.cmd('normal! ' .. api.nvim_replace_termcodes('<Esc>', true, true, true)) end
 end
@@ -372,6 +387,21 @@ function _G.lagezentrum_table_set(n, id, from, to, old, new, r)
 	done(n, buf)
 end
 
+-- lagezentrum_table_undo — отмена или возврат; ответ приходит, что бы ни вышло: его ждут
+-- клавиши.
+function _G.lagezentrum_table_undo(n, cmd)
+	local buf = api.nvim_get_current_buf()
+	local ok, err = pcall(lagezentrum_undo, cmd)
+	if api.nvim_buf_is_valid(buf) and bufs[buf] then
+		update(buf)
+		if buf == api.nvim_get_current_buf() then settle() end
+		done(n, buf)
+	else
+		done(n)
+	end
+	if not ok then error(err, 0) end
+end
+
 -- lagezentrum_table_new — новая таблица под абзацем курсора (insert.go): три столбца и
 -- две строки, вокруг — по пустой строке.
 function _G.lagezentrum_table_new()
@@ -387,7 +417,11 @@ function _G.lagezentrum_table_new()
 	local from, to = l, l -- что заменить: пустая строка курсора — место таблицы
 	if full(l) then
 		if not lines[l + 1]:match('^#+%s') then
-			while full(l + 1) do l = l + 1 end
+			local function next(i) -- тот же абзац: не заголовок, не код и не другая таблица
+				local s = lines[i + 1]
+				return full(i) and not s:match('^#+%s') and not fence(s) and not at(buf, i)
+			end
+			while next(l + 1) do l = l + 1 end
 		end
 		from, to = l + 1, l + 1
 	else

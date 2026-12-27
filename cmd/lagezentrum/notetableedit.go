@@ -43,7 +43,7 @@ func (m model) noteSet(t *noteTable, from, to int, lines []string, row int) {
 func (m model) noteRows(t *noteTable, change func(row int, cells []string) []string) {
 	lines := make([]string, len(t.cells))
 	for i, c := range t.cells {
-		lines[i] = noteLine(change(i, slices.Clone(c)))
+		lines[i] = t.line(i, change(i, slices.Clone(c)))
 	}
 	m.noteSet(t, 0, len(t.raw), lines, m.notes.row)
 }
@@ -82,14 +82,14 @@ func (m model) noteEditKey(t *noteTable, msg tea.KeyPressMsg, k string) (model, 
 			n.ask = askTable
 		}
 	case "delete":
-		n.clear(m, t)
+		m.noteClear(t)
 	case "ctrl+x":
 		if s := n.copied(t); s != "" {
-			n.clear(m, t)
+			m.noteClear(t)
 			return m, copyText(s), true
 		}
 	case "ctrl+v":
-		id, row, col := n.id, n.row, n.left1()
+		id, row, col := n.id, n.row, n.leftmost()
 		return m, func() tea.Msg {
 			text, err := clipPaste()
 			if err != nil {
@@ -98,9 +98,9 @@ func (m model) noteEditKey(t *noteTable, msg tea.KeyPressMsg, k string) (model, 
 			return notePasteMsg{id, row, col, text}
 		}, true
 	case "ctrl+z":
-		m.ed.lua("lagezentrum_undo('undo')")
+		m.noteUndo("undo")
 	case "ctrl+shift+z":
-		m.ed.lua("lagezentrum_undo('redo')")
+		m.noteUndo("redo")
 	case "alt+up", "alt+down":
 		m.noteMoveRow(t, map[string]int{"alt+up": -1, "alt+down": 1}[k])
 	case "alt+left", "alt+right":
@@ -118,7 +118,7 @@ func (m model) noteEditKey(t *noteTable, msg tea.KeyPressMsg, k string) (model, 
 	return m, nil, true
 }
 
-// width — сколько ячеек выделено; left1 — самая левая из них.
+// width — сколько ячеек выделено; leftmost — самая левая из них.
 func (n *noteTables) width() int {
 	if n.run == nil {
 		return 1
@@ -126,7 +126,7 @@ func (n *noteTables) width() int {
 	return max(n.run.from, n.run.to) - min(n.run.from, n.run.to) + 1
 }
 
-func (n *noteTables) left1() int {
+func (n *noteTables) leftmost() int {
 	if n.run == nil {
 		return n.col
 	}
@@ -139,7 +139,7 @@ func (n *noteTables) left1() int {
 func (m model) noteStart(t *noteTable) tea.Cmd {
 	n := m.notes
 	if n.run != nil {
-		n.run.on, n.col = true, n.left1()
+		n.run.on, n.col = true, n.leftmost()
 	}
 	return m.noteOpen(t, "")
 }
@@ -163,7 +163,7 @@ func (m model) noteSave(t *noteTable) {
 	n := m.notes
 	f := n.field
 	n.field = nil
-	if f == nil || n.row >= len(t.cells) {
+	if f == nil || n.row >= len(t.cells) || string(f.text) == f.was {
 		return
 	}
 	s := strings.Join(strings.Fields(string(f.text)), " ")
@@ -172,12 +172,13 @@ func (m model) noteSave(t *noteTable) {
 	}
 	cells := slices.Clone(t.cells[n.row])
 	cells[n.col] = s
-	m.noteSet(t, n.row, n.row+1, []string{noteLine(cells)}, n.row)
+	m.noteSet(t, n.row, n.row+1, []string{t.line(n.row, cells)}, n.row)
 }
 
 // noteFinish — ввод прерван щелчком или переходом: набранное сохраняется.
 func (m model) noteFinish() {
-	if n := m.notes; n != nil && n.field != nil {
+	m.notes.ask = ""
+	if n := m.notes; n.field != nil {
 		if t := n.all[n.id]; t != nil {
 			m.noteSave(t)
 		}
@@ -276,7 +277,7 @@ func (m model) noteNew(id int) (model, tea.Cmd) {
 func (m model) noteNewRow(t *noteTable) tea.Cmd {
 	n := m.notes
 	at := max(n.row+1, noteFirst)
-	m.noteSet(t, at, at, []string{noteLine(make([]string, t.cols))}, at)
+	m.noteSet(t, at, at, []string{t.line(at, make([]string, t.cols))}, at)
 	n.col, n.run = 0, nil
 	if t.cols > 1 {
 		n.run = &noteRun{from: 0, to: t.cols - 1}
@@ -307,7 +308,7 @@ func (m model) noteDelete(t *noteTable) {
 		n.run = nil
 		return
 	}
-	from, w := n.left1(), n.width()
+	from, w := n.leftmost(), n.width()
 	if w == t.cols {
 		m.noteSet(t, 0, len(t.raw), nil, 0)
 		return
@@ -338,16 +339,17 @@ func (m model) noteMoveColumn(t *noteTable, from, to int) {
 	m.notes.col, m.notes.run = to, nil
 }
 
-// clear — выделенные ячейки пусты.
-func (n *noteTables) clear(m model, t *noteTable) {
+// noteClear — выделенные ячейки пусты.
+func (m model) noteClear(t *noteTable) {
+	n := m.notes
 	cells := slices.Clone(t.cells[n.row])
 	for c := range t.cols {
-		if n.run.has(c) || n.run == nil && c == n.col {
+		if n.picked(c) {
 			cells[c] = ""
 		}
 	}
 	if !slices.Equal(cells, t.cells[n.row]) {
-		m.noteSet(t, n.row, n.row+1, []string{noteLine(cells)}, n.row)
+		m.noteSet(t, n.row, n.row+1, []string{t.line(n.row, cells)}, n.row)
 	}
 }
 
@@ -397,7 +399,7 @@ func (m model) notePaste(msg notePasteMsg) model {
 				cells[msg.col+i] = strings.Join(strings.Fields(s), " ")
 			}
 		}
-		lines[row] = noteLine(cells)
+		lines[row] = t.line(row, cells)
 		if row++; row == 1 {
 			row = noteFirst
 		}

@@ -334,13 +334,13 @@ func (m model) drawNotes(st theme.Styles, l layout, rows []string) {
 		}
 		rows[r] = spaces(l.textW)
 		if t := m.notes.all[id]; t != nil && row < len(t.raw) {
-			rows[r] = pad(m.noteLine(st, t, row, l.textW), l.textW)
+			rows[r] = pad(m.noteRowText(st, t, row, l.textW), l.textW)
 		}
 	}
 }
 
-// noteLine — строка row таблицы в колонке шириной w.
-func (m model) noteLine(st theme.Styles, t *noteTable, row, w int) string {
+// noteRowText — строка row таблицы в колонке шириной w.
+func (m model) noteRowText(st theme.Styles, t *noteTable, row, w int) string {
 	n := m.notes
 	spans, all := t.spans(w)
 	last := spans[len(spans)-1]

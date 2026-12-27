@@ -100,7 +100,7 @@ func (m model) noteUp() model {
 	return m
 }
 
-// noteDrop — столбец, который тянули, — обратно.
+// unpull — столбец, который тянули, — обратно.
 func (n *noteTables) unpull() {
 	if t := n.all[n.id]; t != nil && n.press.pull {
 		t.parse()
