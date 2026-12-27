@@ -257,6 +257,19 @@ func (m model) noteType(msg noteTypeMsg) model {
 	return m
 }
 
+// noteNew — таблицу вставили: выделены все заголовки, правится первый.
+func (m model) noteNew(id int) (model, tea.Cmd) {
+	n := m.notes
+	t := n.all[id]
+	if t == nil || t.path != m.file || !m.write() {
+		return m, nil
+	}
+	n.drop()
+	n.id, n.row, n.col, n.off = id, 0, 0, false
+	n.run = &noteRun{from: 0, to: t.cols - 1}
+	return m, m.noteStart(t)
+}
+
 // ——— Строки и столбцы ———
 
 // noteNewRow — пустая строка под курсором: выделена вся, правится первая ячейка.

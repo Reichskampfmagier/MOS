@@ -103,3 +103,42 @@ func TestNoteTableStale(t *testing.T) {
 		t.Fatalf("получилось:\n%s", got)
 	}
 }
+
+// Ctrl+P, b — новая таблица под абзацем, правятся заголовки подряд.
+func TestNoteTableNew(t *testing.T) {
+	const empty = "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |"
+	named := strings.Replace(empty, "|  |  |  |", "| а | б | в |", 1)
+	for _, c := range []struct{ name, text, keys, want string }{
+		{"пустой файл", "", "ctrl+p b", empty},
+		{"заголовки", "", "ctrl+p b 'а enter 'б enter 'в enter", named},
+		{"под абзацем", "один\nдва\n\nтри", "ctrl+p b", "один\nдва\n\n" + empty + "\n\nтри"},
+		{"на пустой строке", "один\n\nтри", "down ctrl+p b", "один\n\n" + empty + "\n\nтри"},
+		{"вплотную", "один\n# два", "ctrl+p b", "один\n# два\n\n" + empty},
+		{"под заголовком", "# один\nдва", "ctrl+p b", "# один\n\n" + empty + "\n\nдва"},
+		{"в коде", "```\nкод\n```\nдва", "down ctrl+p b", "```\nкод\n```\nдва\n\n" + empty},
+		{"отменить", "один", "ctrl+p b esc ctrl+z", "один"},
+		{"ниже — текст", "один", "ctrl+p b esc esc 'я", "один\n\n" + empty + "\n\nя"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lv := newNoted(t, c.text, 80, 24)
+			lv.write()
+			lv.press(c.keys)
+			lv.settle()
+			if got := lv.buf(); got != c.want {
+				t.Fatalf("получилось:\n%s\nнужно:\n%s", got, c.want)
+			}
+		})
+	}
+}
+
+// Таблица в журнале: своя у блока, под неё можно писать, не уходя в следующий.
+func TestNoteTableBericht(t *testing.T) {
+	lv := newBericht(t, berichtText("10:42 один", "11:15 два"), 80, 30)
+	lv.press("ctrl+p b 'а enter 'б enter 'в enter")
+	lv.press("esc 'под")
+	want := berichtText("10:42 один||\x00", "11:15 два")
+	want = strings.Replace(want, "\x00", "| а | б | в |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n\nпод", 1)
+	if got := lv.buf(); got != want {
+		t.Fatalf("получилось:\n%s\nнужно:\n%s", got, want)
+	}
+}

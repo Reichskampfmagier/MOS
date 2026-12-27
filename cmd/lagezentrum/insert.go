@@ -11,13 +11,15 @@ import (
 )
 
 // Специальная вставка — Ctrl+P в тексте, только в write: меню у курсора с датой,
-// временем и датой со временем. Выбор открывает на месте меню поле с нынешним
+// временем, датой со временем и таблицей (notetable.go): она встаёт сразу. Выбор
+// остального открывает на месте меню поле с нынешним
 // значением (правила — как у даты в таблице, datefield.go), вставляет Enter:
 //
 //	┌─ insert ─────────────────────────┐
 //	│ › d date         2026-12-26      │      2026-12-26
 //	│   t time         10:42           │  →  ┌─ December 2026 ─────── ‹ › ─┐
 //	│   n date + time  2026-12-26 10:42│     │ Mo  Tu  We  Th  Fr  Sa  Su  │
+//	│   b table        3 × 2           │
 //	└──────────────────────────────────┘
 //
 // Пока значение не меняли, оно идёт: вставляется время нажатия Enter. Текст
@@ -30,6 +32,7 @@ const (
 	insertDate insertKind = iota
 	insertTime
 	insertBoth
+	insertTable
 )
 
 type insertItem struct {
@@ -37,7 +40,7 @@ type insertItem struct {
 	kind      insertKind
 }
 
-var insertItems = []insertItem{{"d", "date", insertDate}, {"t", "time", insertTime}, {"n", "date + time", insertBoth}}
+var insertItems = []insertItem{{"d", "date", insertDate}, {"t", "time", insertTime}, {"n", "date + time", insertBoth}, {"b", "table", insertTable}}
 
 // insertion — открытая вставка: меню, а с date — поле.
 type insertion struct {
@@ -54,6 +57,14 @@ type nvimInsertGoneMsg struct{ late bool }
 
 // insertNow — часы; тесты подменяют их.
 var insertNow = time.Now
+
+// shows — что показано у пункта справа: что он вставит.
+func (it insertItem) shows(now time.Time) string {
+	if it.kind == insertTable {
+		return "3 × 2"
+	}
+	return it.field(now).text()
+}
 
 func (it insertItem) field(now time.Time) *dateField {
 	f := &dateField{iso: true, clock: it.kind == insertTime, hover: -1, today: midnight(now.Year(), now.Month(), now.Day())}
@@ -149,18 +160,31 @@ func (m model) insertKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	case "down":
 		in.sel = (in.sel + 1) % n
 	case "enter", "f":
-		in.pick(in.sel)
+		return m.insertPick(in.sel), nil
 	default:
 		for i, it := range insertItems {
 			if k == it.key {
-				in.pick(i)
+				return m.insertPick(i), nil
 			}
 		}
 	}
 	return m, nil
 }
 
-// pick — выбран пункт i: открыть поле.
+// insertPick — выбран пункт i: таблица встаёт сразу, у остального открывается поле.
+func (m model) insertPick(i int) model {
+	if insertItems[i].kind != insertTable {
+		m.insert.pick(i)
+		return m
+	}
+	m.insert = nil
+	if !m.ed.lua("lagezentrum_table_new()") {
+		m.err = "nvim: " + errLost.Error()
+	}
+	return m
+}
+
+// pick — открыть поле пункта i.
 func (in *insertion) pick(i int) {
 	in.sel, in.fixed, in.picked = i, false, time.Now()
 	in.date = insertItems[i].field(insertNow())
@@ -215,7 +239,7 @@ func (m model) insertHints() []theme.KeyHint {
 func (m model) insertBox(st theme.Styles, l layout) (box []string, x, y int) {
 	items := make([]winItem, len(insertItems))
 	for i, it := range insertItems {
-		items[i] = winItem{key: it.key, name: pad(it.name, 13) + it.field(insertNow()).text(), plain: true}
+		items[i] = winItem{key: it.key, name: pad(it.name, 13) + it.shows(insertNow()), plain: true}
 	}
 	box = winBox(st, "insert", items, m.insert.sel)
 	x, y = m.caretPlace(l, lipgloss.Width(box[0]), len(box))
@@ -290,7 +314,7 @@ func (m model) insertClick(ms tea.Mouse) model {
 			return m.closeInsert()
 		}
 		if my >= 1 && my <= len(insertItems) && ms.Button == tea.MouseLeft {
-			in.pick(my - 1)
+			return m.insertPick(my - 1)
 		}
 		return m
 	}

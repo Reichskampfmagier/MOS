@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -270,4 +272,50 @@ func TestNoteTableMouse(t *testing.T) {
 	}
 	click(2, 0)
 	lv.outside()
+}
+
+// Двойная вкладка: таблица в каждой половине своя, щелчок переводит туда.
+func TestNoteTableSplit(t *testing.T) {
+	lv := newSplit(t, 160, 24)
+	lv.m.ed.lua(highlightLua, hlGroups(lv.m.st))
+	os.WriteFile(filepath.Join(lv.m.base, "а.md"), []byte(plan), 0o600)
+	os.WriteFile(filepath.Join(lv.m.base, "в.md"), []byte(strings.ReplaceAll(plan, "1", "[[б]]")), 0o600)
+	lv.update(readFiles(lv.m.base, nil, nil, nil)())
+	lv.m = lv.m.openFile("а.md")
+	lv.pump("а", func(m model) bool { return m.file == "а.md" && screenHas("текст")(m) })
+	lv.pick("в.md", ctrlEnter)
+	lv.pump("пара", func(m model) bool { return m.split && len(m.notes.all) == 2 })
+	lv.settle()
+	find := func(s string) (x, y int) {
+		for y, r := range lv.frameRows() {
+			if i := strings.Index(r, s); i >= 0 {
+				return ansi.StringWidth(r[:i]), y
+			}
+		}
+		t.Fatalf("нет %q:\n%s", s, strings.Join(lv.frameRows(), "\n"))
+		return 0, 0
+	}
+	x, y := find("│ 1 │")
+	lv.clickAt(x+6, y)
+	lv.settle()
+	if n := lv.m.notes; lv.m.file != "а.md" || lv.m.noteOn() == nil || n.row != 2 || n.col != 1 {
+		t.Fatalf("щелчок в левой: %s %d:%d", lv.m.file, n.row, n.col)
+	}
+	lv.typ(ctrlI)
+	lv.settle()
+	lv.press("'7 enter")
+	lv.settle()
+	if got := lv.buf(); !strings.Contains(got, "| 1 | 7 | 3 |") {
+		t.Fatalf("левая:\n%s", got)
+	}
+	lv.typ(altRight)
+	lv.settle()
+	lv.pump("правая", func(m model) bool { return m.file == "в.md" })
+	lv.press("down down down")
+	lv.settle()
+	if n := lv.m.notes; lv.m.noteOn() == nil || n.row != 2 {
+		t.Fatalf("курсор в правой: %+v", n)
+	}
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}) // ссылка — в новой вкладке
+	lv.pump("по ссылке", func(m model) bool { return m.file == "б.md" })
 }

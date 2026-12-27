@@ -44,13 +44,14 @@ local function row(l)
 end
 local function fence(l) return l:match('^%s*(```+)') or l:match('^%s*(~~~+)') end
 
--- scan — таблицы среди строк lines: {первая, последняя} с 0; и строки, где
--- открывается или закрывается код.
+-- scan — таблицы среди строк lines: {первая, последняя} с 0; строки, где
+-- открывается или закрывается код; и где текст не для таблиц — свойства и код.
 local function scan(lines)
-	local out, fences, i, open = {}, {}, 1, nil
+	local out, fences, i, open, from = {}, {}, 1, nil, nil
+	local other = {}
 	if lines[1] == '---' then -- свойства
 		for k = 2, math.min(#lines, 300) do
-			if lines[k]:match('^%-%-%-%s*$') or lines[k]:match('^%.%.%.%s*$') then i = k + 1 break end
+			if lines[k]:match('^%-%-%-%s*$') or lines[k]:match('^%.%.%.%s*$') then i = k + 1 table.insert(other, {0, k - 1}) break end
 		end
 	end
 	while i <= #lines do
@@ -58,7 +59,12 @@ local function scan(lines)
 		local f = fence(l)
 		if f then
 			fences[i - 1] = true
-			if not open then open = f elseif f:sub(1, 1) == open:sub(1, 1) and #f >= #open then open = nil end
+			if not open then
+				open, from = f, i - 1
+			elseif f:sub(1, 1) == open:sub(1, 1) and #f >= #open then
+				open = nil
+				table.insert(other, {from, i - 1})
+			end
 		elseif not open and i > 1 and l:find('-', 1, true) then
 			local n = rule(l)
 			if n and row(lines[i - 1]) == n and not (out[#out] and out[#out][2] >= i - 2) then
@@ -70,7 +76,8 @@ local function scan(lines)
 		end
 		i = i + 1
 	end
-	return out, fences
+	if open then table.insert(other, {from, #lines - 1}) end
+	return out, fences, other
 end
 
 ----------------------------------------------------------------- вид
@@ -291,10 +298,17 @@ local function deselect()
 	if visual() then vim.cmd('normal! ' .. api.nvim_replace_termcodes('<Esc>', true, true, true)) end
 end
 
+-- done — просьба n выполнена: где теперь курсор, а с buf — и таблицы. Сказанное по
+-- дороге ещё с прежним номером, и Lagezentrum его пропустит.
+local function done(n, buf)
+	seq = n
+	if buf then tell(buf) end
+	where(true)
+end
+
 -- lagezentrum_table_go — курсор на строку r таблицы id, хоть и в другой половине
 -- двойной вкладки.
 function _G.lagezentrum_table_go(n, id, r)
-	seq = n
 	local buf, t = find(id)
 	if t then
 		if api.nvim_get_current_buf() ~= buf then
@@ -310,21 +324,23 @@ function _G.lagezentrum_table_go(n, id, r)
 			edges(t, r)
 		end
 	end
-	where(true)
+	done(n)
 end
 
 -- lagezentrum_table_leave — из таблицы id в текст: вниз или вверх. Текста там нет —
 -- в write появляется пустая строка.
 function _G.lagezentrum_table_leave(n, id, down)
-	seq = n
 	local buf, t = find(id)
 	if t and api.nvim_get_current_buf() == buf then
 		local to = down and t.last + 2 or t.first
-		if to < 1 or to > api.nvim_buf_line_count(buf) then
-			if not vim.bo[buf].modifiable then return where(true) end
+		local none = to < 1 or to > api.nvim_buf_line_count(buf)
+		if none and not vim.bo[buf].modifiable then return done(n) end
+		-- В журнале под таблицей — уже другой блок: текст нужен в этом.
+		if none or down and vim.bo[buf].modifiable and lagezentrum_block_at(buf, to - 1) then
 			vim.cmd('let &g:undolevels = &g:undolevels')
 			-- Вплотную под таблицей в Markdown — ещё её строка: между ними пустая.
-			api.nvim_buf_set_lines(buf, down and -1 or 0, down and -1 or 0, true, down and {'', ''} or {''})
+			local at = down and to - 1 or 0
+			api.nvim_buf_set_lines(buf, at, at, true, down and {'', ''} or {''})
 			update(buf)
 			to = down and to + 1 or 1
 		end
@@ -332,17 +348,15 @@ function _G.lagezentrum_table_leave(n, id, down)
 		lagezentrum_settle(down and 'down' or 'up')
 		settle()
 	end
-	where(true)
+	done(n)
 end
 
 -- lagezentrum_table_set — строки [from, to) таблицы id были old, стали new; курсор —
 -- на строке r. Одним шагом отмены. Таблица уже другая — ничего не менять.
 function _G.lagezentrum_table_set(n, id, from, to, old, new, r)
-	seq = n
 	local buf, t = find(id)
 	if not t or not vim.bo[buf].modifiable or not vim.deep_equal(vim.list_slice(t.lines, from + 1, to), old) then
-		if t then tell(buf) end
-		where(true)
+		done(n, t and buf)
 		return api.nvim_echo({{'not saved: the table has changed'}}, false, {})
 	end
 	vim.cmd('let &g:undolevels = &g:undolevels')
@@ -355,7 +369,53 @@ function _G.lagezentrum_table_set(n, id, from, to, old, new, r)
 		api.nvim_win_set_cursor(0, {math.min(math.max(first + r + 1, 1), api.nvim_buf_line_count(buf)), 0})
 		settle()
 	end
-	where(true)
+	done(n, buf)
+end
+
+-- lagezentrum_table_new — новая таблица под абзацем курсора (insert.go): три столбца и
+-- две строки, вокруг — по пустой строке.
+function _G.lagezentrum_table_new()
+	if not lagezentrum_insert_ready() then return end
+	local buf, l = api.nvim_get_current_buf(), fn.line('.') - 1
+	deselect()
+	local lines = api.nvim_buf_get_lines(buf, 0, -1, true)
+	local _, _, other = scan(lines)
+	for _, x in ipairs(other) do
+		if l >= x[1] and l <= x[2] then l = x[2] end
+	end
+	local function full(i) return lines[i + 1] and lines[i + 1]:match('%S') and not lagezentrum_block_at(buf, i) end
+	local from, to = l, l -- что заменить: пустая строка курсора — место таблицы
+	if full(l) then
+		if not lines[l + 1]:match('^#+%s') then
+			while full(l + 1) do l = l + 1 end
+		end
+		from, to = l + 1, l + 1
+	else
+		to = math.min(l + 1, #lines)
+	end
+	local new = {'|  |  |  |', '| --- | --- | --- |', '|  |  |  |', '|  |  |  |'}
+	local first = from
+	if full(from - 1) then
+		table.insert(new, 1, '')
+		first = from + 1
+	end
+	if full(to) then table.insert(new, '') end
+	vim.cmd('let &g:undolevels = &g:undolevels')
+	api.nvim_buf_set_lines(buf, from, to, true, new)
+	vim.cmd('let &g:undolevels = &g:undolevels')
+	bufs[buf].dirty = true
+	update(buf)
+	api.nvim_win_set_cursor(0, {first + 1, 0})
+	settle()
+	local t = here()
+	if t then
+		-- Вся таблица на экране, если влезает.
+		vim.cmd('noautocmd normal! ' .. t.last - t.first .. 'gj')
+		vim.cmd('redraw')
+		api.nvim_win_set_cursor(0, {first + 1, 0})
+		edges(t, 0)
+		vim.rpcnotify(0, 'lagezentrum', 'notenew', t.id)
+	end
 end
 
 -- lagezentrum_table_into — в таблицу, где стоит строка row (с 0): Backspace под ней и

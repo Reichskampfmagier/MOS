@@ -36,7 +36,7 @@ func TestInsert(t *testing.T) {
 		{"время", "один", "ctrl+p t enter 'Я", "10:42Яодин"},
 		{"вместе", "", "ctrl+p n enter 'Я", "2026-12-26 10:42Я"},
 		{"стрелками и f", "", "ctrl+p down f enter", "10:42"},
-		{"снизу вверх", "", "ctrl+p up enter enter", "2026-12-26 10:42"},
+		{"снизу вверх", "", "ctrl+p up up enter enter", "2026-12-26 10:42"},
 		{"русская раскладка", "", "ctrl+p 'в enter", "2026-12-26"},
 		{"число", "", "ctrl+p d up enter", "2026-12-27"},
 		{"начинается с числа", "", "ctrl+p d '05 enter", "2026-12-05"},
@@ -222,7 +222,7 @@ func TestInsertMouse(t *testing.T) {
 // Любое место и размер: строку с курсором меню и поле не закрывают, кадр цел.
 func TestInsertPlace(t *testing.T) {
 	insertClock(t)
-	for _, size := range [][2]int{{160, 40}, {80, 24}, {60, 16}, {44, 12}} {
+	for _, size := range [][2]int{{160, 40}, {80, 24}, {60, 16}, {44, 15}} { // ниже меню с четырьмя пунктами рядом со строкой уже не встаёт
 		for _, down := range []int{0, 5, 30} {
 			lv := newLive(t, strings.Repeat("строка\n", 31), size[0], size[1])
 			lv.pump("текст", screenHas("строка"))

@@ -101,6 +101,9 @@ type nvimNoteTablesMsg struct {
 // nvimNoteAtMsg — курсор на строке row таблицы id; 0 — он в тексте.
 type nvimNoteAtMsg struct{ id, row, seq int }
 
+// nvimNoteNewMsg — номер таблицы, которую только что вставили (insert.go).
+type nvimNoteNewMsg int
+
 // nvimNoteStrayMsg — клавиша, которая дошла до Neovim, когда курсор был уже в таблице.
 type nvimNoteStrayMsg string
 
@@ -203,11 +206,14 @@ func (t *noteTable) parse() {
 		t.cells[i], t.parts[i] = c, make([][]notePart, t.cols)
 		for k := range t.cols {
 			if t.parts[i][k] = noteParts(c[k]); i != 1 {
-				t.wide[k] = max(t.wide[k], notePartsWidth(t.parts[i][k]), 1)
+				t.wide[k] = max(t.wide[k], notePartsWidth(t.parts[i][k]))
 			}
 		}
 	}
 	for k := range t.just {
+		if t.wide[k] == 0 { // совсем пустой столбец — не щёлка
+			t.wide[k] = NoteColEmpty
+		}
 		t.just[k] = t.side(k)
 	}
 }

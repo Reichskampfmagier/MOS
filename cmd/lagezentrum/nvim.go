@@ -208,6 +208,9 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 4 && args[0] == "noteat" {
 		e.send(nvimNoteAtMsg{toInt(args[1]), toInt(args[2]), toInt(args[3])})
 	}
+	if len(args) == 2 && args[0] == "notenew" {
+		e.send(nvimNoteNewMsg(toInt(args[1])))
+	}
 	if len(args) == 2 && args[0] == "notestray" {
 		e.send(nvimNoteStrayMsg(toStr(args[1])))
 	}

@@ -29,6 +29,9 @@ const noteMark = headMark + 0x50
 // NoteColMin — столбец сжимается, пока он шире этого; дальше таблица листается вбок.
 const NoteColMin = 10
 
+// NoteColEmpty — ширина столбца, где ещё ничего нет.
+const NoteColEmpty = 8
+
 // Строки рамки: сверху и снизу. Остальные — номера строк таблицы.
 const (
 	noteTop    = -1

@@ -430,6 +430,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		for _, id := range msg {
 			m.notes.sel[id] = true
 		}
+	case nvimNoteNewMsg:
+		return m.noteNew(int(msg)) // notetableedit.go
 	case nvimNoteStrayMsg:
 		return m.noteStray(string(msg))
 	case nvimNotePasteMsg:
