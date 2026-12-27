@@ -169,6 +169,9 @@ func TestNoteTableNarrow(t *testing.T) {
 	if r := lv.column()[3]; !strings.HasPrefix(r, "‹") || !strings.HasSuffix(r, "столбец │") {
 		t.Fatalf("не долистали:\n%s", strings.Join(lv.column(), "\n"))
 	}
+	if r := lv.column()[5]; !strings.HasPrefix(r, "│") {
+		t.Fatalf("знак «‹» не только у заголовка:\n%s", strings.Join(lv.column(), "\n"))
+	}
 	lv.press("home")
 	if r := lv.column()[3]; !strings.HasPrefix(r, "│") {
 		t.Fatalf("не вернулись:\n%s", strings.Join(lv.column(), "\n"))

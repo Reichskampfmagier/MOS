@@ -29,7 +29,7 @@ const noteMark = headMark + 0x50
 // NoteColMin — столбец сжимается, пока он шире этого; дальше таблица листается вбок.
 const NoteColMin = 10
 
-// NoteColEmpty — ширина столбца, где ещё ничего нет.
+// NoteColEmpty — ширина столбца, где ещё нет ни одного значения.
 const NoteColEmpty = 8
 
 // Строки рамки: сверху и снизу. Остальные — номера строк таблицы.
@@ -222,6 +222,9 @@ func (t *noteTable) widths(room int) []int {
 	sum := t.cols - 1
 	for i := range out {
 		out[i] = t.wide[i] + 2
+		if i == t.typed.col {
+			out[i] = max(out[i], t.typed.w)
+		}
 		sum += out[i]
 	}
 	for sum > room {
@@ -266,6 +269,15 @@ func (t *noteTable) spans(w int) (out []tableSpan, all bool) {
 		}
 		x += wide[c] + 1
 	}
+	// Долистали до конца, и место осталось — оно сжатым столбцам, с последнего.
+	for i, free := len(out)-1, w-x; i >= 0 && free > 0; i-- {
+		n := min(free, max(t.wide[out[i].col]+2-out[i].w, 0))
+		out[i].w += n
+		free -= n
+		for k := i + 1; k < len(out); k++ {
+			out[k].x += n
+		}
+	}
 	return out, t.first == 0
 }
 
@@ -289,9 +301,20 @@ func (t *noteTable) fit(col, w int) {
 	}
 }
 
+// noteTyped — что набирают: столбец и сколько нужно полю. Столбец растёт вместе с ним.
+type noteTyped struct{ col, w int }
+
+func fieldW(f *cellField) int { return ansi.StringWidth(safeName(string(f.text))) + 3 }
+
 // syncNotes — таблица листается вбок за курсором.
 func (m model) syncNotes() {
+	for _, t := range m.notes.all {
+		t.typed = noteTyped{}
+	}
 	if t := m.noteOn(); t != nil && !m.layout().small {
+		if f := m.notes.field; f != nil {
+			t.typed = noteTyped{m.notes.col, fieldW(f)}
+		}
 		t.fit(m.notes.col, m.layout().textW)
 	}
 }
@@ -384,7 +407,7 @@ func (m model) noteLine(st theme.Styles, t *noteTable, row, w int) string {
 		b.WriteString(m.noteCell(st, t, row, sp, lined(style)))
 	}
 	out := b.String() + joint(st, "│")
-	if !all { // за краем есть ещё столбцы
+	if !all && head { // за краем есть ещё столбцы
 		edge := func(sign string) string { return st.Dim.Render(sign) }
 		if t.first > 0 {
 			out = edge("‹") + ansi.TruncateLeft(out, 1, "")
@@ -413,14 +436,13 @@ func (m model) noteLine(st theme.Styles, t *noteTable, row, w int) string {
 	return out
 }
 
-// fieldPlace — где поле ввода в строке шириной w: не уже CellW, а набранное длиннее —
-// шире.
+// fieldPlace — где поле ввода в строке шириной w: во всю ячейку, а набранное не влезло —
+// поверх соседних.
 func (t *noteTable) fieldPlace(n *noteTables, w int) (x, fw int) {
 	spans, _ := t.spans(w)
 	for _, sp := range spans {
 		if sp.col == n.col {
-			fw = max(sp.w, min(CellW, w), ansi.StringWidth(safeName(string(n.field.text)))+3)
-			fw = min(fw, w)
+			fw = min(max(sp.w, fieldW(n.field)), w)
 			return max(min(sp.x, w-fw), 0), fw
 		}
 	}

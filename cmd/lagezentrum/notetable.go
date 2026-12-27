@@ -61,6 +61,7 @@ type noteTable struct {
 	parts [][][]notePart // ячейки без знаков разметки (notetableview.go)
 	wide  []int          // самая широкая ячейка столбца
 	just  []noteJust     // к какому краю он прижат
+	typed noteTyped
 }
 
 // noteJust — к какому краю прижат столбец.
@@ -211,8 +212,8 @@ func (t *noteTable) parse() {
 		}
 	}
 	for k := range t.just {
-		if t.wide[k] == 0 { // совсем пустой столбец — не щёлка
-			t.wide[k] = NoteColEmpty
+		if !slices.ContainsFunc(t.cells[noteFirst:], func(c []string) bool { return c[k] != "" }) {
+			t.wide[k] = max(t.wide[k], NoteColEmpty) // пустой столбец — не щёлка
 		}
 		t.just[k] = t.side(k)
 	}
