@@ -300,7 +300,7 @@ func TestTreeOpen(t *testing.T) {
 	}
 }
 
-// Сортировка: Ctrl+S — меню на месте дерева; буква выбирает и закрывает
+// Сортировка: Alt+S — меню на месте дерева; буква выбирает и закрывает
 // меню, с Shift — обратно; папки всегда сверху; курсор на своём файле;
 // выбор — в настройках; в верхней линии — ключ и стрелка.
 func TestTreeSort(t *testing.T) {
@@ -319,8 +319,8 @@ func TestTreeSort(t *testing.T) {
 	}
 	m := treeModel(t, b)
 	m = drive(t, m, downKey) // а
-	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
-	m = drive(t, m, ctrlS)
+	altS := tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt}
+	m = drive(t, m, altS)
 	box := strings.Join(treeText(m), "\n")
 	for _, want := range []string{"┌─ sort ─", "│ › n ● name", "│   s ○ size", "│   m ○ modified", "└──"} {
 		if !m.tree.menu || !strings.Contains(box, want) {
@@ -341,19 +341,19 @@ func TestTreeSort(t *testing.T) {
 	if top := ansi.Strip(m.treeTitle(m.st, m.layout().treeW)); !strings.Contains(top, "size ⇓") {
 		t.Errorf("верхняя линия: %q", top)
 	}
-	m = drive(t, m, ctrlS)
+	m = drive(t, m, altS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'S', Text: "S", Mod: tea.ModShift})
 	order(" › я-папка", "   а", "   б", "   в")
-	m = drive(t, m, ctrlS)
+	m = drive(t, m, altS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'm', Text: "m"})
 	order(" › я-папка", "   в", "   а", "   б") // изменён: новее — выше
-	m = drive(t, m, ctrlS)
+	m = drive(t, m, altS)
 	m = drive(t, m, downKey)
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.tree.menu || m.set.TreeSort != "mtime" {
 		t.Fatal("Esc выбрал")
 	}
-	m = drive(t, m, ctrlS)
+	m = drive(t, m, altS)
 	m = drive(t, m, upKey) // курсор меню стоял на modified
 	m = drive(t, m, upKey)
 	m = drive(t, m, upKey)
@@ -363,7 +363,7 @@ func TestTreeSort(t *testing.T) {
 		t.Errorf("по имени: %+v", m.set)
 	}
 	// Русская раскладка: «ы» — S.
-	m = drive(t, m, ctrlS)
+	m = drive(t, m, altS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'ы', Text: "ы", BaseCode: 's'})
 	if m.set.TreeSort != "size" {
 		t.Errorf("ы: %q", m.set.TreeSort)

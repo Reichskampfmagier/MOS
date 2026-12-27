@@ -11,7 +11,7 @@ import (
 	"mos/internal/theme"
 )
 
-// Сортировка дерева — как S в ex: Ctrl+S открывает меню на месте дерева,
+// Сортировка дерева — как S в ex: Alt+S открывает меню на месте дерева,
 // буква пункта выбирает сразу (с Shift — в обратную сторону), Enter или
 // пробел — подсвеченный пункт, Esc закрывает. После выбора меню
 // закрывается. Папки всегда сверху. Имя — по алфавиту, размер и даты —
@@ -116,12 +116,17 @@ func (m model) sortKey(k string) (model, tea.Cmd) {
 func (m model) setSort(key string, rev bool) (model, tea.Cmd) {
 	m.tree.menu = false
 	m.set.TreeSort, m.set.TreeRev = key, rev
+	m.sortTree()
+	return m, m.save()
+}
+
+// sortTree — дерево — по порядку из настроек.
+func (m *model) sortTree() {
 	for _, list := range m.tree.kids {
-		sortEntries(list, key, m.sortAsc())
+		sortEntries(list, m.set.TreeSort, m.sortAsc())
 	}
 	m.tree.build()
 	m.tree.scroll(m.layout().h)
-	return m, m.save()
 }
 
 // sortBox — меню сортировки окном, как в map: текущий ключ — ●.

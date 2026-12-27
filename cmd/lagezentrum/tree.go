@@ -93,7 +93,7 @@ type treeState struct {
 	tables map[string]savedTable // какой вид у базы данных и что раскрыто в её меню (side.go)
 
 	keep int  // перечитывают из-за изменений снаружи: курсор был на этой строке (-1 — нет)
-	menu bool // меню сортировки (Ctrl+S, sort.go) открыто
+	menu bool // меню сортировки (Alt+S, sort.go) открыто
 	sel  int  // подсвеченный пункт меню (сортировки или создания)
 
 	// Операции (treeops.go).
@@ -212,7 +212,7 @@ func clean(p string) bool {
 
 // saveTree — записать состояние дерева в базу (в фоне).
 func (m model) saveTree() tea.Cmd {
-	if !m.open || m.base == "" || m.tree.open == nil {
+	if !m.open || m.base == "" || m.tree.open == nil || m.move != nil { // базу переносят: в прежнюю не писать
 		return nil
 	}
 	s := treeSaved{Cursor: m.tree.cur}
@@ -488,12 +488,12 @@ func (m model) treeKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	t = &m.tree
 	i, h := t.index(), m.layout().h
-	if i < 0 && k != "ctrl+s" {
+	if i < 0 && k != "alt+s" {
 		return m, nil
 	}
 	var cmd tea.Cmd
 	switch k {
-	case "ctrl+s": // курсор меню — на текущей сортировке
+	case "alt+s": // курсор меню — на текущей сортировке
 		t.menu, t.sel = true, 0
 		for i, it := range sortItems {
 			if it.key == m.set.TreeSort {

@@ -156,6 +156,9 @@ func blinkTick() tea.Cmd {
 // animated — на экране мигает что-то (тогда нужен тик).
 func (m model) animated() bool {
 	if m.open {
+		if m.prefs.open {
+			return m.move != nil || m.prefs.word != nil || m.prefs.path != nil
+		}
 		return m.tree.field != nil || m.editing() != nil || m.sideInput() != nil || m.stamp != nil // поле имени в дереве (treeops.go), ячейка (tablefield.go), время блока (berichttime.go)
 	}
 	f := m.setup

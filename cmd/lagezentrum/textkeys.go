@@ -60,6 +60,9 @@ func (m model) textKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 // paste — текст, вставленный самим терминалом: туда, куда ушёл бы
 // набранный.
 func (m model) paste(text string) (model, tea.Cmd) {
+	if m.prefs.open {
+		return m.prefsPaste(text), nil // prefs.go
+	}
 	cmdline := m.scr != nil && m.scr.cmdLineOn()
 	if m.stamp != nil {
 		return m.stampPaste(stampPasteMsg{m.stamp, text}), nil // berichttime.go

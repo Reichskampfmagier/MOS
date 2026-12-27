@@ -42,7 +42,7 @@ func dataOf(paths []string, edges [][2]int32) *graphData {
 
 // frameOf — кадр cols×rows с кругом целиком.
 func frameOf(cols, rows int) graphFrame {
-	st := theme.ForPage()
+	st := theme.ForPage(theme.PageSoftBlack)
 	f := graphFrame{cols: cols, rows: rows, cw: 10, ch: 20, at: -1, sector: -1, over: -1, day: dayOf(time.Now()), look: lookFor(&st)}
 	f.view = f.whole()
 	return f

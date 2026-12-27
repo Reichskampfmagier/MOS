@@ -25,7 +25,7 @@ func (m model) View() tea.View {
 	v.WindowTitle = WindowTitle
 	v.ReportFocus = true // уход фокуса из окна — автосохранение (BlurMsg)
 	v.Cursor = m.cursor()
-	v.BackgroundColor = theme.PageColor // всё окно серое, вместе с полями терминала; при выходе — его цвет
+	v.BackgroundColor = m.st.Bg // фон темы — во всём окне, вместе с полями терминала; при выходе — его цвет
 	return v
 }
 
@@ -36,7 +36,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.focus != focusEditor || m.menu || m.format.open || m.help || m.stamp != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
+	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.help || m.stamp != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
 		return nil
 	}
 	var c *tea.Cursor
@@ -81,6 +81,10 @@ func (m model) render() string {
 			return m.setupView(st) // экран первого входа (setup.go)
 		}
 		return "" // база ещё не проверена: экран пуст, ничего не мелькает
+	}
+	if m.prefs.open {
+		p := m.painted()
+		return m.prefsOver(p.frame(p.st, p.layout())) + "\n" + m.hintRow(st) // prefview.go
 	}
 	return m.frame(st, l) + "\n" + m.hintRow(st)
 }

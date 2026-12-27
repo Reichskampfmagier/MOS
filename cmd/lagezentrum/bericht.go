@@ -60,7 +60,7 @@ func (l layout) stamped(look stampLook) layout {
 		return l
 	}
 	l.textX = l.editX + lead
-	l.textW = max(min(TextWMax, l.editW-lead), 1)
+	l.textW = max(min(l.most, l.editW-lead), 1)
 	l.gridW = l.textW
 	return l
 }

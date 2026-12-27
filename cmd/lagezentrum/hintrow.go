@@ -89,6 +89,10 @@ func (m model) hintRow(st theme.Styles) string {
 	end := m.width - HintMargin + 1 - hintW(helpHint)
 	row.put(end, m.hint(st, helpHint), hintW(helpHint))
 	from := HintMargin
+	if m.prefs.open { // окно настроек — не в зоне
+		m.putHints(st, row, own, from, end-HintGap)
+		return row.String()
+	}
 	if !whole && l.zones() && from+hintW(zoneHint) < end {
 		row.put(from, m.hint(st, zoneHint), hintW(zoneHint))
 		from += hintW(zoneHint) + HintGap

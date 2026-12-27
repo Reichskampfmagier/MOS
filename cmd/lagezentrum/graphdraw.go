@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"slices"
@@ -151,7 +152,7 @@ func (n *graphNames) icon(k kind, cw, ch int) *image.Alpha {
 		if t.kind != k {
 			continue
 		}
-		img, err := png.Decode(bytes.NewReader(theme.IconMark(cw, ch, theme.PageColor, icons[t.mark])))
+		img, err := png.Decode(bytes.NewReader(theme.IconMark(cw, ch, color.Opaque, icons[t.mark])))
 		if err != nil {
 			break
 		}

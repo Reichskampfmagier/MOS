@@ -7,6 +7,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -46,9 +48,21 @@ func main() {
 	// (latency_test.go, замер — в отчёте шага 1.1.8).
 	p := tea.NewProgram(m, tea.WithFPS(MaxFPS))
 	m.out.send = p.Send
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP) // окно терминала закрыли — выйти, как по Ctrl+Q
+	go func() {
+		<-hup
+		p.Quit()
+	}()
 	final, err := p.Run()
 
 	if fm, ok := final.(model); ok {
+		if fm.move != nil { // базу переносят: недоделанная копия убирается, а решённое — до конца
+			fm.move.stop()
+			if fm.move.started.Load() {
+				<-fm.move.ended
+			}
+		}
 		if fm.drag || fm.dragSide { // вышли, не отпустив границу: ширина всё равно запоминается
 			if err := fm.set.save(); err != nil {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: settings: "+err.Error()))

@@ -320,8 +320,7 @@ func (o tableOp) run(base, path string, h *tableLog, ed *editor, down bool) (r t
 		}
 		made.key, made.field = movedPath(o.key, r.files.moves), o.field
 		h.redo = nil
-		h.undo = append(h.undo, made)
-		h.undo = h.undo[max(len(h.undo)-JournalMax, 0):]
+		h.undo = lastOf(append(h.undo, made)) // journal.go
 		return r
 	}
 	if o.note == "" && len(o.notes) == 0 && o.file == nil && o.make == "" && last.note == nil && len(last.steps) == 0 && !slices.ContainsFunc(last.edits, func(e textEdit) bool { return e.path != path }) {

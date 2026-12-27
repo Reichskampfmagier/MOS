@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,16 +22,26 @@ import (
 // Отменённое можно вернуть (Ctrl+Shift+Z): отменённая запись уходит в
 // список повтора; новое действие этот список очищает.
 //
-// Корзина хранит только то, что есть в журнале: запись старше JournalMax
+// Корзина хранит только то, что есть в журнале: запись старше undoDepth
 // забывается — и её файлы стираются из корзины насовсем (sweepTrash).
 // Удалить пять файлов одним действием — одна запись: они уйдут из корзины
-// вместе, через JournalMax действий.
+// вместе, через undoDepth действий.
 
 // JournalFile — журнал, от корня базы.
 const JournalFile = MarkerDir + "/journal.json"
 
-// JournalMax — сколько последних действий можно отменить.
+// JournalMax — сколько последних действий можно отменить, если в настройках не выбрали
+// другое.
 const JournalMax = 100
+
+// undoDepth — сколько их сейчас (settings.undoMax). Журнал пишут и вне Update: из очереди
+// Neovim и правок таблиц.
+var undoDepth atomic.Int64
+
+func init() { undoDepth.Store(JournalMax) }
+
+// lastOf — последние действия списка, сколько их можно отменить.
+func lastOf[T any](list []T) []T { return list[max(len(list)-int(undoDepth.Load()), 0):] }
 
 var errNothingToUndo = errors.New("nothing to undo")
 
@@ -91,7 +102,7 @@ func (j journalData) save(base string) error {
 	return writeFileMode(filepath.Join(base, JournalFile), data, 0o600)
 }
 
-// journalPush — записать действие в журнал базы. Старше JournalMax —
+// journalPush — записать действие в журнал базы. Старше undoDepth —
 // забываются.
 func journalPush(base string, steps ...step) error {
 	return journalAdd(base, time.Now(), steps...)
@@ -116,12 +127,9 @@ func journalAdd(base string, at time.Time, steps ...step) error {
 	return sweepTrash(base, j)
 }
 
-// add — запись в конец журнала; старше JournalMax — забываются.
+// add — запись в конец журнала; старше undoDepth — забываются.
 func (j *journalData) add(r record) {
-	j.Records = append(j.Records, r)
-	if n := len(j.Records); n > JournalMax {
-		j.Records = j.Records[n-JournalMax:]
-	}
+	j.Records = lastOf(append(j.Records, r))
 }
 
 // addRedo — в список повтора; шаги — в прямом порядке.
@@ -129,10 +137,7 @@ func (j *journalData) addRedo(steps []step, loose bool) {
 	if len(steps) == 0 {
 		return
 	}
-	j.Redo = append(j.Redo, record{Steps: steps, Time: time.Now(), Loose: loose})
-	if n := len(j.Redo); n > JournalMax {
-		j.Redo = j.Redo[n-JournalMax:]
-	}
+	j.Redo = lastOf(append(j.Redo, record{Steps: steps, Time: time.Now(), Loose: loose}))
 }
 
 // reversed — шаги в обратном порядке.

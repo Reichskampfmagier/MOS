@@ -409,8 +409,9 @@ func (m model) wantGraph(l layout) (graphFrame, bool) {
 	if m.cw <= 0 || m.ch <= 0 || !m.ready || l.small || len(g.paths) == 0 {
 		return graphFrame{}, false
 	}
+	st := m.painted().st // под окном настроек граф тускнеет вместе со всем
 	f := graphFrame{cols: l.editW, rows: min(l.h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, at: g.at, sector: g.sector, over: g.over,
-		gen: g.gen, rev: g.rev, late: len(g.paths) - g.booted(), day: dayOf(time.Now()), look: lookFor(&m.st)}
+		gen: g.gen, rev: g.rev, late: len(g.paths) - g.booted(), day: dayOf(time.Now()), look: lookFor(&st)}
 	whole := f.whole()
 	if !g.moved {
 		g.view = whole

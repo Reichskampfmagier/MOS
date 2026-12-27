@@ -156,7 +156,7 @@ func TestTableKeys(t *testing.T) {
 	press(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: tea.KeyHome}, tea.KeyPressMsg{Code: tea.KeyLeft})
 	at(0, 0)
 	// Клавиши дерева и буквы в таблице дерево не трогают.
-	for _, k := range []tea.KeyPressMsg{{Code: 'a', Mod: tea.ModCtrl}, {Code: 'x', Mod: tea.ModAlt}, {Code: 's', Mod: tea.ModCtrl}, {Code: 'z', Mod: tea.ModCtrl}, {Code: 'ф', Text: "ф"}} {
+	for _, k := range []tea.KeyPressMsg{{Code: 'a', Mod: tea.ModCtrl}, {Code: 'x', Mod: tea.ModAlt}, {Code: 's', Mod: tea.ModAlt}, {Code: 'z', Mod: tea.ModCtrl}, {Code: 'ф', Text: "ф"}} {
 		press(k)
 	}
 	if m.focus != focusEditor || m.tree.create || m.tree.menu || m.tree.confirm != "" {

@@ -469,7 +469,7 @@ func (m model) redoOp() (model, tea.Cmd) {
 // переходит на дерево). Открыт файл — часть из них достаётся тексту
 // (textKeys).
 var treeKeys = map[string]bool{
-	"ctrl+a": true, "ctrl+n": true, "ctrl+s": true,
+	"ctrl+a": true, "ctrl+n": true,
 	"ctrl+x": true, "ctrl+v": true, "ctrl+z": true, "ctrl+shift+z": true,
 }
 

@@ -84,7 +84,7 @@ func (m model) syncMarkPics() tea.Cmd {
 		specs = append(specs, theme.PicSpec{Key: m.markKey(k, fg), Cols: 2, Rows: 1,
 			Draw: func() []byte { return k.draw(cw, ch, fg) }})
 	}
-	light := m.st.Bg // на светлой подложке курсора — тёмным
+	light := m.st.Bg // на подложке курсора — цветом фона
 	for k := range markNote {
 		add(k, light)
 		for _, c := range m.st.Gray {

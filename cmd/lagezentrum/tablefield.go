@@ -68,7 +68,7 @@ func (m model) editing() *table {
 // leavesCell — сочетание, которым уходят из ячейки.
 func leavesCell(k string) bool {
 	_, near := nearKey(k)
-	return near || tabsKey(k) || k == "ctrl+q" || k == "ctrl+i" || k == "alt+left" || k == "alt+right" || k == "alt+v"
+	return near || tabsKey(k) || k == "ctrl+q" || k == "ctrl+i" || k == "ctrl+s" || k == "alt+left" || k == "alt+right" || k == "alt+v"
 }
 
 // checkField — строка или столбец поля пропали снаружи: вводить некуда.

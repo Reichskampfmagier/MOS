@@ -200,6 +200,6 @@ func (t *treeState) archivedAt(now time.Time) string {
 func archiveHints() []theme.KeyHint {
 	return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "←→", Do: "fold"}, {Key: "space", Do: "select"},
 		{Key: "enter", Do: "read"}, {Key: "f", Do: "restore"}, {Key: "x", Do: "delete forever"},
-		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+s", Do: "sort"},
+		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "alt+s", Do: "sort"},
 		{Key: "ctrl+alt+←→", Do: "files"}}
 }

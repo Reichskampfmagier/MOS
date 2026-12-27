@@ -10,13 +10,15 @@ package main
 // Зоны три: дерево слева, редактор в центре, справа — боковое меню таблицы или
 // журнала. Редактору достаётся то, что осталось от панелей. Граница между деревом и редактором тянется мышью.
 //
-// Текст заметки — колонкой посередине редактора, не шире TextWMax: длинную
+// Текст заметки — колонкой посередине редактора, не шире most: длинную
 // строку трудно читать, глаз теряет начало следующей. Лишнее место поровну
 // слева и справа; его мало — колонка во весь редактор, без отступов.
 
 const (
-	// TextWMax — самая широкая колонка текста в знаках (выбор автора).
-	TextWMax = 82
+	// TextWMax — самая широкая колонка текста в знаках, если в настройках не выбрали
+	// другую (settings.textMax).
+	TextWMax   = 82
+	TextWLeast = 40 // уже в файле настроек не принимается
 
 	TreeWDef = 30 // ширина дерева по умолчанию (без линии справа)
 	TreeWMin = 12 // уже дерево не тянется
@@ -45,7 +47,8 @@ type layout struct {
 	editX int  // первый столбец редактора
 	editW int  // ширина редактора
 	textX int  // первый столбец колонки текста (сетки Neovim)
-	textW int  // ширина колонки текста: editW, но не больше TextWMax
+	textW int  // ширина колонки текста: editW, но не больше most
+	most  int  // самая широкая колонка (настройка)
 	h     int  // строк внутри рамки
 	gridX int  // столбец сетки Neovim, с которого начинается колонка
 	gridW int  // ширина всей сетки
@@ -114,7 +117,7 @@ func newLayout(w, h int, wantTree bool, treeW int) layout {
 	if w < MinW || h < MinH {
 		return layout{small: true}
 	}
-	l := layout{h: innerH(h), editX: 1, editW: w - 2}
+	l := layout{h: innerH(h), editX: 1, editW: w - 2, most: TextWMax}
 	if !wantTree {
 		return l.column()
 	}
@@ -134,7 +137,7 @@ func newLayout(w, h int, wantTree bool, treeW int) layout {
 // column — l с колонкой текста посередине редактора. Лишнее место не
 // делится пополам — столбец остаётся справа.
 func (l layout) column() layout {
-	l.textW = min(l.editW, TextWMax)
+	l.textW = min(l.editW, l.most)
 	l.textX = l.editX + (l.editW-l.textW)/2
 	l.gridX, l.gridW = 0, l.textW
 	return l
@@ -150,7 +153,7 @@ const PaneGap = 2
 //
 // looks — время в них, если там журнал: слева от него — место под время (bericht.go).
 func (l layout) halves(gridW int, looks [2]stampLook) layout {
-	w := min((l.editW-4*PaneGap-1)/2, TextWMax)
+	w := min((l.editW-4*PaneGap-1)/2, l.most)
 	for k := range looks {
 		if looks[k].w > 0 {
 			looks[k] = looks[k].fit((l.editW-1)/2 - PaneGap)

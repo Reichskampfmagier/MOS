@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Модель экрана Neovim. Neovim работает невидимо (--embed) и присылает
@@ -63,6 +66,16 @@ type screen struct {
 	msgs         []message // сообщения на экране
 	history      []message // :messages
 	historyShown bool
+
+	fade func(color.Color) color.Color // цвета текста под окном настроек (prefview.go); nil — свои
+}
+
+// color — цвет c, каким он сейчас рисуется.
+func (s *screen) color(c int) color.Color {
+	if s.fade != nil {
+		return s.fade(ansi.TrueColor(c))
+	}
+	return ansi.TrueColor(c)
 }
 
 func newScreen() *screen {

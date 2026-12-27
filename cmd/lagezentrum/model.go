@@ -40,6 +40,10 @@ type model struct {
 	drag          bool  // мышь тянет границу между деревом и редактором
 	dragSide      bool  // или между таблицей и боковым меню
 	err           string
+	prefs         prefs    // окно настроек (prefs.go)
+	faded         bool     // рисуется под ним (painted)
+	move          *baseJob // базу переносят или удаляют (basemove.go)
+	opened        bool     // база в этот раз уже открывалась
 
 	base      string          // путь к базе (base.go); "" — без неё (тесты)
 	envBase   string          // тестовая папка вместо места из настроек (BaseEnv)
@@ -109,7 +113,11 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	st := theme.ForPage()
+	st := theme.ForPage(set.Theme)
+	undoDepth.Store(int64(set.undoMax())) // journal.go
+	if set.Start != "" {
+		set.Write = set.Start == StartWrite
+	}
 	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph()}
 	if err != nil {
 		m.err = "settings: " + err.Error()
@@ -128,6 +136,10 @@ func (m model) Init() tea.Cmd {
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.
 func (m model) layout() layout {
 	l := newLayout(m.width, m.height, !m.set.HideTree, m.set.TreeW)
+	if !l.small {
+		l.most = m.set.textMax()
+		l = l.column()
+	}
 	if !l.small && !m.set.HideSide && m.table() != "" {
 		l = l.withSide(m.set.SideW, SideTableMin, m.focus == focusSide && !m.help)
 	}
@@ -214,7 +226,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
 	m, graph := m.syncGraph()
-	return m.syncSize(), tea.Batch(cmd, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
+	cmds := []tea.Cmd{cmd, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
+	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
+		cmds = append(cmds, p.syncSortPics(), p.syncMarkPics(), p.syncHeads())
+	}
+	return m.syncSize(), tea.Batch(cmds...)
 }
 
 // isAlt — сама клавиша Alt.
@@ -335,7 +351,23 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		if !m.open {
 			return m, nil // закрытый архив: мыши делать нечего
 		}
+		if m.prefs.open {
+			return m.prefsMouse(msg)
+		}
 		return m.mouse(msg)
+
+	case prefInfoMsg:
+		if msg.base == m.base {
+			m.prefs.info = msg.info
+		}
+	case erasedMsg:
+		return m.erased(msg) // prefs.go
+	case prefDoneMsg:
+		return m.prefDone(msg)
+	case baseReadyMsg:
+		return m.baseReady(msg) // basemove.go
+	case baseMovedMsg:
+		return m.baseMoved(msg)
 
 	case savedMsg:
 
@@ -481,9 +513,17 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.stamp != nil && !m.help {
 		return m.stampKey(msg, k)
 	}
+	if m.prefs.open {
+		return m.prefsKey(msg, k) // prefs.go
+	}
 	switch k {
 	case "ctrl+i":
 		return m.toggleMode()
+	case "ctrl+s":
+		if m.tree.field != nil { // набирают имя: оно пропало бы
+			return m, nil
+		}
+		return m.openPrefs()
 	}
 	if m.menu {
 		return m.menuKey(k)
@@ -547,7 +587,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
 		return m.treeKey(msg)
 	}
-	if k == "alt+x" { // ничего не значит; для Neovim это Esc и x — стёрло бы знак
+	if k == "alt+x" || k == "alt+s" && m.focus != focusTree { // ничего не значат; для Neovim это Esc и буква — стёрли бы знак
 		return m, nil
 	}
 	switch k {
@@ -589,6 +629,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 		}
 		return []theme.KeyHint{{Key: "ctrl+q", Do: "quit"}}, true
 	}
+	if m.prefs.open {
+		return m.prefsHints(), true
+	}
 	if m.menu {
 		return m.menuHints(), true
 	}
@@ -620,7 +663,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 			theme.KeyHint{Key: "ctrl+e", Do: "archive"},
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
-			theme.KeyHint{Key: "ctrl+s", Do: "sort"}, theme.KeyHint{Key: "ctrl+alt+←→", Do: "see archive"})
+			theme.KeyHint{Key: "alt+s", Do: "sort"}, theme.KeyHint{Key: "ctrl+alt+←→", Do: "see archive"})
 	}
 	if t := m.shownTable(); m.focus == focusSide && t != nil {
 		sh, own := m.sideHints(t) // side.go
@@ -682,5 +725,5 @@ func (m model) hints() []theme.KeyHint {
 	if (m.table() != "" || m.graphOn()) && !m.archived() {
 		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})
 	}
-	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
+	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+s", Do: "settings"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
 }

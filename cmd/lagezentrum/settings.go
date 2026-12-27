@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -25,10 +27,18 @@ type settings struct {
 	HideSide bool `json:"hideSide,omitempty"`
 	Write    bool `json:"write,omitempty"` // режим write; false — read (Ctrl+I, appmode.go)
 
-	// Сортировка дерева (Ctrl+S, sort.go): ключ ("" — по имени) и обратный
+	// Сортировка дерева (Alt+S, sort.go): ключ ("" — по имени) и обратный
 	// ли порядок (Shift) — относительно порядка ключа по умолчанию.
 	TreeSort string `json:"treeSort,omitempty"`
 	TreeRev  bool   `json:"treeReverse,omitempty"`
+
+	// Окно настроек (Ctrl+S, prefs.go). Нулевое значение — первый вариант.
+	Theme      string `json:"theme,omitempty"`         // внутренняя тема (theme.PageThemes)
+	TextW      int    `json:"textWidth,omitempty"`     // самая широкая колонка текста; TextFull — без предела
+	PlainHeads bool   `json:"plainHeadings,omitempty"` // заголовки — не крупные
+	Start      string `json:"startMode,omitempty"`     // режим при запуске: StartRead, StartWrite; "" — прежний
+	Startup    string `json:"startup,omitempty"`       // стартовое окружение: StartupEmpty; "" — прежнее
+	UndoDepth  int    `json:"undoDepth,omitempty"`     // сколько действий можно отменить
 
 	// Где база (экран первого входа, setup.go): StoreArkan — в архиве
 	// arkancrypt, StoreFolder — в папке Folder (полный путь); "" — базу
@@ -36,6 +46,28 @@ type settings struct {
 	Store  string `json:"store,omitempty"`
 	Folder string `json:"folder,omitempty"`
 }
+
+// Значения настроек, кроме первых: те — нулевые.
+const (
+	TextFull     = -1
+	StartRead    = "read"
+	StartWrite   = "write"
+	StartupEmpty = "empty"
+)
+
+// textMax — самая широкая колонка текста в знаках.
+func (s settings) textMax() int {
+	switch {
+	case s.TextW < 0:
+		return math.MaxInt32
+	case s.TextW == 0:
+		return TextWMax
+	}
+	return max(s.TextW, TextWLeast)
+}
+
+// undoMax — сколько действий можно отменить.
+func (s settings) undoMax() int { return cmp.Or(max(s.UndoDepth, 0), JournalMax) }
 
 func confPath() (string, error) {
 	home, err := os.UserHomeDir()

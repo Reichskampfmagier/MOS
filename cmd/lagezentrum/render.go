@@ -88,13 +88,13 @@ func (s *screen) style(hl int) ansi.Style {
 		if fg == noColor {
 			fg = s.fg
 		}
-		st = st.ForegroundColor(ansi.TrueColor(fg))
+		st = st.ForegroundColor(s.color(fg))
 	}
 	if a.bg != noColor {
-		st = st.BackgroundColor(ansi.TrueColor(a.bg))
+		st = st.BackgroundColor(s.color(a.bg))
 	}
 	if a.sp != noColor && headLevel(a) == 0 && a.sp != headPad { // метка — не цвет
-		st = st.UnderlineColor(ansi.TrueColor(a.sp))
+		st = st.UnderlineColor(s.color(a.sp))
 	}
 	if a.bold {
 		st = st.Bold()

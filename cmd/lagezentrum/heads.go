@@ -162,7 +162,10 @@ func (s *screen) heads(w, h int, busy map[int]bool) []bigHead {
 			end := 0
 			for col := 0; col < min(w, len(line)); col++ {
 				a, known := s.attrs[line[col].hl]
-				if !known || headLevel(a) != level {
+				if !known { // обычная клетка; нулевое оформление — чёрный фон, а им бывает выделение
+					a = plainAttr()
+				}
+				if headLevel(a) != level {
 					// Клетка другого вида посреди заголовка: выделение, поиск.
 					if strings.TrimSpace(line[col].text) != "" || busy[a.bg] {
 						ok = false
@@ -228,8 +231,10 @@ type headText struct {
 }
 
 // bigHeads — рисовать ли заголовки крупно: терминал показывает картинки,
-// известны фон и размер клетки.
-func (m model) bigHeads() bool { return m.cw > 0 && m.ch > 0 && m.ready && m.headPics != nil }
+// известны фон и размер клетки; в настройках их не выключили.
+func (m model) bigHeads() bool {
+	return m.cw > 0 && m.ch > 0 && m.ready && m.headPics != nil && !m.set.PlainHeads
+}
 
 // headsOn — заголовки, которые сейчас видны картинками.
 func (m model) headsOn(l layout) []bigHead {
@@ -253,7 +258,11 @@ func (m model) headsOn(l layout) []bigHead {
 // busyBg — фоны выделения и поиска (hlGroups).
 func (m model) busyBg() map[int]bool {
 	out := map[int]bool{}
-	for _, c := range []color.Color{selBg(m.st), m.st.SelBg} {
+	st := m.st
+	if m.faded { // у клеток цвета прежние: тускнеют они, когда рисуются
+		st = theme.ForPage(m.set.Theme)
+	}
+	for _, c := range []color.Color{selBg(st), st.SelBg} {
 		r, g, b, _ := c.RGBA()
 		out[int(r>>8)<<16|int(g>>8)<<8|int(b>>8)] = true
 	}

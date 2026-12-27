@@ -361,7 +361,7 @@ func TestTreeRedo(t *testing.T) {
 func TestTreeKeysFromEditor(t *testing.T) {
 	b := treeBase(t)
 	m := treeModel(t, b)
-	for _, k := range []tea.KeyPressMsg{ctrlA, ctrlN, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}, ctrlX} {
+	for _, k := range []tea.KeyPressMsg{ctrlA, ctrlN, ctrlX} {
 		m.focus = focusEditor
 		m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, nil
 		m = dkeys(t, m, k)

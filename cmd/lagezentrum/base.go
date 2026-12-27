@@ -213,6 +213,9 @@ func (m model) baseCheck() (model, tea.Cmd) {
 	if m.mounts == nil {
 		tick = checkAfter(PollBase)
 	}
+	if m.move != nil {
+		return m, tick // её переносят или удаляют: чем кончится, скажет baseMoved
+	}
 	m.checked = true
 	m.arkanOK = isDir(arkanBase())
 	if m.open {
@@ -258,12 +261,19 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 	// Вкладки прошлого запуска; Neovim открывает текущую, остальные — при
 	// переходе на них. Вкладок нет — первая заметка, вкладку она получит,
 	// когда Neovim её откроет.
-	m.tabs, m.nums, m.pairs, m.tab = loadTabs(path)
-	m.file = firstNote(path)
+	// Стартовое окружение empty — ни вкладок, ни раскрытых папок; только при запуске:
+	// закрыли и открыли архив arkancrypt или перенесли базу — всё, как было.
+	empty := m.set.Startup == StartupEmpty && !m.opened
+	m.opened, m.file, m.tree = true, "", loadTree(path)
+	if empty {
+		m.tree.open, m.tree.cur = map[string]bool{}, ""
+	} else {
+		m.tabs, m.nums, m.pairs, m.tab = loadTabs(path)
+		m.file = firstNote(path)
+	}
 	if len(m.tabs) > 0 {
 		m.file = m.textFile(m.tab)
 	}
-	m.tree = loadTree(path)
 	m.watch.Close()
 	m.watch = nil
 	if m.out != nil {
@@ -308,6 +318,7 @@ func (m model) baseClosed() model {
 	m.facts, m.section = map[string]*noteFacts{}, ""
 	noteLinks.reset("")
 	m.graph.clear()
+	m.prefs = prefs{}
 	return m
 }
 
