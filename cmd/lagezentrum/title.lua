@@ -117,7 +117,9 @@ local function place(win)
 			api.nvim_buf_set_extmark(buf, ns, at, 0, {id = 1, virt_lines = rows, virt_lines_above = true, undo_restore = false})
 		end
 	end
-	placed[buf] = {sig = sig, at = at, n = #list, was = p and p.n or 0}
+	-- Рамка таблицы над первой строкой текста (notetable.lua) листается вместе с нашими.
+	local n = #list + (#list > 0 and lagezentrum_table_above(buf, at) or 0)
+	placed[buf] = {sig = sig, at = at, n = n, was = p and p.n or 0}
 	local text = h.name .. '\n' .. h.props
 	if told[buf] ~= text then
 		told[buf] = text

@@ -40,7 +40,7 @@ func fakeClip(t *testing.T) *memClip {
 func keyed(name string) tea.KeyPressMsg {
 	codes := map[string]rune{"left": tea.KeyLeft, "right": tea.KeyRight, "up": tea.KeyUp, "down": tea.KeyDown,
 		"home": tea.KeyHome, "end": tea.KeyEnd, "enter": tea.KeyEnter, "backspace": tea.KeyBackspace,
-		"delete": tea.KeyDelete, "esc": tea.KeyEscape, "pageup": tea.KeyPgUp, "pagedown": tea.KeyPgDown}
+		"delete": tea.KeyDelete, "esc": tea.KeyEscape, "tab": tea.KeyTab, "pageup": tea.KeyPgUp, "pagedown": tea.KeyPgDown}
 	var k tea.KeyPressMsg
 	for _, p := range strings.Split(name, "+") {
 		switch p {

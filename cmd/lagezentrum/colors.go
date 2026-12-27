@@ -83,6 +83,9 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 		// Граница блока журнала (bericht.go).
 		"LagezentrumBlock": {"sp": fmt.Sprintf("#%06x", blockMark)},
 
+		// Строка таблицы (notetableview.go).
+		"LagezentrumNoteTable": {"sp": fmt.Sprintf("#%06x", noteMark)},
+
 		// Пустые строки под крупным заголовком (heads.go).
 		"LagezentrumHeadPad": {"sp": fmt.Sprintf("#%06x", headPad)},
 	}

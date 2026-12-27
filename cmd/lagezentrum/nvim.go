@@ -134,6 +134,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(formatLua, nil) },
 			func() error { return v.ExecLua(linksLua, nil) },
 			func() error { return v.ExecLua(titleLua, nil, e.title) },
+			func() error { return v.ExecLua(noteTableLua, nil) },
 			func() error { return v.ExecLua(topcutLua, nil) },
 			func() error { return v.ExecLua(splitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
@@ -200,6 +201,26 @@ func (e *editor) notify(args ...any) {
 	}
 	if len(args) == 3 && args[0] == "title" {
 		e.send(nvimTitleMsg{toStr(args[1]), toStr(args[2])})
+	}
+	if len(args) == 4 && args[0] == "notetables" {
+		e.send(parseNoteTables(toStr(args[1]), toInt(args[2]), args[3]))
+	}
+	if len(args) == 4 && args[0] == "noteat" {
+		e.send(nvimNoteAtMsg{toInt(args[1]), toInt(args[2]), toInt(args[3])})
+	}
+	if len(args) == 2 && args[0] == "notestray" {
+		e.send(nvimNoteStrayMsg(toStr(args[1])))
+	}
+	if len(args) == 2 && args[0] == "notepaste" {
+		e.send(nvimNotePasteMsg(toStr(args[1])))
+	}
+	if len(args) == 2 && args[0] == "notesel" {
+		list, _ := args[1].([]any)
+		out := nvimNoteSelMsg{}
+		for _, x := range list {
+			out = append(out, toInt(x))
+		}
+		e.send(out)
 	}
 	if len(args) == 3 && args[0] == "words" {
 		e.send(nvimWordsMsg{toStr(args[1]), toInt(args[2])})

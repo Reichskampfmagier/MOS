@@ -208,6 +208,7 @@ for key, plain in pairs({
 	map('i', key, function() -- в самом начале блока
 		local b, l, c = here()
 		if c == 0 and lagezentrum_covered(l) then return "<Cmd>lua lagezentrum_move('left')<CR>" end -- title.lua
+		if c == 0 and lagezentrum_in_table(l - 1) then return ('<Cmd>lua lagezentrum_table_into(%d)<CR>'):format(l - 1) end -- notetable.lua
 		if not b or c > 0 or not b.skip[l - 1] then return plain end
 		if not b.at[l - 1] then return '' end -- выше — свойства
 		return ('<Cmd>lua lagezentrum_unblock(%d)<CR>'):format(l - 1)
@@ -216,6 +217,7 @@ end
 for _, key in ipairs({'<Del>', '<C-Del>', '<S-Del>'}) do
 	map('i', key, function() -- в самом конце блока
 		local b, l, c = here()
+		if c >= #fn.getline('.') and lagezentrum_in_table(l + 1) then return ('<Cmd>lua lagezentrum_table_into(%d)<CR>'):format(l + 1) end
 		if not b or not b.at[l + 1] or c < #fn.getline('.') then return key end
 		return ('<Cmd>lua lagezentrum_unblock(%d)<CR>'):format(l + 1)
 	end, {expr = true})

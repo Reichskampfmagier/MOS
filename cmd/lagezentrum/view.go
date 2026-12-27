@@ -36,7 +36,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.insert != nil || m.help || m.stamp != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
+	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.insert != nil || m.help || m.stamp != nil || m.noteOn() != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
 		return nil
 	}
 	var c *tea.Cursor
@@ -336,6 +336,7 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			text := m.scr.part(p).rows(p.textW, l.h)
 			m.drawHeads(p, text)                    // крупные заголовки (heads.go)
 			m.drawTitle(st, p, m.paneFile(k), text) // название и факты (title.go)
+			m.drawNotes(st, p, text)                // таблицы (notetableview.go)
 			blocks := m.scr.blocks(p, !l.two || p.textX == l.textX)
 			drawBlocks(st, p, text, blocks, m.sepOf(k) == sepLine) // журнал (bericht.go)
 			before, n := "", p.textX-x

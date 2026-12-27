@@ -335,6 +335,7 @@ func (s *sender) Send(msg tea.Msg) {
 // newEditor — новый Neovim для открытой базы.
 func (m *model) newEditor() tea.Cmd {
 	ed := newEditor()
+	m.notes = newNoteTables()
 	ed.send = m.out.Send
 	m.ed = ed
 	return m.startEditor()

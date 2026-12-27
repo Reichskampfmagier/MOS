@@ -212,7 +212,7 @@ func (m model) syncSortPics() tea.Cmd {
 	}
 	line := m.st.Line
 	for _, lit := range []bool{true, false} { // яркие — заранее: линию или границу начнут тянуть, и ждать их некогда
-		if !lit && m.shownTable() == nil {
+		if !lit && m.shownTable() == nil && len(m.notes.all) == 0 {
 			break
 		}
 		bar := tableSep(m.st, lit).GetForeground()

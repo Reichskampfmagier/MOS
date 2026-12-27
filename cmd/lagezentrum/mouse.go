@@ -97,6 +97,10 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		t.side.close() // щёлкнули мимо
 	}
+	if m.noteFieldAt(ms) { // notetablemouse.go
+		return m, nil
+	}
+	m.noteFinish()
 	m, cmd := m.leftClick(ms)
 	return m, tea.Batch(saved, cmd)
 }
@@ -154,6 +158,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.plusAt(ms.X, ms.Y) {
 		return m.newRow(m.shownTable())
+	}
+	if mm, cmd, ok := m.noteClick(ms); ok { // notetablemouse.go
+		return mm, cmd
 	}
 	if m.stampPick(ms) { // время блока журнала
 		return m, nil
@@ -260,7 +267,7 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	l, row, col, ok := m.gridAt(ms.X, ms.Y)
-	if !ok {
+	if !ok || m.notes.field != nil { // поле ввода не уезжает
 		return m, nil
 	}
 	dir := map[tea.MouseButton]string{
@@ -331,6 +338,12 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if m.graph.press.on {
 		m.graphMotion(ms) // graph.go
 		return m, nil
+	}
+	if m.notes.press.on {
+		return m.noteDrag(ms), nil // notetablemouse.go
+	}
+	if m.notes.field != nil {
+		return m, nil // набирают в ячейке: фокус за мышью не уходит
 	}
 	if m.pressed { // выделение; за краем текста — у края
 		if !m.press.left(ms) {
@@ -406,6 +419,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.graph.press.on {
 		return m.graphUp() // graph.go
+	}
+	if m.notes.press.on {
+		return m.noteUp(), nil // notetablemouse.go
 	}
 	if m.pressed {
 		m.pressed = false

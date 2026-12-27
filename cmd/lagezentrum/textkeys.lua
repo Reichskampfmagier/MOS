@@ -277,6 +277,7 @@ end
 
 -- Вставка: у курсора или вместо выделения; одним шагом отмены.
 function _G.lagezentrum_paste(text)
+	if lagezentrum_table_paste(text) then return end -- notetable.lua
 	local mode = fn.mode()
 	if mode ~= 'c' then vim.cmd('let &g:undolevels = &g:undolevels') end -- прежнее — отдельный шаг
 	if not visual() then

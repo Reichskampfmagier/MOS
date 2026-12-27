@@ -81,6 +81,7 @@ type model struct {
 	pos         [2]int                  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
 	part        int                     // сколько текста пройдено, в процентах (title.lua)
 	section     string                  // в каком разделе курсор
+	notes       *noteTables             // таблицы в тексте заметок (notetable.go)
 	facts       map[string]*noteFacts   // факты открытых файлов (title.go)
 	asked       [2]int                  // размер сетки, который у Neovim уже попросили
 	restarts    []time.Time             // когда Neovim перезапускали (quit.go)
@@ -119,7 +120,7 @@ func newModel(set settings, err error) model {
 	if set.Start != "" {
 		set.Write = set.Start == StartWrite
 	}
-	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph()}
+	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables()}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -226,6 +227,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
+	m.syncNotes() // notetableview.go
 	m, graph := m.syncGraph()
 	cmds := []tea.Cmd{cmd, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
 	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
@@ -419,6 +421,23 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.pos, m.part, m.section = [2]int{msg.line, msg.col}, msg.part, msg.section
 	case nvimTitleMsg:
 		return m.titleProps(msg) // title.go
+	case nvimNoteTablesMsg:
+		return m.noteTablesCame(msg), nil // notetable.go
+	case nvimNoteAtMsg:
+		return m.noteAt(msg), nil
+	case nvimNoteSelMsg:
+		m.notes.sel = map[int]bool{}
+		for _, id := range msg {
+			m.notes.sel[id] = true
+		}
+	case nvimNoteStrayMsg:
+		return m.noteStray(string(msg))
+	case nvimNotePasteMsg:
+		return m.paste(string(msg))
+	case notePasteMsg:
+		return m.notePaste(msg), nil // notetableedit.go
+	case noteTypeMsg:
+		return m.noteType(msg), nil
 	case nvimWordsMsg:
 		return m.titleWords(msg), nil
 	case webMsg:
@@ -487,6 +506,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.stamp != nil && !m.help && leavesCell(k) { // то же со временем блока (berichttime.go)
 		m, _ = m.stampSave()
+	}
+	if !m.help && leavesCell(k) {
+		m.noteFinish() // и с ячейкой таблицы в заметке (notetableedit.go)
 	}
 	if m.insert != nil && leavesCell(k) { // insert.go
 		m = m.closeInsert()
@@ -585,6 +607,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
+	}
+	if mm, cmd, ok := m.noteKeyOn(msg, k); ok { // notetable.go
+		return mm, cmd
 	}
 	if text {
 		return m.textKey(msg, k)
@@ -704,6 +729,12 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	}
 	if m.focus == focusEditor && m.graphOn() {
 		h = append(h, m.graphHints()...)
+	}
+	if nh, own, ok := m.noteHints(); ok && !m.inConflict() { // notetable.go
+		if own {
+			return nh, true
+		}
+		return append(h, nh...), false
 	}
 	if m.focus == focusEditor && m.write() && m.file != "" && !m.inConflict() {
 		if isBericht(m.file) {
