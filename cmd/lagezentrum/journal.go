@@ -68,6 +68,7 @@ type record struct {
 type journalData struct {
 	Records []record `json:"records"`
 	Redo    []record `json:"redo,omitempty"` // отменённое, что можно вернуть (последнее — в конце)
+	Made    []string `json:"made,omitempty"` // папки, созданные заново вместо удалённых насовсем (remake)
 }
 
 func loadJournal(base string) (journalData, error) {
@@ -124,11 +125,11 @@ func (j *journalData) add(r record) {
 }
 
 // addRedo — в список повтора; шаги — в прямом порядке.
-func (j *journalData) addRedo(steps []step) {
+func (j *journalData) addRedo(steps []step, loose bool) {
 	if len(steps) == 0 {
 		return
 	}
-	j.Redo = append(j.Redo, record{Steps: steps, Time: time.Now()})
+	j.Redo = append(j.Redo, record{Steps: steps, Time: time.Now(), Loose: loose})
 	if n := len(j.Redo); n > JournalMax {
 		j.Redo = j.Redo[n-JournalMax:]
 	}
@@ -189,16 +190,18 @@ func journalUndo(base string) ([]step, error) {
 		return nil, errNothingToUndo
 	}
 	var done []step
+	loose := false
 	for len(done) == 0 && len(j.Records) > 0 { // от записи ничего не осталось — отменяется прежняя
 		last := &j.Records[len(j.Records)-1]
+		loose = last.Loose
 		for len(last.Steps) > 0 {
 			s := last.Steps[len(last.Steps)-1]
-			switch err := undoLoose(base, s, last.Loose); {
+			switch err := j.undo(base, s, loose); {
 			case err == nil:
 				done = append(done, s)
-			case last.Loose && isGone(err): // удалён насовсем: отменять нечего
+			case loose && isGone(err): // удалён насовсем: отменять нечего
 			default:
-				j.addRedo(reversed(done))
+				j.addRedo(reversed(done), loose)
 				j.save(base)
 				return done, fmt.Errorf("cannot undo: %w", err)
 			}
@@ -206,7 +209,8 @@ func journalUndo(base string) ([]step, error) {
 		}
 		j.Records = j.Records[:len(j.Records)-1]
 	}
-	j.addRedo(reversed(done))
+	j.addRedo(reversed(done), loose)
+	j.sweepMade(base)
 	if err := j.save(base); err != nil {
 		return done, err
 	}
@@ -219,19 +223,64 @@ func journalUndo(base string) ([]step, error) {
 // isGone — того, о чём шаг, больше нет.
 func isGone(err error) bool { return errors.Is(err, errGone) || errors.Is(err, fs.ErrNotExist) }
 
-// undoLoose — undoStep; loose — папки, куда файл возвращается, могло уже не стать:
-// тогда она создаётся снова.
-func undoLoose(base string, s step, loose bool) error {
+// undo — undoStep; loose — папки, куда файл возвращается, могло уже не стать: тогда она
+// создаётся снова.
+func (j *journalData) undo(base string, s step, loose bool) error {
 	if loose && s.Op == opMove {
-		if p, err := basePath(base, s.To); err != nil {
-			return err
-		} else if _, err := os.Lstat(p); err != nil {
-			return err
-		} else if err := mkdirIn(base, parentOf(s.From)); err != nil {
+		if err := j.remake(base, s.To, s.From); err != nil {
 			return err
 		}
 	}
-	return undoStep(base, s)
+	if !loose || s.Op == opCreate {
+		return undoStep(base, s)
+	}
+	made := missing(base, s.From) // отмена удаления и отправки в архив создаёт папки сама
+	err := undoStep(base, s)
+	if err == nil {
+		j.Made = append(j.Made, made...)
+	}
+	return err
+}
+
+// remake — папка, куда переезжает from, есть; нет — создать. Нет самого from — ошибка.
+func (j *journalData) remake(base, from, to string) error {
+	if p, err := basePath(base, from); err != nil {
+		return err
+	} else if _, err := os.Lstat(p); err != nil {
+		return err
+	}
+	made := missing(base, to)
+	if err := mkdirIn(base, parentOf(to)); err != nil {
+		return err
+	}
+	j.Made = append(j.Made, made...)
+	return nil
+}
+
+// missing — папки базы, которых не хватает, чтобы положить p: вложенные — раньше.
+func missing(base, p string) (out []string) {
+	if inArchive(p) {
+		return nil
+	}
+	for d := parentOf(p); d != "" && !realDir(base, d); d = parentOf(d) {
+		if _, err := os.Stat(filepath.Join(base, d)); err != nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// sweepMade — папки, созданные отменой взамен удалённых, опустев, уходят: человек их не
+// создавал.
+func (j *journalData) sweepMade(base string) {
+	slices.SortFunc(j.Made, func(a, b string) int { return len(b) - len(a) }) // вложенные — раньше
+	j.Made = slices.DeleteFunc(slices.Compact(j.Made), func(d string) bool {
+		if !realDir(base, d) {
+			return true
+		}
+		p, err := basePath(base, d)
+		return err != nil || os.Remove(p) == nil // не пустая — ждёт дальше
+	})
 }
 
 // journalLoosen — из архива что-то удаляют насовсем: шаги прежних действий о том, чего
@@ -264,7 +313,7 @@ func journalTake(base string, at time.Time) ([]step, error) {
 	var done []step
 	for len(r.Steps) > 0 {
 		s := r.Steps[len(r.Steps)-1]
-		if err := undoLoose(base, s, r.Loose); err != nil && !(r.Loose && isGone(err)) {
+		if err := j.undo(base, s, r.Loose); err != nil && !(r.Loose && isGone(err)) {
 			if len(done) > 0 {
 				j.save(base)
 			}
@@ -274,6 +323,7 @@ func journalTake(base string, at time.Time) ([]step, error) {
 		r.Steps = r.Steps[:len(r.Steps)-1]
 	}
 	j.Records = slices.Delete(j.Records, i, i+1)
+	j.sweepMade(base)
 	return done, j.save(base)
 }
 
@@ -291,10 +341,18 @@ func journalRedo(base string) ([]step, error) {
 		return nil, errNothingToRedo
 	}
 	last := &j.Redo[len(j.Redo)-1]
+	loose := last.Loose
 	var done []step
 	var failed error
 	for len(last.Steps) > 0 {
-		s, err := redoStep(base, last.Steps[0])
+		s := last.Steps[0]
+		var err error
+		if loose && s.Op == opMove { // папку могла убрать отмена (sweepMade)
+			err = j.remake(base, s.From, s.To)
+		}
+		if err == nil {
+			s, err = redoStep(base, s)
+		}
 		if err != nil {
 			failed = fmt.Errorf("cannot redo: %w", err)
 			break
@@ -306,8 +364,9 @@ func journalRedo(base string) ([]step, error) {
 		j.Redo = j.Redo[:len(j.Redo)-1]
 	}
 	if len(done) > 0 {
-		j.add(record{Steps: done, Time: time.Now()})
+		j.add(record{Steps: done, Time: time.Now(), Loose: loose})
 	}
+	j.sweepMade(base)
 	if err := j.save(base); err != nil {
 		return done, err
 	}

@@ -232,7 +232,7 @@ func TestArchiveUndoFree(t *testing.T) {
 		"последний файл папки":    {"D/a.md к.md", []func(string) ([]step, error){archive("к.md"), archive("D"), forever("D/a.md")}, "к.md"},
 		"последний слой":          {"a.md a.md.layers/l.md", []func(string) ([]step, error){archive("a.md"), forever("a.md.layers/l.md")}, "a.md"},
 		"файл унесли раньше":      {"D/a.md D/b.md к.md", []func(string) ([]step, error){archive("к.md"), move("D/a.md", "a.md"), archive("D"), forever("D")}, "D/a.md к.md"},
-		"и принесли раньше":       {"a.md D/b.md", []func(string) ([]step, error){move("a.md", "D/a.md"), move("D/a.md", "c.md"), archive("D"), forever("D")}, "D/ a.md"},
+		"и принесли раньше":       {"a.md D/b.md", []func(string) ([]step, error){move("a.md", "D/a.md"), move("D/a.md", "c.md"), archive("D"), forever("D")}, "a.md"},
 		"один из папки":           {"D/a.md D/b.md", []func(string) ([]step, error){archive("D"), restore("D/a.md")}, "D/a.md D/b.md"},
 		"папка из нескольких":     {"D/E/a.md D/E/b.md", []func(string) ([]step, error){archive("D/E/a.md"), archive("D"), restore("D/E/a.md"), restore("D")}, "D/E/a.md D/E/b.md"},
 		"созданная папка":         {"к.md", []func(string) ([]step, error){mkdir("D"), move("к.md", "D/к.md"), archive("D/к.md"), archive("D"), forever("D")}, ""},
@@ -280,5 +280,39 @@ func TestArchiveUnsaved(t *testing.T) {
 	os.MkdirAll(filepath.Join(b, ArchiveFile, "x"), 0o700)
 	if steps, err := archiveItem(b, "Право"); err == nil || len(steps) != 0 || baseTexts(t, b) != was {
 		t.Error(steps, err, baseTexts(t, b))
+	}
+}
+
+// Папка, которую отмена создала заново вместо удалённой насовсем, уходит, когда
+// пустеет, — и при отмене, и при повторе; занятая остаётся.
+func TestUndoMadeFolder(t *testing.T) {
+	b := filepath.Join(t.TempDir(), "база")
+	os.MkdirAll(filepath.Join(b, MarkerDir), 0o700)
+	put(t, b, "a.md", "x")
+	put(t, b, "D/E/b.md", "x")
+	for _, mv := range [][2]string{{"a.md", "D/E/a.md"}, {"D/E/a.md", "c.md"}} {
+		steps, _, err := moveWithLayers(b, mv[0], mv[1])
+		did(t, b)(steps, err)
+	}
+	did(t, b)(archiveItem(b, "D"))
+	if _, err := deleteForever(b, ArchiveDir+"/D"); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		do   func(string) ([]step, error)
+		want string
+	}{
+		{journalUndo, "D/E/a.md=x"}, {journalUndo, "a.md=x"},
+		{journalRedo, "D/E/a.md=x"}, {journalRedo, "c.md=x"},
+		{journalUndo, "D/E/a.md=x"}, {journalUndo, "a.md=x"},
+		{journalRedo, "D/E/a.md=x"},
+	} {
+		if _, err := c.do(b); err != nil || baseTexts(t, b) != c.want {
+			t.Fatal(i, err, baseTexts(t, b), "нужно", c.want)
+		}
+	}
+	put(t, b, "D/мой.md", "y")
+	if _, err := journalUndo(b); err != nil || baseTexts(t, b) != "D/мой.md=y a.md=x" {
+		t.Error(err, baseTexts(t, b))
 	}
 }
