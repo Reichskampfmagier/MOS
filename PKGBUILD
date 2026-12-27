@@ -5,7 +5,7 @@ pkgver=r57.f8fe488
 pkgrel=1
 pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum'
 arch=('x86_64')
-license=('unknown' 'CC-BY-4.0') # MOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
+license=('GPL-3.0-only' 'CC-BY-4.0') # MOS — GPL-3.0; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
 	'mos-keyring'                                             # ключ подписи пакетов MOS для pacman
 	'systemd'                                                     # всё: службы, resolved

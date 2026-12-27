@@ -6,7 +6,7 @@ pkgver=20261227
 pkgrel=1
 pkgdesc='MOS PGP keyring'
 arch=('any')
-license=('unknown')
+license=('GPL-3.0-only')
 depends=('pacman')
 # Прежнее имя пакета — magicos-keyring, ключ тот же.
 replaces=('magicos-keyring')
