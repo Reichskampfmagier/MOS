@@ -25,8 +25,7 @@ import (
 // Логотип Lagezentrum — «/agezentrum» с прорезями, которые растут книзу
 // (logo.svg, макет автора «Пустоты растут книзу»). Рисуется из SVG под
 // настоящий размер знака в пикселях: картинка kitty (заполнители,
-// theme.Pics), как логотип MOS на экране входа, и той же ширины, что
-// он в том же окне. Цвет — самый яркий серый темы. Без картинок — слово.
+// theme.Pics), как логотип MOS на экране входа. Цвет — самый яркий серый темы. Без картинок — слово.
 //
 // Из SVG берётся только то, что в нём есть: контуры букв (M, L, H, Q, Z)
 // и прорези — чёрные полосы маски.
@@ -219,15 +218,20 @@ func drawLogo(c color.Color, w, h int) *image.NRGBA {
 	return img
 }
 
-// logoBox — место логотипа в знаках: ширина — как у логотипа MOS на
-// экране входа в окне шириной width (знак — cw×ch пикселей), высота — по
-// пропорциям; выше maxRows — меньше. ok — картинка возможна.
+const (
+	logoMaxW = 80    // самый широкий логотип в знаках
+	logoWide = 34.75 // и в высотах знака
+)
+
+// logoBox — место логотипа в знаках в окне шириной width (по 2 знака
+// с боков; знак — cw×ch пикселей), высота — по пропорциям; выше maxRows —
+// меньше. ok — картинка возможна.
 func logoBox(cw, ch, width, maxRows int) (cols, rows int, ok bool) {
 	if parseErr != nil || cw <= 0 || ch <= 0 {
 		return 0, 0, false
 	}
-	cols, _, ok = logo.Box(cw, ch, width-4, math.MaxInt) // как у greeter: по 2 знака с боков
-	if !ok {
+	cols = min(width-4, logoMaxW, int(math.Ceil(logoWide*float64(ch)/float64(cw))))
+	if cols < 20 {
 		return 0, 0, false
 	}
 	_, _, bw, bh := parsedLogo.size()

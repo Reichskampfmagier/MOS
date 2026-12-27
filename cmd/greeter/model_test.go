@@ -242,54 +242,6 @@ func deliver(t *testing.T, m model, cmd tea.Cmd) {
 	}
 }
 
-// Блик: кадры уходят в терминал, через shineDelay блик идёт shineFor и
-// кончается, кадры убираются.
-func TestShine(t *testing.T) {
-	m := newModel(&demo{}, sessionCmd)
-	m.width, m.height, m.cw, m.ch = 100, 30, 10, 20
-	spec, ok := m.logoSpec()
-	if !ok {
-		t.Fatal("no logo picture")
-	}
-	if m2, cmd := m.syncShine(spec.Key); cmd != nil || len(m2.shine) > 0 {
-		t.Fatal("shine before the background color is known")
-	}
-	m.bgKnown = true
-	if m2, cmd := m.syncShine(spec.Key); cmd != nil || len(m2.shine) > 0 {
-		t.Fatal("shine frames before the logo itself is on screen")
-	}
-	deliver(t, m, m.logo.Sync([]theme.PicSpec{spec}))
-	m, cmd := m.syncShine(spec.Key)
-	if len(m.shine) != shineFrames || !m.shineAt.IsZero() {
-		t.Fatalf("%d frames, started %v", len(m.shine), m.shineAt)
-	}
-	deliver(t, m, cmd)
-	m, _ = m.syncShine(spec.Key)
-	if !m.shineAt.IsZero() {
-		t.Fatalf("shine started at once: %v", m.shineAt)
-	}
-	if m.shineWait.IsZero() {
-		t.Fatal("frames delivered, but no delay countdown")
-	}
-	m.shineWait = time.Now().Add(-shineDelay) // время подождать прошло
-	m, _ = m.syncShine(spec.Key)
-	if m.shineAt.IsZero() {
-		t.Fatal("frames delivered, shine did not start")
-	}
-	m.now = m.shineAt.Add(shineFor / 2)
-	if f, ok := m.shineFrame(); !ok || f.Key != m.shine[len(m.shine)/2].Key {
-		t.Fatalf("middle frame: %q %v", f.Key, ok)
-	}
-	mm, cmd := m.Update(shineMsg(m.shineAt.Add(shineFor)))
-	m = mm.(model)
-	if !m.shineDone || cmd == nil {
-		t.Fatal("shine did not end")
-	}
-	if _, ok := m.shineFrame(); ok || !strings.Contains(m.render(), "\U0010EEEE") {
-		t.Fatal("after shine: still a frame, or the logo picture is gone")
-	}
-}
-
 // Экран появляется целиком, когда логотип у терминала; без картинки —
 // сразу, как известен размер.
 func TestReveal(t *testing.T) {

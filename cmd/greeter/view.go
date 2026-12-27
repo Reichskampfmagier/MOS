@@ -14,9 +14,8 @@ import (
 	"mos/internal/theme"
 )
 
-// Сверху — логотип MOS, как у установщика (internal/logo); когда экран
-// входа появился, по нему один раз пробегает блик. Под логотипом — поле
-// входа.
+// Сверху — логотип MOS, как у установщика (internal/logo). Под ним —
+// поле входа.
 //
 // Поле входа — как меню авторизации neugier-guard (GuardMenu.qml), только
 // в терминале: три строки в рамке по центру экрана.
@@ -220,8 +219,8 @@ func (m model) top(fw int, cw []int) string {
 	return b + line("┐")
 }
 
-// Над рамкой — логотип, как у установщика: под ним тусклая линия
-// второго акцента, потом рамка.
+// Над рамкой — логотип, как у установщика: под ним тусклая серая
+// линия, потом рамка.
 const (
 	boxH     = 3 // строк в рамке
 	belowLog = 5 // строк между логотипом и рамкой: пусто, линия, два пустых и запас
@@ -249,14 +248,11 @@ func (m model) render() string {
 	var lines []string
 	if gw, gh := m.logoRoom(); gh >= 1 {
 		lg := logo.Lines(m.logo, st, m.cw, m.ch, gw, gh)
-		if f, ok := m.shineFrame(); ok { // идёт блик: кадр вместо неподвижного
-			lg = logo.Placeholders(m.logo, f.Key, f.Cols, f.Rows)
-		}
 		width := 0
 		for _, l := range lg {
 			width = max(width, lipgloss.Width(l))
 		}
-		line := fg(st.Faint(st.Accent2)).Render(strings.Repeat("─", min(w-4, max(width+8, bw))))
+		line := fg(st.Faint(st.Gray[3])).Render(strings.Repeat("─", min(w-4, max(width+8, bw))))
 		lines = append(lg, "", line, "", "")
 	}
 	lines = append(lines, m.box(bw)...)

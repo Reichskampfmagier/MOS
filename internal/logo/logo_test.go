@@ -1,7 +1,6 @@
 package logo
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -25,54 +24,57 @@ func TestLogoChars(t *testing.T) {
 	}
 }
 
-// Логотип картинкой: влезает в отведённое место, буквы и тень на месте.
+// Логотип картинкой: влезает в отведённое место; высоко — серафим со
+// словом и глазом, низко — только слово, совсем низко — без картинки.
 func TestLogoImage(t *testing.T) {
 	st := theme.New()
-	for _, room := range [][2]int{{196, 40}, {76, 8}, {200, 3}} {
-		cols, rows, ok := Box(10, 20, room[0], room[1])
+	for _, c := range []struct {
+		w, h int
+		want string
+	}{{196, 40, "full"}, {76, 15, "full"}, {76, 8, "word"}, {200, 3, "word"}, {200, 2, ""}, {15, 40, "full"}, {5, 40, ""}} {
+		v, cols, rows, ok := pick(10, 20, c.w, c.h)
+		if ok != (c.want != "") || v.name != c.want {
+			t.Errorf("%dx%d: %q, want %q", c.w, c.h, v.name, c.want)
+			continue
+		}
+		if cols > c.w || rows > c.h {
+			t.Errorf("%dx%d: picture %dx%d does not fit", c.w, c.h, cols, rows)
+		}
 		if !ok {
-			t.Fatalf("%v: no room for picture", room)
+			continue
 		}
-		if cols > room[0] || rows > room[1] {
-			t.Errorf("%v: picture %dx%d does not fit", room, cols, rows)
-		}
-	}
-	img := Draw(st, 600, 120)
-	ink, shadow := 0, 0
-	for i := 0; i < len(img.Pix); i += 4 {
-		if img.Pix[i+3] == 255 { // на чёрном фоне подложка (Shade) — тёмная, буквы — яркие
-			if bright := max(img.Pix[i], img.Pix[i+1], img.Pix[i+2]); bright < 128 {
-				shadow++
-			} else {
-				ink++
+		img := newPainter(st, v, cols*10, rows*20).draw()
+		ink, eye := 0, 0
+		for i := 0; i < len(img.Pix); i += 4 {
+			if img.Pix[i+3] == 255 {
+				if img.Pix[i] == img.Pix[i+1] {
+					ink++
+				} else {
+					eye++
+				}
 			}
 		}
-	}
-	if ink < 1000 || shadow < 100 {
-		t.Errorf("logo: %d ink pixels, %d shadow pixels", ink, shadow)
+		if ink < 1000 || (eye > 0) != (v.name == "full") {
+			t.Errorf("%dx%d: %d ink pixels, %d eye pixels", c.w, c.h, ink, eye)
+		}
 	}
 }
 
-// Кадр блика меняет только то, чего касается полоса: первый кадр (полоса
-// ещё левее букв) — пиксель в пиксель как неподвижный логотип, иначе в
-// начале блика логотип мерцает.
-func TestShineFrameKeepsTheRest(t *testing.T) {
+// Полосы чёткие: в слове ряд пикселей — либо весь прорезь, либо полоса.
+func TestLogoStripes(t *testing.T) {
 	st := theme.New()
-	w, h := 900, 110
-	p := newPainter(st, w, h)
-	base := Draw(st, w, h)
-	if f := p.shineFrame(base, 0); !bytes.Equal(f.Pix, base.Pix) {
-		t.Fatal("first shine frame differs from the static logo")
+	p := newPainter(st, word, 67*4, 20*4)
+	for y := range p.h {
+		if got, want := p.ink.AlphaAt(20, y).A > 0, y%12 < 8; got != want && (y < 24 || y >= 60) {
+			t.Errorf("row %d: ink %v, want %v", y, got, want)
+		}
 	}
-	mid := p.shineFrame(base, 0.5)
-	if bytes.Equal(mid.Pix, base.Pix) {
-		t.Fatal("middle shine frame shows no shine")
-	}
-	for px := 0; px < 40; px++ { // левый край — далеко от полосы
-		for py := range h {
-			if mid.NRGBAAt(px, py) != base.NRGBAAt(px, py) {
-				t.Fatalf("pixel %d,%d far from the shine changed", px, py)
-			}
+}
+
+func TestParsePath(t *testing.T) {
+	for _, d := range []string{"m0 0L1 1Z", "M0 0Q1 1 2 2Z", "M0Z"} {
+		if _, err := parsePath(d); err == nil {
+			t.Errorf("%q accepted", d)
 		}
 	}
 }

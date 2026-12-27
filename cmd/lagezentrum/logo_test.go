@@ -3,8 +3,6 @@ package main
 import (
 	"image/color"
 	"testing"
-
-	"mos/internal/logo"
 )
 
 // logo.svg разбирается целиком: три контура, прорези маски.
@@ -20,10 +18,9 @@ func TestLogoParse(t *testing.T) {
 	}
 }
 
-// Логотип — той же ширины, что логотип MOS на экране входа; не влезает
-// по высоте — меньше. Картинка — с буквами и с прорезями.
+// Логотип — своей ширины; не влезает по высоте — меньше. Картинка — с буквами и с прорезями.
 func TestLogoBox(t *testing.T) {
-	want, _, _ := logo.Box(10, 20, 196, 1<<30)
+	const want = 70
 	cols, rows, ok := logoBox(10, 20, 200, 50)
 	if !ok || cols != want {
 		t.Fatalf("ширина %d, want %d", cols, want)

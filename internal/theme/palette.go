@@ -69,19 +69,6 @@ const (
 	// MeterOffAmount — яркость пустой части шкалы (MeterOff): доля самого
 	// яркого серого на фоне терминала.
 	MeterOffAmount = 0.10
-
-	// LogoGridAmount — сетка клеток на буквах логотипа (установщик): доля
-	// фона, подмешанная к цвету букв.
-	LogoGridAmount = 0.3
-
-	// Блик на логотипе (экран входа), как в аниме: почти белая полоса
-	// (LogoShine) с чёткими краями и тонкая черта за ней. В полосе буквы
-	// подмешивают цвет блика (LogoShineAmount), сетка клеток — сильнее,
-	// почти белая, как грани стекла (LogoShineGridAmount), подложка —
-	// тоже вспыхивает (LogoShineShadowAmount).
-	LogoShineAmount       = 0.82
-	LogoShineGridAmount   = 1.0
-	LogoShineShadowAmount = 0.75
 )
 
 // Palette — цвета для конкретного фона терминала.
@@ -140,12 +127,8 @@ type Palette struct {
 	// установщике. Темнее и насыщеннее Busy. Оттенок пробный.
 	BusyDeep color.Color
 
-	// LogoTop — верх логотипа MOS (установщик): буквы — перелив сверху
-	// вниз от LogoTop ко второму акценту (Accent2). Оттенок пробный.
-	LogoTop color.Color
-
-	// LogoShine — цвет блика на логотипе (экран входа): белый.
-	LogoShine color.Color
+	// LogoEye — глаз на логотипе MOS: точный цвет макета, а не Active.
+	LogoEye color.Color
 
 	// Crosshair — прицел карты (курсор, от которого ставятся точки):
 	// красный, как в макете. Это не состояние, а содержимое карты.
@@ -258,10 +241,9 @@ func newPalette(bg color.Color, tune func(*Palette)) Palette {
 	p.SelFg = c("#000000")       // инверсия: чёрный текст
 	p.ListSelBg = c("#2A2A2A")   // подложка выделения (пробный)
 	p.Crosshair = c("#F04D4D")   // красный из макета карты
-	p.LogoTop = c("#A85CFF")     // фиолетовый (пробный)
-	p.LogoShine = c("#FFFFFF")   // блик — белый
-	p.BusyDeep = c("#6528D8")    // тёмный насыщенный фиолетовый (пробный)
-	p.MapInk = p.Gray[2]         // приглушённые тайлы (пробный)
+	p.LogoEye = c("#5FE08C")
+	p.BusyDeep = c("#6528D8") // тёмный насыщенный фиолетовый (пробный)
+	p.MapInk = p.Gray[2]      // приглушённые тайлы (пробный)
 	p.Title, p.Bright, p.Inverse, p.Rule, p.Action = p.Gray[3], p.Gray[3], p.Gray[3], p.Line, p.Gray[1]
 	if tune != nil {
 		tune(&p)

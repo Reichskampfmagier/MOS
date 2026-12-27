@@ -146,7 +146,7 @@ func (m model) render() string {
 		for _, l := range logo {
 			width = max(width, lipgloss.Width(l))
 		}
-		line := lipgloss.NewStyle().Foreground(st.Faint(st.Accent2)).
+		line := lipgloss.NewStyle().Foreground(st.Faint(st.Gray[3])).
 			Render(strings.Repeat("─", min(w-4, max(width+8, lipgloss.Width(panel)))))
 		lines = append([]string{st.Header.Render("welcome to"), ""}, logo...)
 		lines = append(lines, "", line, "", "")
