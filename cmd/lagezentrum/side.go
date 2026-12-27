@@ -272,8 +272,7 @@ func (t *table) sideRows(write bool) []sideRow {
 			plus(sideOptions, name, 2, 7)
 		}
 	}
-	if section(sideColumns, fmt.Sprintf("%d / %d", len(t.fields)+1, len(fields)+1)) {
-		column(database.FileName, true, v.NameWidth)
+	if section(sideColumns, fmt.Sprintf("%d / %d", len(t.fields), len(fields))) {
 		for _, f := range fields {
 			column(f.Name, !f.Hidden, f.Width)
 		}
@@ -613,7 +612,7 @@ func (m model) sideTotal(t *table, r sideRow) (model, tea.Cmd) {
 // видимых.
 func (m model) sideFree(t *table, r sideRow) (model, tea.Cmd) {
 	now := t.db.Views[t.view].Free
-	free := []database.Free{{}, {Last: true}, {Field: database.FileName}}
+	free := []database.Free{{}, {Last: true}}
 	for _, f := range t.fields {
 		free = append(free, database.Free{Field: f.Name})
 	}
@@ -679,8 +678,8 @@ func (r sideRow) moves() bool {
 	switch r.kind {
 	case rowLevel, rowRule, rowGroup:
 		return true
-	case rowColumn: // имя всегда первое
-		return r.dot == theme.Active && r.name != database.FileName
+	case rowColumn:
+		return r.dot == theme.Active
 	}
 	return false
 }
@@ -1133,8 +1132,7 @@ func (m model) sideAdd(t *table, r sideRow) (model, tea.Cmd) {
 			return m, tea.Batch(cmd, saved), true
 		}
 	case sideSort:
-		fields := append([]database.Field{{Name: database.FileName}}, t.menuFields()...)
-		for _, f := range fields {
+		for _, f := range t.menuFields() {
 			if !slices.ContainsFunc(t.db.Views[t.view].Sort, func(l database.Level) bool { return l.Field == f.Name }) {
 				in.list = append(in.list, sideItem{name: f.Name, label: fieldTitle(f.Name)})
 			}

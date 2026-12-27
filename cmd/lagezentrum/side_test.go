@@ -148,7 +148,7 @@ func TestSideViews(t *testing.T) {
 	m = tkeys(t, m, "esc")
 	m = tkeys(t, row(t, m, "columns"), "enter")
 	m = tkeys(t, row(t, m, "c:автор"), "enter")
-	if shownFields(m) != "оценка куплено прочитано статус жанр folder" {
+	if shownFields(m) != "name оценка куплено прочитано статус жанр folder" {
 		t.Fatal(shownFields(m))
 	}
 	saved := loadTree(m.base).tables["Полка.database"]
@@ -161,12 +161,12 @@ func TestSideViews(t *testing.T) {
 		t.Fatal("вид не вспомнился")
 	}
 	m = tkeys(t, row(t, m, "v:all"), "enter")
-	if !strings.HasPrefix(shownFields(m), "автор") {
+	if !strings.HasPrefix(shownFields(m), "name автор") {
 		t.Fatal(shownFields(m))
 	}
 	// Отмена правки другого вида показывает его.
 	m = tkeys(t, m, "ctrl+z")
-	if m.shownTable().name != "хочу" || !strings.HasPrefix(shownFields(m), "автор") {
+	if m.shownTable().name != "хочу" || !strings.HasPrefix(shownFields(m), "name автор") {
 		t.Fatal(m.shownTable().name, shownFields(m), m.err)
 	}
 	m = tkeys(t, row(t, m, "v:хочу"), "ctrl+n ctrl+backspace 'потом enter alt+up")
@@ -242,7 +242,7 @@ func TestSideColumns(t *testing.T) {
 		t.Fatalf("вид не угадан:\n%s", menuText(m))
 	}
 	m = tkeys(t, m, "enter")
-	if m.shownTable().side.cur != "c:год" || shownFields(m) != "автор оценка куплено прочитано статус жанр folder год" || val(t, m, "Арк", "год") != "1990" {
+	if m.shownTable().side.cur != "c:год" || shownFields(m) != "name автор оценка куплено прочитано статус жанр folder год" || val(t, m, "Арк", "год") != "1990" {
 		t.Fatal(shownFields(m), m.err)
 	}
 	m = tkeys(t, m, "ctrl+a 'автор enter")
@@ -250,7 +250,7 @@ func TestSideColumns(t *testing.T) {
 		t.Fatal("столбец дважды")
 	}
 	m = tkeys(t, m, "esc alt+up alt+up")
-	if shownFields(m) != "автор оценка куплено прочитано статус год жанр folder" {
+	if shownFields(m) != "name автор оценка куплено прочитано статус год жанр folder" {
 		t.Fatal(shownFields(m))
 	}
 	// Вид, ширина, варианты.
@@ -277,7 +277,7 @@ func TestSideColumns(t *testing.T) {
 			t.Fatal(c.Options)
 		}
 	}
-	// Имя и сведения о файле не меняются.
+	// Имя и сведения о файле не меняются, имя и не прячется.
 	n := len(m.shownTable().log.undo)
 	for _, k := range []string{"c:file.name", "c:file.folder"} {
 		m = tkeys(t, row(t, m, k), "ctrl+n x")
@@ -285,9 +285,9 @@ func TestSideColumns(t *testing.T) {
 			t.Fatal(k)
 		}
 	}
-	m = tkeys(t, row(t, m, "c:file.name"), "enter alt+down")
+	m = tkeys(t, row(t, m, "c:file.name"), "enter alt+up")
 	if len(m.shownTable().log.undo) != n {
-		t.Fatal("имя подвинулось")
+		t.Fatal("имя спряталось или ушло за край")
 	}
 	// Всё назад — тот же файл.
 	for range n {
@@ -338,9 +338,9 @@ func TestSideOrder(t *testing.T) {
 		t.Fatal("спрятанный столбец подвинулся")
 	}
 	m = tkeys(t, row(t, m, "c:куплено"), "alt+up") // мимо спрятанной «оценки» — за один раз
-	is(shownFields(m), "куплено автор прочитано статус folder")
+	is(shownFields(m), "name куплено автор прочитано статус folder")
 	m = tkeys(t, row(t, m, "c:оценка"), "enter")
-	is(shownFields(m), "куплено автор оценка прочитано статус folder")
+	is(shownFields(m), "name куплено автор оценка прочитано статус folder")
 
 	for _, f := range []string{"Книги/Б", "Архив/Статьи"} {
 		if err := os.MkdirAll(filepath.Join(m.base, f), 0o700); err != nil {
@@ -361,14 +361,14 @@ func TestSideColumnPlace(t *testing.T) {
 	for _, c := range []string{"c:file.changed", "c:file.created", "c:автор", "c:file.changed"} {
 		m = tkeys(t, row(t, m, c), "enter")
 	}
-	if got := shownFields(m); got != "оценка куплено прочитано статус жанр folder created" {
+	if got := shownFields(m); got != "name оценка куплено прочитано статус жанр folder created" {
 		t.Fatal(got)
 	}
 	m = tkeys(t, row(t, m, "+columns"), "enter 'год enter enter")
 	m = tkeys(t, row(t, m, "c:file.changed"), "enter alt+up")
 	m = tkeys(t, row(t, m, "c:автор"), "enter")
 	m = tkeys(t, row(t, m, "c:file.changed"), "enter enter")
-	if got := shownFields(m); got != "автор оценка куплено прочитано статус жанр changed folder created год" {
+	if got := shownFields(m); got != "name автор оценка куплено прочитано статус жанр changed folder created год" {
 		t.Fatal(got)
 	}
 }

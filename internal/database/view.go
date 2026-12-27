@@ -29,7 +29,8 @@ type Free struct {
 }
 
 // Field — столбец в виде: имя столбца базы либо сведения о файле (FileFolder,
-// FileCreated, FileChanged). Имя строки — всегда первое, здесь его нет.
+// FileCreated, FileChanged). Имени строки (FileName) здесь нет, пока оно первое:
+// подвинули — его место записано, а ширина всё равно в NameWidth.
 type Field struct {
 	Name   string `json:"name"`
 	Hidden bool   `json:"hidden,omitempty"`
@@ -81,7 +82,7 @@ func (db Database) checkViews() error {
 		}
 		seen := map[string]bool{}
 		for _, f := range v.Fields {
-			if db.column(f.Name) < 0 && !slices.Contains(fileFields, f.Name) || seen[f.Name] || f.Width < 0 {
+			if !db.known(f.Name) || f.Name == FileName && f.Hidden || seen[f.Name] || f.Width < 0 {
 				return fmt.Errorf("view %q: bad column %q", v.Name, f.Name)
 			}
 			seen[f.Name] = true
@@ -113,10 +114,16 @@ func (db Database) known(field string) bool {
 	return field == FileName || slices.Contains(fileFields, field) || db.column(field) >= 0
 }
 
-// Fields — все столбцы вида i по порядку, и спрятанные: те, о которых вид ещё
-// не знает, — в конце.
+// Fields — все столбцы вида i по порядку, вместе с именем строки и спрятанными:
+// те, о которых вид ещё не знает, — в конце.
 func (db Database) Fields(i int) []Field {
-	out := slices.Clone(db.Views[i].Fields)
+	v := db.Views[i]
+	out := slices.Clone(v.Fields)
+	name := slices.IndexFunc(out, isName)
+	if name < 0 {
+		name, out = 0, slices.Insert(out, 0, Field{Name: FileName})
+	}
+	out[name].Width = v.NameWidth
 	add := func(name string) {
 		if !slices.ContainsFunc(out, func(f Field) bool { return f.Name == name }) {
 			out = append(out, Field{Name: name, Hidden: true})
@@ -130,6 +137,8 @@ func (db Database) Fields(i int) []Field {
 	}
 	return out
 }
+
+func isName(f Field) bool { return f.Name == FileName }
 
 // ViewAt — номер вида name; его уже нет — первый.
 func (db Database) ViewAt(name string) int { return max(db.view(name), 0) }
@@ -174,8 +183,12 @@ func (db *Database) setField(i int, field string, change func(*Field)) error {
 }
 
 // ShowField — показать столбец в виде i или спрятать. Показанный впервые —
-// последний, а тот, что уже был виден, — на своём прежнем месте.
+// последний, а тот, что уже был виден, — на своём прежнем месте. Имя строки не
+// прячется: без него её не открыть.
 func (db *Database) ShowField(i int, field string, show bool) error {
+	if field == FileName {
+		return errors.New("name is always shown")
+	}
 	return db.setField(i, field, func(f *Field) { f.Hidden = !show })
 }
 
@@ -203,9 +216,19 @@ func (db *Database) MoveField(i int, field string, d int) error {
 	if err := move(list, func(f Field) bool { return f.Name == field }, shown[to]-shown[at]); err != nil {
 		return err
 	}
-	known := len(db.Views[i].Fields) // остальные — в конце и спрятаны
+	known := db.Views[i].Fields // остальные — в конце и спрятаны
+	n := len(known)
+	if !slices.ContainsFunc(known, isName) {
+		n++
+	}
+	list = list[:n]
+	if list[0].Name == FileName { // первое — как у вида, где его не двигали
+		list = list[1:]
+	} else {
+		list[slices.IndexFunc(list, isName)].Width = 0 // она в NameWidth
+	}
 	db.Views = slices.Clone(db.Views)
-	db.Views[i].Fields = list[:known]
+	db.Views[i].Fields = list
 	return nil
 }
 

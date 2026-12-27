@@ -42,7 +42,7 @@ func TestTablePull(t *testing.T) {
 			t.Fatalf("%s\nнужно\n%s", got, want)
 		}
 	}
-	const was = "автор оценка куплено прочитано статус жанр folder"
+	const was = "name автор оценка куплено прочитано статус жанр folder"
 	// Щелчок ничего не пишет.
 	m = pullMouse(t, m, "press", headX(t, m, "оценка"))
 	m = pullMouse(t, m, "release", headX(t, m, "оценка"))
@@ -59,44 +59,48 @@ func TestTablePull(t *testing.T) {
 			t.Fatal("столбцы скачут под неподвижной мышью")
 		}
 	}
-	order("оценка куплено прочитано автор статус жанр folder")
+	order("name оценка куплено прочитано автор статус жанр folder")
 	if s := menuText(m); strings.Index(s, "● прочитано") > strings.Index(s, "● автор") {
 		t.Fatal(s)
 	}
-	if tb := m.shownTable(); tb.fields[tb.col-1].Name != "оценка" || get(t, m.base, "Полка.database") != shelfText {
+	if tb := m.shownTable(); tb.fields[tb.col].Name != "оценка" || get(t, m.base, "Полка.database") != shelfText {
 		t.Fatal("курсор ушёл или записано раньше времени")
 	}
 	// Файл перечитали посреди движения — столбец там же.
 	put(t, m.base, "Полка.database", shelfText+"\n")
 	m = drive(t, m, tableChangedMsg{base: m.base})
-	order("оценка куплено прочитано автор статус жанр folder")
+	order("name оценка куплено прочитано автор статус жанр folder")
 	m = pullMouse(t, m, "release", headX(t, m, "автор"))
-	order("оценка куплено прочитано автор статус жанр folder")
+	order("name оценка куплено прочитано автор статус жанр folder")
 	if f := disk(t, m).Views[0].Fields; f[3].Name != "автор" {
 		t.Fatal(f)
 	}
 	m = tkeys(t, m, "ctrl+z")
 	order(was)
 
-	// Обратно налево, до самого имени: оно первое.
+	// Обратно налево, до самого края: имя — такой же столбец.
 	m = pullMouse(t, m, "press", headX(t, m, "жанр"))
 	m = pullMouse(t, m, "move", m.layout().editX+1)
-	order("жанр автор оценка куплено прочитано статус folder")
+	order("жанр name автор оценка куплено прочитано статус folder")
 	m = tkeys(t, m, "esc")
 	order(was)
 	m = pullMouse(t, m, "release", m.layout().editX+1)
 	order(was)
-	m = pullMouse(t, m, "press", m.layout().editX+2)
-	if m.shownTable().pull != nil {
-		t.Fatal("имя сдвинулось")
+	m = pullMouse(t, m, "press", headX(t, m, "file.name"))
+	m = pullMouse(t, m, "move", headX(t, m, "автор"))
+	m = pullMouse(t, m, "release", headX(t, m, "file.name"))
+	order("автор name оценка куплено прочитано статус жанр folder")
+	if f := disk(t, m).Views[0].Fields; f[1].Name != "file.name" {
+		t.Fatal(f)
 	}
-	m = pullMouse(t, m, "release", m.layout().editX+2)
+	m = tkeys(t, m, "ctrl+z")
+	order(was)
 
 	// Кнопку отпустили за окном: следующее движение — уже без неё.
 	m = pullMouse(t, m, "press", headX(t, m, "автор"))
 	m = pullMouse(t, m, "move", headX(t, m, "оценка"))
 	m = drive(t, m, tea.MouseMotionMsg{X: 60, Y: 9})
-	order("оценка автор куплено прочитано статус жанр folder")
+	order("name оценка автор куплено прочитано статус жанр folder")
 	if m.shownTable().pull != nil {
 		t.Fatal("не отпущен")
 	}
@@ -120,14 +124,17 @@ func TestTablePullEdge(t *testing.T) {
 			t.Fatal("столбец ушёл за край\n" + s)
 		}
 	}
-	if got := shownFields(m); got != "оценка куплено прочитано статус жанр folder автор" {
+	if got := shownFields(m); got != "name оценка куплено прочитано статус жанр folder автор" {
 		t.Fatal(got)
 	}
 	for range 12 {
 		m = pullMouse(t, m, "move", l.editX+1)
 	}
-	if got := shownFields(m); got != "автор оценка куплено прочитано статус жанр folder" || m.shownTable().first != 0 {
+	if got := shownFields(m); got != "автор name оценка куплено прочитано статус жанр folder" || m.shownTable().first != 0 {
 		t.Fatal(got, m.shownTable().first)
+	}
+	for x := l.editX + 1; !strings.HasPrefix(shownFields(m), "name автор") && x < l.editX+l.editW; x++ {
+		m = pullMouse(t, m, "move", x)
 	}
 	m = pullMouse(t, m, "release", l.editX+1)
 	if get(t, m.base, "Полка.database") != shelfText {
@@ -191,7 +198,7 @@ func (p *pullMenu) line(want string) {
 func TestSidePull(t *testing.T) {
 	m := withMenu(t, 160, 40)
 	p := &pullMenu{t, tkeys(t, row(t, m, "columns"), "enter"), m.layout().sideX + 12}
-	const was = "автор оценка куплено прочитано статус жанр folder"
+	const was = "name автор оценка куплено прочитано статус жанр folder"
 	p.mouse("press", p.y("автор"))
 	p.line("")
 	p.mouse("move", p.y("прочитано"))
@@ -204,7 +211,7 @@ func TestSidePull(t *testing.T) {
 		}
 	}
 	p.mouse("release", p.y("прочитано"))
-	p.order("оценка куплено прочитано автор статус жанр folder")
+	p.order("name оценка куплено прочитано автор статус жанр folder")
 	if disk(t, p.m).Views[0].Fields[3].Name != "автор" || p.m.shownTable().side.cur != "c:автор" {
 		t.Fatal("не записано или курсор ушёл")
 	}
@@ -214,16 +221,16 @@ func TestSidePull(t *testing.T) {
 	p.mouse("move", p.y("статус"))
 	p.line("") // на своём месте
 	p.mouse("release", p.y("статус"))
-	p.order("оценка куплено прочитано автор статус жанр folder") // и это не щелчок
+	p.order("name оценка куплено прочитано автор статус жанр folder") // и это не щелчок
 	p.m = tkeys(t, p.m, "ctrl+z")
 	p.order(was)
 
-	// Ниже показанных — последний, выше — первый после имени, мимо меню — никуда.
+	// Ниже показанных — последний, выше — первый, мимо меню — никуда.
 	p.mouse("press", p.y("оценка"))
 	p.mouse("move", 38)
 	p.line("changed")
 	p.mouse("move", 1)
-	p.line("автор")
+	p.line("name")
 	x := p.x
 	p.x = 60
 	p.mouse("move", 5)
@@ -244,14 +251,14 @@ func TestSidePull(t *testing.T) {
 	p.mouse("move", p.y("статус")+1)
 	p.line("жанр")
 	p.mouse("release", p.y("статус")+1)
-	p.order("оценка куплено прочитано статус автор жанр folder")
+	p.order("name оценка куплено прочитано статус автор жанр folder")
 	p.m = tkeys(t, p.m, "ctrl+z")
 
 	// Щелчок — спрятать, у спрятанного — показать.
 	p.mouse("press", p.y("жанр"))
 	p.order(was)
 	p.mouse("release", p.y("жанр"))
-	p.order("автор оценка куплено прочитано статус folder")
+	p.order("name автор оценка куплено прочитано статус folder")
 	p.mouse("press", p.y("жанр"))
 	p.mouse("release", p.y("жанр"))
 	p.order(was)
@@ -269,7 +276,7 @@ func TestSidePullEdge(t *testing.T) {
 	}
 	p.line("changed")
 	p.mouse("release", h)
-	p.order("оценка куплено прочитано статус жанр folder автор")
+	p.order("name оценка куплено прочитано статус жанр folder автор")
 	if !strings.Contains(menuText(p.m), "● автор") {
 		t.Fatal(menuText(p.m))
 	}
@@ -281,7 +288,7 @@ func TestSidePullEdge(t *testing.T) {
 		t.Fatal(p.m.shownTable().side.top)
 	}
 	p.mouse("release", 1)
-	p.order("автор оценка куплено прочитано статус жанр folder")
+	p.order("автор name оценка куплено прочитано статус жанр folder")
 }
 
 // Линию тянут — ярче она вся, вместе со стыками с рамкой и линией под заголовком.

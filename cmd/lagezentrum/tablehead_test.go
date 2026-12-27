@@ -207,7 +207,8 @@ func TestTableHead(t *testing.T) {
 	// Щелчок по заголовку; потом нажали в меню — выделения нет, а столбец раскрыт.
 	m = pullMouse(t, pullMouse(t, m, "press", headX(t, m, "статус")), "release", headX(t, m, "статус"))
 	head("статус")
-	m = tkeys(t, m, "alt+right down")
+	m.focus = focusSide
+	m = tkeys(t, m, "down")
 	if tb := m.shownTable(); tb.picked || tb.head || !tb.side.open["c:статус"] || tb.side.cur != "k:статус" {
 		t.Fatal(tb.picked, tb.head, tb.side.cur)
 	}

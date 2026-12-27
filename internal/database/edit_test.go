@@ -101,18 +101,18 @@ func TestMenuEdits(t *testing.T) {
 		}
 	}
 	was := db.Clone()
-	want(fields(0), "автор оценка статус жанр (file.folder) (file.created) (file.changed)")
+	want(fields(0), "file.name автор оценка статус жанр (file.folder) (file.created) (file.changed)")
 	must(t, db.ShowField(0, FileFolder, true))
 	must(t, db.ShowField(0, "оценка", false))
 	must(t, db.MoveField(0, FileFolder, -2))
-	want(fields(0), "автор (оценка) file.folder статус жанр (file.created) (file.changed)")
+	want(fields(0), "file.name автор (оценка) file.folder статус жанр (file.created) (file.changed)")
 	must(t, db.MoveField(0, "автор", 100))
 	must(t, db.MoveField(0, "автор", -1))
-	want(fields(0), "(оценка) file.folder статус автор жанр (file.created) (file.changed)")
+	want(fields(0), "file.name (оценка) file.folder статус автор жанр (file.created) (file.changed)")
 	must(t, db.MoveField(0, FileFolder, 1)) // через спрятанный — за один раз
 	must(t, db.MoveField(0, "оценка", 2))   // а сам он стоит
 	must(t, db.MoveField(0, FileFolder, -1))
-	want(fields(0), "(оценка) file.folder статус автор жанр (file.created) (file.changed)")
+	want(fields(0), "file.name (оценка) file.folder статус автор жанр (file.created) (file.changed)")
 	must(t, db.SetWidth(0, FileChanged, 9)) // спрятанному — тоже
 	if db.MoveField(0, "нет", 1) == nil || db.ShowField(0, "нет", true) == nil {
 		t.Error("несуществующий столбец")
@@ -206,5 +206,32 @@ func TestRenameProp(t *testing.T) {
 				t.Error("на экране не то, что записано:", a, b)
 			}
 		}
+	}
+}
+
+// Имя строки двигают, как любой столбец: место — в виде, ширина — в nameWidth.
+// Вернули на первое — файл как был.
+func TestMoveName(t *testing.T) {
+	db, _ := books(t)
+	was, _ := db.Format()
+	must(t, db.SetWidth(0, FileName, 20))
+	wide, _ := db.Format()
+	must(t, db.MoveField(0, FileName, 2))
+	if f := db.Fields(0)[2]; f.Name != FileName || f.Width != 20 || db.Views[0].Fields[2].Width != 0 {
+		t.Fatal(db.Fields(0))
+	}
+	s, err := db.Format()
+	must(t, err)
+	again, err := Parse(s)
+	must(t, err)
+	if again.Fields(0)[2].Name != FileName {
+		t.Fatal(s)
+	}
+	if db.ShowField(0, FileName, false) == nil {
+		t.Fatal("имя спряталось")
+	}
+	must(t, db.MoveField(0, FileName, -2))
+	if s, _ := db.Format(); s != wide || s == was {
+		t.Fatal(s)
 	}
 }

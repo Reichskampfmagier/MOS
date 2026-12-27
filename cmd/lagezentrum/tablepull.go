@@ -10,7 +10,7 @@ import (
 
 // Столбец таблицы тянут за заголовок. Он сразу встаёт туда, где мышь, соседи
 // расступаются; тот же порядок виден в боковом меню. Отпустили — место
-// записывается в вид одним действием, Esc возвращает как было. Имя всегда первое.
+// записывается в вид одним действием, Esc возвращает как было.
 //
 // В боковом меню показанный столбец тянут за его строку, и выглядит это как в
 // дереве: место показывает линия, а переезжает столбец, когда отпустили. Щелчок по ней
@@ -26,20 +26,18 @@ type colPull struct {
 	x, y  int  // мышь
 }
 
-// pullAt — столбец, за заголовок которого взялась мышь; 0 — ни за какой. Как и
-// ширину, порядок меняют только в write.
-func (m model) pullAt(x, y int) int {
-	if col, ok := m.headAt(x, y); ok && m.write() {
-		return col
-	}
-	return 0
+// pullAt — столбец, за заголовок которого взялась мышь. Как и ширину, порядок
+// меняют только в write.
+func (m model) pullAt(x, y int) (int, bool) {
+	col, ok := m.headAt(x, y)
+	return col, ok && m.write()
 }
 
 // pullColumn — взялись за столбец col.
 func (t *table) pullColumn(col int) {
 	t.ask = ""
 	t.freeze()
-	t.pull = &colPull{field: t.fields[col-1].Name, from: col, at: col}
+	t.pull = &colPull{field: t.fields[col].Name, from: col, at: col}
 }
 
 // pullTo — мышь в столбце x окна: тянут туда. Сосед пропускает, когда после
@@ -49,13 +47,12 @@ func (m model) pullTo(t *table, x int) {
 	l, p := m.layout(), t.pull
 	x -= l.editX
 	wide := func(c int) int { return t.wide(l.editW)[c] }
-	name := t.spans(l.editW)[0].w + 1
-	start := name
-	for c := 1 + t.first; c < p.at; c++ {
+	start := 0
+	for c := t.first; c < p.at; c++ {
 		start += wide(c) + 3
 	}
 	w := wide(p.at) + 2
-	for p.at < len(t.fields) && x > start+w {
+	for p.at < len(t.fields)-1 && x > start+w {
 		next := wide(p.at+1) + 3
 		if x < start+next {
 			break
@@ -63,7 +60,7 @@ func (m model) pullTo(t *table, x int) {
 		t.shift(p.at, p.at+1)
 		start += next
 	}
-	for p.at > 1+t.first && x < start {
+	for p.at > t.first && x < start {
 		prev := start - wide(p.at-1) - 3
 		if x >= prev+w {
 			break
@@ -72,9 +69,9 @@ func (m model) pullTo(t *table, x int) {
 		start = prev
 	}
 	switch { // у края — туда, что спрятано прокруткой: по столбцу за движение
-	case x < name && p.at == 1+t.first && t.first > 0:
+	case x <= 1 && p.at == t.first && t.first > 0:
 		t.shift(p.at, p.at-1)
-	case x >= l.editW-1 && p.at < len(t.fields):
+	case x >= l.editW-1 && p.at < len(t.fields)-1:
 		t.shift(p.at, p.at+1)
 	}
 }
@@ -104,8 +101,8 @@ func (m model) sidePlace(t *table) (to, gap int, ok bool) {
 	}
 	at := t.side.top + max(min(p.y, l.h), 1) - 1
 	rows := t.sideRows(true)
-	for c := 1; c <= len(t.fields); c++ {
-		top := slices.IndexFunc(rows, func(r sideRow) bool { return r.key == "c:"+t.fields[c-1].Name })
+	for c := range t.fields {
+		top := slices.IndexFunc(rows, func(r sideRow) bool { return r.key == "c:"+t.fields[c].Name })
 		if top < 0 {
 			return 0, 0, false // раздел свёрнут
 		}
@@ -147,8 +144,8 @@ func (t *table) shift(from, to int) {
 	if from == to {
 		return
 	}
-	t.fields = placed(t.fields, from-1, to-1)
-	t.kinds = placed(t.kinds, from-1, to-1)
+	t.fields = placed(t.fields, from, to)
+	t.kinds = placed(t.kinds, from, to)
 	t.widths = placed(t.widths, from, to)
 	t.totals = placed(t.totals, from, to)
 	switch {
@@ -178,24 +175,24 @@ func (t *table) keepPull() {
 		return
 	}
 	i := t.column(p.field)
-	if i < 1 {
+	if i < 0 {
 		t.pull = nil
 		return
 	}
 	p.from = i
 	if p.moved && !p.side {
-		t.shift(i, min(p.at, len(t.fields)))
+		t.shift(i, min(p.at, len(t.fields)-1))
 	} else {
 		p.at = i
 	}
 }
 
-// pulled — столбец, который сдвигают; 0 — никакой.
+// pulled — столбец, который сдвигают; -1 — никакой.
 func (t *table) pulled() int {
 	if t.pull != nil && t.pull.moved && !t.pull.side {
 		return t.pull.at
 	}
-	return 0
+	return -1
 }
 
 // stopPull — столбец отпустили без записи: всё как было.

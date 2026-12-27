@@ -141,7 +141,7 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		t.drag, t.dragW, t.was, t.widths[col] = col+1, w, w, w
 		return m, nil
 	}
-	if col := m.pullAt(ms.X, ms.Y); col > 0 { // tablepull.go
+	if col, ok := m.pullAt(ms.X, ms.Y); ok { // tablepull.go
 		m.shownTable().pullColumn(col)
 		return m, nil
 	}
@@ -301,6 +301,14 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if t := m.shownTable(); t != nil && t.grab && t.field == nil {
+		if t.grab = ms.Button == tea.MouseLeft; t.grab { // tablerun.go
+			if _, col, ok := m.tableAt(ms.X, max(min(ms.Y, tableHead+t.body(m.layout().h)), 1+tableHead)); ok && col >= 0 && col != t.col {
+				t.markTo(col)
+			}
+			return m, nil
+		}
+	}
 	if t := m.sideInput(); t != nil {
 		m.sideInputHover(t, ms)
 		return m, nil
@@ -389,6 +397,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if t := m.shownTable(); t != nil && t.pull != nil {
 		return m.pullUp(t) // tablepull.go
+	}
+	if t := m.shownTable(); t != nil {
+		t.grab = false
 	}
 	if m.tree.press != "" {
 		return m.treeDrop(ms.Mod.Contains(tea.ModAlt)) // tree.go; Alt — вложить слоем

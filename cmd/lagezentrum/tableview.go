@@ -23,9 +23,6 @@ const (
 	NameIconMin = 8
 )
 
-// nameTitle — заголовок столбца с именем.
-const nameTitle = "name"
-
 // fieldTitle — заголовок столбца: сведения о файле — своим словом.
 func fieldTitle(name string) string {
 	return safeName(strings.TrimPrefix(name, database.FilePrefix))
@@ -37,10 +34,10 @@ func checkGlyph(v string) string { return theme.Glyph(onOff(v == "true")) }
 // cell — текст ячейки; odd — значение не подходит виду столбца или не понято:
 // оно тусклое.
 func (t *table) cell(r database.Row, col int) (text string, odd bool) {
-	if col == 0 {
+	if col == t.nameAt() {
 		return safeName(r.Name), false
 	}
-	return t.show(r, t.fields[col-1].Name)
+	return t.show(r, t.fieldName(col))
 }
 
 // show — то же у столбца name: он бывает и спрятан.
@@ -122,7 +119,7 @@ func tableSep(st theme.Styles, dragged bool) lipgloss.Style {
 // lit — линию между столбцами a и b тянут или она у столбца, который двигают.
 func (t *table) lit(a, b int) bool {
 	p := t.pulled()
-	return t.drag-1 == a || p > 0 && (p == a || p == b)
+	return t.drag-1 == a || p >= 0 && (p == a || p == b)
 }
 
 // tableJoints — стыки линий между столбцами с линиями рамки: над
@@ -217,10 +214,7 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 			b.WriteString(tableSep(st, t.lit(spans[i-1].col, s.col)).Render("│"))
 			used++
 		}
-		title, unit := nameTitle, ""
-		if s.col > 0 {
-			title, unit = t.heading(t.fieldName(s.col)), safeName(t.db.UnitOf(t.fieldName(s.col)))
-		}
+		title, unit := t.heading(t.fieldName(s.col)), safeName(t.db.UnitOf(t.fieldName(s.col)))
 		on := m.focus == focusEditor && t.picked && t.head && s.col == t.col
 		arrow := ""
 		for _, l := range t.db.Views[t.view].Sort {
@@ -235,7 +229,7 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		if on {
 			head = st.List.Cursor
 		}
-		if s.col > 0 && s.col == t.pulled() { // его двигают
+		if s.col == t.pulled() { // его двигают
 			head = st.Selected.Background(st.MarkBg[theme.Inactive])
 		}
 		name := func(cell string) string { // единица — тусклее имени
@@ -261,12 +255,11 @@ func (m model) tableHeader(st theme.Styles, t *table, spans []tableSpan, w int) 
 		used += s.w
 	}
 	line := b.String() + strings.Repeat(" ", max(w-used, 0))
-	if last := spans[len(spans)-1]; last.col < len(t.fields) || last.w < wide[last.col]+2 && last.col > 0 {
+	if last := spans[len(spans)-1]; last.col < len(t.fields)-1 || last.w < wide[last.col]+2 && last.col > 0 {
 		line = ansi.Truncate(line, w-1, "") + st.Dim.Render("›")
 	}
 	if t.first > 0 {
-		x := spans[0].w - 1
-		line = ansi.Truncate(line, x, "") + st.Dim.Render("‹") + ansi.TruncateLeft(line, x+1, "")
+		line = st.Dim.Render("‹") + ansi.TruncateLeft(line, 1, "")
 	}
 	return line
 }
@@ -276,7 +269,7 @@ func (t *table) place(s string, at tableSpan) string {
 	room := max(at.w-2, 0)
 	s = ansi.Truncate(s, room, "…")
 	gap := strings.Repeat(" ", room-ansi.StringWidth(s))
-	if at.col > 0 && t.kinds[at.col-1] == database.Number {
+	if t.kinds[at.col] == database.Number {
 		s = gap + s
 	} else {
 		s += gap
@@ -304,10 +297,14 @@ func (m model) tableLine(st theme.Styles, t *table, spans []tableSpan, w, i int,
 		under = false
 	}
 	for j, s := range spans {
+		named := s.col == t.nameAt()
 		if j > 0 {
 			sep := tableSep(st, t.lit(spans[j-1].col, s.col))
 			if cursor {
 				sep = sep.Background(st.Tint[theme.Inactive])
+			}
+			if cursor && t.marked(s.col) && t.marked(spans[j-1].col) {
+				sep = sep.Background(st.MarkBg[theme.Inactive])
 			}
 			b.WriteString(lined(sep).Render("│"))
 			used++
@@ -315,27 +312,30 @@ func (m model) tableLine(st theme.Styles, t *table, spans []tableSpan, w, i int,
 		text, odd := "", false
 		if !last {
 			text, odd = t.cell(r, s.col)
-		} else if s.col == 0 && !t.adding() {
+		} else if j == 0 && !t.adding() {
 			text, odd = "+ add", true
 		}
 		style := st.Row
 		switch {
 		case odd:
 			style = st.Dim
-		case s.col == 0 && r.File != "":
+		case named && r.File != "":
 			style = st.List.File
 		}
 		if cursor {
 			style = style.Background(st.Tint[theme.Inactive])
+			if t.marked(s.col) {
+				style = style.Background(st.MarkBg[theme.Inactive])
+			}
 			if s.col == t.col && m.focus == focusEditor {
 				style = st.List.Cursor
 			}
 		}
-		if s.col == 0 && !last && s.w >= NameIconMin {
-			b.WriteString(m.nameIcon(st, r, style, cursor && t.col == 0 && m.focus == focusEditor))
+		if named && !last && s.w >= NameIconMin {
+			b.WriteString(m.nameIcon(st, r, style, cursor && s.col == t.col && m.focus == focusEditor))
 			at := s
 			at.w -= nameIconW + 1
-			name := t.place(text, tableSpan{0, 0, at.w + 1})
+			name := t.place(text, tableSpan{s.col, 0, at.w + 1})
 			b.WriteString(lined(style).Render(strings.TrimPrefix(name, " ")))
 			used += s.w
 			continue

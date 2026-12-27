@@ -224,7 +224,7 @@ func TestTableEditLocked(t *testing.T) {
 func TestTableTab(t *testing.T) {
 	m := shelf(t, 130, 14)
 	m = tkeys(t, m, "ctrl+a 'Дом tab 'Маркс tab '10 tab")
-	if tb := m.shownTable(); tb.field != nil || tb.fields[tb.col-1].Name != "куплено" {
+	if tb := m.shownTable(); tb.field != nil || tb.fields[tb.col].Name != "куплено" {
 		t.Fatal("tab не остановился на галочке")
 	}
 	if val(t, m, "Дом", "автор") != "Маркс" || val(t, m, "Дом", "оценка") != "10" {

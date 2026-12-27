@@ -166,7 +166,7 @@ func (m model) syncCard(t *table, l layout) (model, tea.Cmd) {
 	c.lines = m.cardLines(t, r, l.sideW)
 	if at != c.at {
 		c.at = at
-		if t.col > 0 {
+		if !t.onName() {
 			c.cur = "p:" + at[1]
 			c.show(l.h)
 		}
@@ -653,7 +653,7 @@ func (m model) cardRows(st theme.Styles, t *table, l layout) []string {
 	if m.focus == focusSide && t.field == nil {
 		cur = c.cur
 	}
-	if t.col > 0 {
+	if !t.onName() {
 		mark = "p:" + t.fieldName(t.col)
 	}
 	var out []string

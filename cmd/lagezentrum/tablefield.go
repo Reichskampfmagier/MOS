@@ -101,7 +101,7 @@ func (t *table) closeCell() {
 	if f == nil {
 		return
 	}
-	t.field = nil
+	t.field, t.run = nil, nil
 	if f.key == "" {
 		t.picked = f.back != "" // до неё ничего не было выбрано — и теперь тоже
 		t.moveTo(max(t.rowAt(f.back), 0), t.col)
@@ -147,7 +147,7 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 	case "ctrl+shift+z":
 		m, cmd = m.tableDo(t, tableOp{again: true})
 	default:
-		if t.col == 0 || msg.Text == "" || msg.Text == ":" || msg.Text == " " || msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 || t.fixed(t.col) {
+		if t.onName() || msg.Text == "" || msg.Text == ":" || msg.Text == " " || msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 || t.fixed(t.col) {
 			return m, nil, false
 		}
 		m, cmd = m.editCell(t, msg.Text)
@@ -159,7 +159,7 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 func (m model) newRow(t *table) (model, tea.Cmd) {
 	cmd := m.openCell(t, &cellField{name: database.FileName, back: t.key})
 	t.ask = ""
-	t.pick(len(t.rows), 0)
+	t.pick(len(t.rows), t.nameAt())
 	return m, cmd
 }
 
@@ -174,9 +174,10 @@ func (m model) renameRow(t *table) (model, tea.Cmd) {
 	return m, cmd
 }
 
-// fixed — столбец говорит о файле: не правится.
+// fixed — столбец говорит о файле: не правится. Имя — правится.
 func (t *table) fixed(col int) bool {
-	return col > 0 && strings.HasPrefix(t.fields[col-1].Name, database.FilePrefix)
+	name := t.fieldName(col)
+	return name != database.FileName && strings.HasPrefix(name, database.FilePrefix)
 }
 
 // editCell — править значение под курсором. typed — с какой буквы начали: она
@@ -307,7 +308,7 @@ func (m model) saveName(t *table, name string) (model, tea.Cmd, bool) {
 	if f.key == "" {
 		t.closeCell()
 		id, view := database.NewID(), t.db.Views[t.view].Name
-		t.picked, t.key, t.col = true, "#"+id, 0
+		t.picked, t.key, t.col = true, "#"+id, t.nameAt()
 		t.keep = append(t.keep, t.key)
 		m, cmd := m.tableDo(t, tableOp{key: t.key, field: f.name, change: func(db *database.Database) error {
 			return db.InsertRecord(id, name, db.ViewAt(view))
@@ -366,6 +367,9 @@ func (m model) deleteRow(t *table) (model, tea.Cmd) {
 // cellKey — клавиша, пока в ячейке что-то вводится.
 func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	f := t.field
+	if t.run != nil && (k == "enter" || k == "tab") {
+		return m.runKey(t, k)
+	}
 	if f.date != nil {
 		if m, cmd, ok := m.dateKey(t, msg, k); ok { // datefield.go
 			return m, cmd
@@ -460,15 +464,15 @@ func (m model) tabCell(t *table, d int) (model, tea.Cmd) {
 		m, cmd := m.tabCard(t, f.name, d) // siderow.go
 		return m, tea.Batch(saved, cmd)
 	}
-	for c := t.col + d; c >= 0 && c <= len(t.fields); c += d {
-		if t.fixed(c) || c > 0 && t.rows[t.row].Locked[t.fields[c-1].Name] {
+	for c := t.col + d; c >= 0 && c < len(t.fields); c += d {
+		if t.fixed(c) || t.rows[t.row].Locked[t.fields[c].Name] {
 			continue
 		}
 		t.moveTo(t.row, c)
-		if c == 0 || t.kinds[c-1] == database.Check {
+		if t.kinds[c] == database.Check {
 			return m, saved
 		}
-		m, cmd := m.editCell(t, "")
+		m, cmd := m.enterCell(t)
 		return m, tea.Batch(saved, cmd)
 	}
 	return m, saved
@@ -529,14 +533,14 @@ func (m model) tablePaste(p tablePasteMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	c, i := t.column(p.name), t.rowAt(p.key)
-	if p.field || c < 1 || i < 0 || t.fixed(c) {
+	if p.field || c < 0 || p.name == database.FileName || i < 0 || t.fixed(c) {
 		return m, nil
 	}
 	if t.rows[i].Locked[p.name] {
 		m.err = errInTheNote.Error()
 		return m, nil
 	}
-	in, kind := []string{strings.ReplaceAll(text, "\n", " ")}, t.kinds[c-1]
+	in, kind := []string{strings.ReplaceAll(text, "\n", " ")}, t.kinds[c]
 	if kind == database.Multi {
 		in = strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '\n' })
 	}
@@ -554,10 +558,10 @@ func (t *table) copied() string {
 		return ""
 	}
 	r := t.rows[t.row]
-	if t.col == 0 {
+	if t.onName() {
 		return r.Name
 	}
-	return cellText(t.kinds[t.col-1], r.Values[t.fields[t.col-1].Name])
+	return cellText(t.kinds[t.col], r.Values[t.fieldName(t.col)])
 }
 
 // ——— Список под ячейкой ———

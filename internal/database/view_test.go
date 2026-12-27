@@ -134,10 +134,10 @@ func TestViews(t *testing.T) {
 		}
 		return s
 	}
-	if got := list(i); got != " автор год оценка- статус- жанр- file.folder- file.created- file.changed-" {
+	if got := list(i); got != " file.name автор год оценка- статус- жанр- file.folder- file.created- file.changed-" {
 		t.Fatal(got)
 	}
-	if got := list(0); got != " автор оценка статус жанр год- file.folder- file.created- file.changed-" {
+	if got := list(0); got != " file.name автор оценка статус жанр год- file.folder- file.created- file.changed-" {
 		t.Fatal(got)
 	}
 	db.Sources[0].Rules = []Rule{{Field: "статус", Op: Is, Value: "читаю"}}

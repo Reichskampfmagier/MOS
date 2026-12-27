@@ -99,7 +99,9 @@ func TestCardEmpty(t *testing.T) {
 	if m.shownTable().side.row {
 		t.Fatal("вернулся сам")
 	}
-	m = tkeys(t, m, "up alt+right ctrl+alt+left")
+	m = tkeys(t, m, "up")
+	m.focus = focusSide
+	m = tkeys(t, m, "ctrl+alt+left")
 	if tb := m.shownTable(); !tb.side.row || !tb.head || menuText(m) != "" {
 		t.Fatal("на заголовке экран row пуст", menuText(m))
 	}
@@ -389,7 +391,7 @@ func TestLastEdge(t *testing.T) {
 	l := m.layout()
 	x := l.editX + l.editW - 1
 	col, w, ok := m.tableEdge(x, tableHead-1)
-	if !ok || col != len(tb.fields) {
+	if !ok || col != len(tb.fields)-1 {
 		t.Fatal(col, w, ok)
 	}
 	if _, _, ok := m.tableEdge(x, tableHead+1); ok {
@@ -398,7 +400,7 @@ func TestLastEdge(t *testing.T) {
 	m = drive(t, m, tea.MouseClickMsg{X: x, Y: tableHead - 1, Button: tea.MouseLeft})
 	m = drive(t, m, tea.MouseMotionMsg{X: x - 1, Y: tableHead - 1, Button: tea.MouseLeft})
 	m = drive(t, m, tea.MouseReleaseMsg{X: x - 1, Y: tableHead - 1, Button: tea.MouseLeft})
-	if f := m.shownTable().db.Fields(0); f[col-1].Width != w-2 {
+	if f := m.shownTable().db.Fields(0); f[col].Width != w-2 {
 		t.Fatal(f, w)
 	}
 }
