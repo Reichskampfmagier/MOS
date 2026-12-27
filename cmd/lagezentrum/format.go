@@ -51,9 +51,9 @@ func (m model) formatKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	switch {
-	case !m.set.Write && k == "ctrl+b":
+	case !m.write() && k == "ctrl+b":
 		return m, nil, false // read: у Neovim это — страница вверх
-	case !m.set.Write || m.file == "" || m.ed == nil || m.nvimDown:
+	case !m.write() || m.file == "" || m.ed == nil || m.nvimDown:
 	case k == "ctrl+shift+b":
 		m.format = formatMenu{open: true}
 		m.help = false

@@ -29,13 +29,16 @@ local mode = 'read'
 local function named(buf)
 	return vim.api.nvim_buf_get_name(buf) ~= ''
 end
+-- writes — буфер можно править: файл из архива только читают.
+local function writes(buf)
+	return mode == 'write' and named(buf) and not lagezentrum_archived(vim.api.nvim_buf_get_name(buf))
+end
 local function apply(buf)
 	if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buftype == '' then
-		vim.bo[buf].modifiable = mode == 'write' and named(buf)
+		vim.bo[buf].modifiable = writes(buf)
 	end
 end
-function _G.lagezentrum_mode(m)
-	mode = m
+local function set(m)
 	-- write: выделенное мышью заменяется набранным (select), read:
 	-- обычное выделение, буквы — команды.
 	vim.o.selectmode = m == 'write' and 'mouse' or ''
@@ -48,12 +51,26 @@ function _G.lagezentrum_mode(m)
 	lagezentrum_format_mode(m == 'write') -- format.lua
 	lagezentrum_title_mode(m == 'write') -- title.lua
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do apply(b) end
-	if m == 'write' and named(0) then
+	if m == 'write' and writes(0) then
 		if vim.fn.mode() == 'n' then vim.cmd('startinsert') end
 	else
 		vim.cmd('stopinsert')
 	end
 end
+-- shown — какие настройки сейчас: у файла из архива — как в read, какой бы режим ни был.
+local shown
+local function refresh()
+	local m = (mode == 'write' and named(0) and not writes(0)) and 'read' or mode
+	if m ~= shown then
+		shown = m
+		set(m)
+	end
+end
+function _G.lagezentrum_mode(m)
+	mode, shown = m, nil
+	refresh()
+end
+vim.api.nvim_create_autocmd({'BufEnter', 'BufFilePost', 'BufReadPost'}, {callback = refresh})
 vim.api.nvim_create_autocmd({'BufNew', 'BufReadPost', 'BufEnter'}, {
 	callback = function(a) apply(a.buf) end,
 })
@@ -62,7 +79,7 @@ vim.api.nvim_create_autocmd({'BufNew', 'BufReadPost', 'BufEnter'}, {
 -- буфер ещё без файла, и ModeChanged ниже вставку не включает.
 vim.api.nvim_create_autocmd('BufEnter', {callback = function()
 	vim.schedule(function()
-		if mode == 'write' and named(0) and vim.fn.mode() == 'n' then
+		if writes(0) and vim.fn.mode() == 'n' then
 			vim.api.nvim_feedkeys('i', 'ni', false)
 		end
 	end)
@@ -73,13 +90,13 @@ end})
 -- startinsert: тот сработал бы только после следующей клавиши, и она
 -- пропала бы как команда обычного режима.
 vim.api.nvim_create_autocmd('ModeChanged', {pattern = '*:n', callback = function()
-	if mode ~= 'write' or not named(0) then return end
+	if not writes(0) then return end
 	local old = vim.v.event.old_mode or ''
 	vim.api.nvim_feedkeys(old:match('^[iR]') and 'gi' or 'i', 'ni', false)
 end})
 -- read: во вставку не входим.
 vim.api.nvim_create_autocmd('InsertEnter', {callback = function()
-	if mode == 'read' or not named(0) then vim.schedule(function() vim.cmd('stopinsert') end) end
+	if not writes(0) then vim.schedule(function() vim.cmd('stopinsert') end) end
 end})
 `
 
@@ -100,6 +117,10 @@ func (m model) setMode() {
 
 // toggleMode — Ctrl+I: другой режим; выбор запоминается.
 func (m model) toggleMode() (model, tea.Cmd) {
+	if m.archived() {
+		m.err = errReadOnly.Error()
+		return m, nil
+	}
 	m.set.Write = !m.set.Write
 	m.format.open = false
 	m.ed.save() // смена режима — автосохранение
@@ -121,7 +142,7 @@ func (m model) toggleMode() (model, tea.Cmd) {
 // Командная строка (Ctrl+O :) закрывается как обычно. ok — Esc разобран.
 func (m model) escKey() (model, bool) {
 	s := m.scr
-	if !m.set.Write || s == nil || s.mode != "insert" {
+	if !m.write() || s == nil || s.mode != "insert" {
 		return m, false
 	}
 	if _, ok := s.cmdActive(); ok {
@@ -142,5 +163,5 @@ func (m model) modeLabel() string {
 			return w
 		}
 	}
-	return modeName(m.set.Write)
+	return modeName(m.write())
 }

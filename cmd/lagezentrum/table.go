@@ -520,7 +520,7 @@ func (m model) enterCell(t *table) (model, tea.Cmd) {
 	if t.col > 0 {
 		return m.editCell(t, "")
 	}
-	if !m.set.Write {
+	if !m.write() {
 		return m, nil
 	}
 	return m.renameRow(t)
@@ -538,7 +538,7 @@ func (m model) openHere(t *table) (model, tea.Cmd) {
 // tableOpen — открыть заметку строки под курсором — в новой вкладке, чтобы
 // таблица осталась; уже открыта — перейти к ней. У записи — сначала создать её.
 func (m model) tableOpen(t *table) (model, tea.Cmd) {
-	if t.row < len(t.rows) && t.rows[t.row].File == "" && m.set.Write {
+	if t.row < len(t.rows) && t.rows[t.row].File == "" && m.write() {
 		return m.makeNote(t, t.rows[t.row].Key(), "", "") // tonote.go
 	}
 	if t.row >= len(t.rows) || t.rows[t.row].File == "" || t.rows[t.row].File == t.making || m.ed == nil || m.nvimDown {
@@ -568,7 +568,7 @@ func (m model) tableAt(x, y int) (row, col int, ok bool) {
 // plusAt — мышь над «+ add» под строками.
 func (m model) plusAt(x, y int) bool {
 	t, l := m.drawnTable(), m.layout()
-	return t != nil && t.plus && !t.adding() && !l.small && !l.inSide(x) && !m.menu && m.set.Write &&
+	return t != nil && t.plus && !t.adding() && !l.small && !l.inSide(x) && !m.menu && m.write() &&
 		y == 1+tableHead+len(t.rows)-t.top && y > tableHead && y <= tableHead+t.body(l.h) && x >= l.editX && x < l.editX+t.spans(l.editW)[0].w
 }
 
@@ -597,7 +597,7 @@ const (
 // тянет панель, — у него граница — последний знак заголовка.
 func (m model) tableEdge(x, y int) (col, w int, ok bool) {
 	t, l := m.drawnTable(), m.layout()
-	if t == nil || l.inSide(x) || l.small || m.menu || !m.set.Write || y < tableHead-1 || y > l.h || !t.foot && y >= 1+tableHead+max(t.lines()-t.top, 0) {
+	if t == nil || l.inSide(x) || l.small || m.menu || !m.write() || y < tableHead-1 || y > l.h || !t.foot && y >= 1+tableHead+max(t.lines()-t.top, 0) {
 		return 0, 0, false
 	}
 	for _, s := range t.spans(l.editW) {
@@ -706,13 +706,13 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 	case t != nil && t.err == "" && !t.picked:
 		h = []theme.KeyHint{{Key: "↑↓←→", Do: "select"}}
 		h = append(h, theme.KeyHint{Key: "ctrl+←→", Do: "view"})
-		if m.set.Write {
+		if m.write() {
 			h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "new"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
 		}
 		return h, false
 	case t != nil && t.err == "" && t.head:
 		return []theme.KeyHint{{Key: "←→", Do: "columns"}, {Key: "↓", Do: "rows"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
-	case !m.set.Write || t == nil || t.err != "":
+	case !m.write() || t == nil || t.err != "":
 		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 	}
 	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "edit"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+a", Do: "new"},

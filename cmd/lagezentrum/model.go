@@ -500,6 +500,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if t := m.shownTable(); m.focus == focusSide && t != nil {
 			return m.sideScreen(t, d < 0) // siderow.go
 		}
+		if m.focus == focusTree && m.layout().tree {
+			return m.showArchive(d > 0) // archiveview.go
+		}
 		if m.focus != focusEditor {
 			return m, nil
 		}
@@ -606,14 +609,18 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 		if h, ok := m.opsHints(); ok {
 			return h, true
 		}
+		if m.tree.arch() {
+			return append(h, archiveHints()...), false
+		}
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
 			theme.KeyHint{Key: "space", Do: "select"},
 			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "alt+enter", Do: "new tab"},
 			theme.KeyHint{Key: "ctrl+enter", Do: "side by side"}, theme.KeyHint{Key: "ctrl+a", Do: "new"},
 			theme.KeyHint{Key: "ctrl+n", Do: "rename"}, theme.KeyHint{Key: "x", Do: "delete"},
+			theme.KeyHint{Key: "ctrl+e", Do: "archive"},
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
-			theme.KeyHint{Key: "ctrl+s", Do: "sort"})
+			theme.KeyHint{Key: "ctrl+s", Do: "sort"}, theme.KeyHint{Key: "ctrl+alt+←→", Do: "see archive"})
 	}
 	if t := m.shownTable(); m.focus == focusSide && t != nil {
 		sh, own := m.sideHints(t) // side.go
@@ -638,15 +645,15 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if m.focus == focusEditor && m.graphOn() {
 		h = append(h, m.graphHints()...)
 	}
-	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
+	if m.focus == focusEditor && m.write() && m.file != "" && !m.inConflict() {
 		if isBericht(m.file) {
 			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"})
 		}
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"})
 	}
-	if m.table() == "" && !m.graphOn() {
-		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)})
+	if m.table() == "" && !m.graphOn() && !m.archived() {
+		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})
 	}
 	return h, false
 }
@@ -672,8 +679,8 @@ func (m model) hints() []theme.KeyHint {
 	if len(m.tabs) > 0 {
 		h = append(h, theme.KeyHint{Key: "ctrl+w", Do: "close"})
 	}
-	if m.table() != "" || m.graphOn() {
-		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)})
+	if (m.table() != "" || m.graphOn()) && !m.archived() {
+		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})
 	}
 	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
 }

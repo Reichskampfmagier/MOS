@@ -43,15 +43,15 @@ func (m model) textKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	cmdline := m.scr != nil && m.scr.cmdLineOn()
 	switch {
 	case k == "ctrl+v":
-		if m.set.Write || cmdline {
+		if m.write() || cmdline {
 			m.err = ""
 			m.ed.pasteClipboard()
 		}
 		return m, nil
-	case !cmdline && !m.set.Write && k == "ctrl+z":
+	case !cmdline && !m.write() && k == "ctrl+z":
 		m.ed.lua("lagezentrum_unborn()") // только создание файла (born.go)
 		return m, nil
-	case !cmdline && !m.set.Write && k != "ctrl+c" && k != "ctrl+a":
+	case !cmdline && !m.write() && k != "ctrl+c" && k != "ctrl+a":
 		return m, nil
 	}
 	return m.toNvim(msg)
@@ -74,7 +74,7 @@ func (m model) paste(text string) (model, tea.Cmd) {
 		return m, nil
 	}
 	if m.open && m.focus == focusEditor && !m.menu && !m.format.open && !m.inConflict() && m.ed != nil && !m.nvimDown &&
-		(cmdline || m.set.Write && m.file != "") {
+		(cmdline || m.write() && m.file != "") {
 		m.ed.paste(text)
 	}
 	return m, nil

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"maps"
@@ -82,9 +83,12 @@ type treeState struct {
 	cur   string             // путь под курсором; строки нет (ещё не прочитана) — курсор у ближайшего родителя
 	top   int                // первая видимая строка
 	rows  []treeRow
-	lays  []string  // видимые папки-спутники (layers.go): за ними тоже следить
-	click time.Time // последний клик: двойной клик (DoubleClick)
-	crow  string    // по какой строке
+	root  string      // корень вида: "" — файлы базы, ArchiveDir — архив (archiveview.go)
+	away  treePlace   // курсор другого вида
+	shelf archiveData // когда и откуда убраны файлы архива
+	lays  []string    // видимые папки-спутники (layers.go): за ними тоже следить
+	click time.Time   // последний клик: двойной клик (DoubleClick)
+	crow  string      // по какой строке
 
 	tables map[string]savedTable // какой вид у базы данных и что раскрыто в её меню (side.go)
 
@@ -95,9 +99,10 @@ type treeState struct {
 	// Операции (treeops.go).
 	create  bool     // меню создания (Ctrl+A) открыто
 	field   *field   // поле имени; nil — его нет
-	confirm string   // путь, у строки которого вопрос «delete?»
+	confirm string   // путь, у строки которого вопрос «delete?», «archive?»…
 	ask     string   // сам вопрос: «delete?», «delete 3?»
-	pend    []string // что удалит Enter
+	asked   treeAsk  // о чём он (archiveview.go)
+	pend    []string // к чему относится вопрос
 	cut     []string // вырезанные пути (Ctrl+X)
 
 	// Выделение (select.go).
@@ -211,8 +216,11 @@ func (m model) saveTree() tea.Cmd {
 		return nil
 	}
 	s := treeSaved{Cursor: m.tree.cur}
+	if m.tree.arch() { // запоминаются только файлы: с них дерево и начинает
+		s.Cursor = m.tree.away.cur
+	}
 	for p := range m.tree.open {
-		if !slices.Contains(m.graph.bent, p) { // graphtree.go
+		if !slices.Contains(m.graph.bent, p) && !inArchive(p) { // graphtree.go
 			s.Open = append(s.Open, p)
 		}
 	}
@@ -241,9 +249,10 @@ type treeSavedMsg struct{ err error }
 
 // treeReadMsg — папки прочитаны.
 type treeReadMsg struct {
-	base string
-	kids map[string][]entry
-	errs map[string]string
+	base  string
+	kids  map[string][]entry
+	errs  map[string]string
+	shelf archiveData // читали архив — и сведения о нём
 }
 
 // readTree — прочитать папки dirs базы (в фоне).
@@ -252,6 +261,12 @@ func readTree(base string, dirs ...string) tea.Cmd {
 		msg := treeReadMsg{base: base, kids: map[string][]entry{}, errs: map[string]string{}}
 		for _, d := range dirs {
 			list, err := readDir(filepath.Join(base, d))
+			if d == ArchiveDir {
+				if errors.Is(err, os.ErrNotExist) { // ещё ничего не убирали
+					list, err = []entry{}, nil
+				}
+				msg.shelf = loadArchive(base)
+			}
 			if err != nil {
 				msg.errs[d] = err.Error()
 				continue
@@ -332,11 +347,14 @@ func (m model) treeRead(msg treeReadMsg) model {
 	}
 	for d, err := range msg.errs {
 		delete(m.tree.kids, d)
-		if d == "" {
+		if d == "" || d == ArchiveDir {
 			m.tree.errs[d] = err
 		} else {
 			delete(m.tree.open, d)
 		}
+	}
+	if msg.shelf != nil {
+		m.tree.shelf = msg.shelf
 	}
 	m.tree.build()
 	// Изменение снаружи убрало строку курсора — курсор на её месте.
@@ -353,7 +371,7 @@ func (m model) treeRead(msg treeReadMsg) model {
 // watched — за какими папками следить: корень и раскрытые, которые видны
 // (их родители тоже раскрыты) и прочитаны.
 func (t *treeState) watched() []string {
-	dirs := []string{""}
+	dirs := []string{t.root}
 	for _, r := range t.rows {
 		if r.e.dir && t.open[r.path] && t.kids[r.path] != nil {
 			dirs = append(dirs, r.path)
@@ -415,7 +433,7 @@ func (t *treeState) build() {
 			}
 		}
 	}
-	walk("", 0)
+	walk(t.root, 0)
 	t.pruneMarks() // select.go
 }
 
@@ -709,9 +727,9 @@ func (m model) menuAt(w, h int, l layout) (x, y int) {
 func (m model) treeBody(st theme.Styles, l layout) []string {
 	t := &m.tree
 	switch {
-	case t.errs[""] != "":
-		return fitRows([]string{" " + st.Error.Render(ansi.Truncate(safeName(t.errs[""]), l.treeW-1, "…"))}, l.treeW, l.h)
-	case t.kids[""] == nil:
+	case t.errs[t.root] != "":
+		return fitRows([]string{" " + st.Error.Render(ansi.Truncate(safeName(t.errs[t.root]), l.treeW-1, "…"))}, l.treeW, l.h)
+	case t.kids[t.root] == nil:
 		return fitRows(nil, l.treeW, l.h) // ещё читается
 	case len(t.rows) == 0:
 		return fitRows([]string{" " + st.Dim.Render("empty")}, l.treeW, l.h)
@@ -841,6 +859,10 @@ func (m model) treeDrag(x, y int, alt bool) model {
 		i = -1
 	}
 	if i < 0 || t.rows[i].path != t.press {
+		if t.arch() { // из архива не тащат
+			t.drop = -2
+			return m
+		}
 		t.drag = true
 	}
 	t.drop = i

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"magicos/internal/theme"
 )
@@ -119,25 +120,25 @@ func (t *treeState) isDragged(p string) bool {
 	return p == t.press || t.marked[t.press] && t.marked[p]
 }
 
-// askDelete — вопрос «delete?» у строки курсора. Выделена одна строка —
-// курсор переходит на неё: вопрос стоит у того, что удалят. Несколько —
-// в вопросе их число.
-func (t *treeState) askDelete(i int) {
-	t.pend = t.targets(i)
+// askAbout — вопрос ask у строки курсора. Выделена одна строка — курсор переходит на
+// неё: вопрос стоит у того, о чём он. Несколько — в вопросе их число.
+func (t *treeState) askAbout(i int, ask treeAsk) {
+	t.pend, t.asked = t.targets(i), ask
 	if len(t.pend) == 0 {
 		return
 	}
-	t.ask = "delete?"
+	t.ask = ask.one
 	switch n := len(t.marked); {
 	case n == 1:
 		t.cur = t.pend[0]
 	case n > 1:
-		t.ask = fmt.Sprintf("delete %d?", n)
+		t.ask = fmt.Sprintf(ask.many, n)
 	}
 	t.confirm = t.rows[t.index()].path
 }
 
-// treeCounts — подпись под деревом, как в ex: сколько выделено и вырезано.
+// treeCounts — подпись под деревом, как в ex: сколько выделено и вырезано,
+// в архиве — когда убран файл под курсором.
 func (m model) treeCounts(st theme.Styles) []string {
 	var out []string
 	if n := len(m.tree.marked); n > 0 {
@@ -145,6 +146,9 @@ func (m model) treeCounts(st theme.Styles) []string {
 	}
 	if n := len(m.tree.cut); n > 0 {
 		out = append(out, fmt.Sprintf("%d cut", n))
+	}
+	if at := m.tree.archivedAt(time.Now()); at != "" { // archiveview.go
+		out = append(out, at)
 	}
 	if len(out) == 0 {
 		return nil

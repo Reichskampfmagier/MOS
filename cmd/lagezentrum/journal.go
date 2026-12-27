@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,6 +39,10 @@ const (
 	opCreate = "create" // создан To (файл или папка)
 	opMove   = "move"   // From переименован или перенесён в To
 	opTrash  = "trash"  // From убран в корзину под именем Trash
+
+	opArchive = "archive" // From убран в архив, под путь To (archive.go)
+	opRestore = "restore" // From возвращён из архива в To
+	opEmpty   = "empty"   // From — папка, опустевшая при отправке в архив, удалена
 )
 
 // step — шаг действия. Пути — от корня базы.
@@ -47,12 +52,17 @@ type step struct {
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`
 	Trash string `json:"trash,omitempty"`
+
+	Home string    `json:"home,omitempty"` // opRestore: откуда файл попал в архив
+	At   time.Time `json:"at,omitzero"`    // и когда
+	Made string    `json:"made,omitempty"` // opRestore: верхняя папка, созданная для возврата
 }
 
 // record — одно действие пользователя.
 type record struct {
 	Steps []step    `json:"steps"`
 	Time  time.Time `json:"time"`
+	Loose bool      `json:"loose,omitempty"` // после него что-то удалили насовсем (journalLoosen)
 }
 
 type journalData struct {
@@ -178,26 +188,64 @@ func journalUndo(base string) ([]step, error) {
 	if len(j.Records) == 0 {
 		return nil, errNothingToUndo
 	}
-	last := &j.Records[len(j.Records)-1]
 	var done []step
-	for len(last.Steps) > 0 {
-		s := last.Steps[len(last.Steps)-1]
-		if err := undoStep(base, s); err != nil {
-			if len(done) > 0 {
+	for len(done) == 0 && len(j.Records) > 0 { // от записи ничего не осталось — отменяется прежняя
+		last := &j.Records[len(j.Records)-1]
+		for len(last.Steps) > 0 {
+			s := last.Steps[len(last.Steps)-1]
+			switch err := undoLoose(base, s, last.Loose); {
+			case err == nil:
+				done = append(done, s)
+			case last.Loose && isGone(err): // удалён насовсем: отменять нечего
+			default:
 				j.addRedo(reversed(done))
 				j.save(base)
+				return done, fmt.Errorf("cannot undo: %w", err)
 			}
-			return done, fmt.Errorf("cannot undo: %w", err)
+			last.Steps = last.Steps[:len(last.Steps)-1]
 		}
-		done = append(done, s)
-		last.Steps = last.Steps[:len(last.Steps)-1]
+		j.Records = j.Records[:len(j.Records)-1]
 	}
-	j.Records = j.Records[:len(j.Records)-1]
 	j.addRedo(reversed(done))
 	if err := j.save(base); err != nil {
 		return done, err
 	}
+	if len(done) == 0 {
+		return nil, errNothingToUndo
+	}
 	return done, sweepTrash(base, j)
+}
+
+// isGone — того, о чём шаг, больше нет.
+func isGone(err error) bool { return errors.Is(err, errGone) || errors.Is(err, fs.ErrNotExist) }
+
+// undoLoose — undoStep; loose — папки, куда файл возвращается, могло уже не стать:
+// тогда она создаётся снова.
+func undoLoose(base string, s step, loose bool) error {
+	if loose && s.Op == opMove {
+		if p, err := basePath(base, s.To); err != nil {
+			return err
+		} else if _, err := os.Lstat(p); err != nil {
+			return err
+		} else if err := mkdirIn(base, parentOf(s.From)); err != nil {
+			return err
+		}
+	}
+	return undoStep(base, s)
+}
+
+// journalLoosen — из архива что-то удаляют насовсем: шаги прежних действий о том, чего
+// не стало, отмена теперь пропускает — иначе она навсегда упёрлась бы в них.
+func journalLoosen(base string) error {
+	j, err := loadJournal(base)
+	if err != nil {
+		return nil // не читается — отменять и так нечего
+	}
+	for i := range j.Records {
+		j.Records[i].Loose = true
+	}
+	j.Redo = nil // новое действие: отменённое уже не вернуть
+	return j.save(base)
 }
 
 // journalTake — отменить действие, сделанное в at, где бы в журнале оно ни
@@ -216,7 +264,7 @@ func journalTake(base string, at time.Time) ([]step, error) {
 	var done []step
 	for len(r.Steps) > 0 {
 		s := r.Steps[len(r.Steps)-1]
-		if err := undoStep(base, s); err != nil {
+		if err := undoLoose(base, s, r.Loose); err != nil && !(r.Loose && isGone(err)) {
 			if len(done) > 0 {
 				j.save(base)
 			}
@@ -281,6 +329,13 @@ func redoStep(base string, s step) (step, error) {
 		name, err := trashItem(base, s.From)
 		s.Trash = name
 		return s, err
+	case opArchive, opRestore:
+		return s, archiveStep(base, s, false)
+	case opEmpty:
+		if p, err := basePath(base, s.From); err == nil {
+			os.Remove(p) // в ней снова что-то есть — остаётся
+		}
+		return s, nil
 	}
 	return s, fmt.Errorf("unknown step %q", s.Op)
 }
@@ -340,6 +395,10 @@ func undoStep(base string, s step) error {
 		return moveIn(base, s.To, s.From)
 	case opTrash:
 		return restoreItem(base, s.Trash, s.From)
+	case opArchive, opRestore:
+		return archiveStep(base, s, true)
+	case opEmpty:
+		return mkdirIn(base, s.From)
 	}
 	return fmt.Errorf("unknown step %q", s.Op)
 }

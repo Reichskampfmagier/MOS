@@ -57,6 +57,9 @@ func checkPass(base, from, to string) error {
 // passbase — база паролей среди прочитанных папок дерева; "" — не видно.
 func (t treeState) passbase() string {
 	for dir, list := range t.kids {
+		if under(dir, ArchiveDir) {
+			continue // в архиве — не в счёт
+		}
 		for _, e := range list {
 			if !e.dir && isPass(e.name) {
 				return filepath.Join(dir, e.name)

@@ -69,7 +69,7 @@ func (f *dateField) toNow(now time.Time) {
 // stampOpen — открыть ввод.
 func (m model) stampOpen(msg nvimStampMsg) (model, tea.Cmd) {
 	p := m.relFile(msg.path)
-	if !m.open || !m.set.Write || m.focus != focusEditor || p != m.file || m.menu || m.format.open || m.inConflict() {
+	if !m.open || !m.write() || m.focus != focusEditor || p != m.file || m.menu || m.format.open || m.inConflict() {
 		return m, nil
 	}
 	now := time.Now()
@@ -80,7 +80,7 @@ func (m model) stampOpen(msg nvimStampMsg) (model, tea.Cmd) {
 
 // checkStamp — вводить больше некуда: открыт другой файл, текст не изменить.
 func (m model) checkStamp() model {
-	if s := m.stamp; s != nil && (!m.open || !m.set.Write || m.file != s.path || m.nvimDown || m.inConflict() || m.focus != focusEditor) {
+	if s := m.stamp; s != nil && (!m.open || !m.write() || m.file != s.path || m.nvimDown || m.inConflict() || m.focus != focusEditor) {
 		m.stamp = nil
 	}
 	return m
@@ -213,7 +213,7 @@ func (m model) stampOverlay(st theme.Styles, l layout, rows []string) []string {
 // stampAt — время под мышью: его строка и колонка, где оно стоит.
 func (m model) stampAt(x, y int) (l layout, row int, ok bool) {
 	l, row, _, ok = m.gridAt(x, y)
-	if !ok || !m.set.Write || m.scr == nil || m.scr.cmdLineOn() {
+	if !ok || !m.write() || m.scr == nil || m.scr.cmdLineOn() {
 		return l, row, false
 	}
 	sx, _ := l.stampX()

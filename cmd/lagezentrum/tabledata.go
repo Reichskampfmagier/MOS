@@ -242,14 +242,14 @@ func (m model) syncTable() (model, tea.Cmd) {
 		m, cmd = m.readShown()
 	}
 	l := m.layout()
-	m.tables[p].fit(l.editW, l.h, m.set.Write)
+	m.tables[p].fit(l.editW, l.h, m.write())
 	row := m.tables[p].side.row
 	m.tables[p].lead() // side.go
 	if m.tables[p].side.row != row {
 		cmd = tea.Batch(cmd, m.remember(m.tables[p]))
 	}
 	pull := m.tables[p].pull
-	m.tables[p].side.fit(m.tables[p].sideRows(m.set.Write), l.h, pull != nil && pull.side)
+	m.tables[p].side.fit(m.tables[p].sideRows(m.write()), l.h, pull != nil && pull.side)
 	m, card := m.syncCard(m.tables[p], l) // siderow.go
 	return m, tea.Batch(cmd, card)
 }

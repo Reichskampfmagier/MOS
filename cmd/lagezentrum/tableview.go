@@ -93,7 +93,7 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 			word = "no matches"
 		}
 		word = " " + st.Dim.Render(word)
-		if m.set.Write {
+		if m.write() {
 			word += st.Hint.Render(" · ctrl+a new")
 		}
 		rows = append(rows, word)
@@ -423,9 +423,12 @@ func (m model) nameIcon(st theme.Styles, r database.Row, s lipgloss.Style, on bo
 // tableItems — подписи нижней линии: файл, вид, сколько строк видно из всех.
 func (m model) tableItems(st theme.Styles) []string {
 	item := func(s string) string { return " " + st.Row.Render(s) + " " }
-	left := []string{item(safeName(filepath.Clean(m.table())))}
+	left := []string{item(safeName(strings.TrimPrefix(filepath.Clean(m.table()), ArchiveDir+"/")))}
+	if m.archived() {
+		left = append(left, item("archive"))
+	}
 	if t := m.shownTable(); t != nil && t.ready && t.err == "" {
-		left = append(left, item(modeName(m.set.Write)), item(safeName(t.db.Views[t.view].Name)), item(fmt.Sprintf("%d / %d", len(t.rows), t.left[0])))
+		left = append(left, item(modeName(m.write())), item(safeName(t.db.Views[t.view].Name)), item(fmt.Sprintf("%d / %d", len(t.rows), t.left[0])))
 	}
 	return left
 }

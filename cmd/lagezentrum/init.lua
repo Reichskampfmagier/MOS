@@ -117,6 +117,11 @@ end
 function _G.lagezentrum_inside(f)
 	return real(f):sub(1, #base) == base
 end
+-- lagezentrum_archived — файл убран в архив внутри базы (archive.go, не архив
+-- arkancrypt): его только читают.
+function _G.lagezentrum_archived(f)
+	return vim.startswith(real(f), base .. '.lagezentrum/archive/')
+end
 -- open — база на месте: в ней служебная папка. Архив закрыли — на месте
 -- базы пустая точка монтирования (или ничего), и запись туда легла бы на
 -- диск без шифрования: пишем, только пока база на месте.
@@ -228,6 +233,10 @@ local function guard(cmd)
 		end
 		if not open() then
 			fail('base closed')
+			return
+		end
+		if lagezentrum_archived(ev.file) then
+			fail('archive is read only')
 			return
 		end
 		local bang = vim.v.cmdbang == 1

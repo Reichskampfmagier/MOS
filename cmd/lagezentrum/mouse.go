@@ -111,6 +111,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	if f, ok := m.panelAt(ms.X, ms.Y); ok {
 		m.focus, m.hover = f, f
 	}
+	if name, ok := m.treeNameAt(ms.X, ms.Y); ok {
+		return m.showArchive(name == archiveName) // archiveview.go
+	}
 	if m.focus == focusSide {
 		if b := m.shownBericht(); b != nil {
 			return m.berichtClick(b, ms) // berichtside.go

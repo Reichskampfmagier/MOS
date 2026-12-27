@@ -498,11 +498,11 @@ func (m model) cardKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd)
 			return m.cardOpen(t, line)
 		}
 	case "ctrl+z":
-		if m.set.Write {
+		if m.write() {
 			return m.tableDo(t, tableOp{back: true})
 		}
 	case "ctrl+shift+z":
-		if m.set.Write {
+		if m.write() {
 			return m.tableDo(t, tableOp{again: true})
 		}
 	}
@@ -576,15 +576,25 @@ func (m model) cardClick(t *table, ms tea.Mouse) (model, tea.Cmd) {
 
 // ——— Вид ———
 
-// sideTitle — подписи экранов в верхней линии и где каждая. Открытый — на
-// подложке, а пока в панели фокус — тёмным по светлому.
+// sideTitle — подписи экранов в верхней линии и где каждая.
 func (m model) sideTitle(st theme.Styles, t *table, w int) (string, []viewSpan) {
+	open := sideTabs[1]
+	if t.side.row {
+		open = sideTabs[0]
+	}
+	s, spans := nameRow(st, sideTabs, open, m.focus == focusSide)
+	return fillLine(st, s, w), spans
+}
+
+// nameRow — подписи в верхней линии и где каждая. Открытая — на подложке, а с фокусом —
+// тёмным по светлому.
+func nameRow(st theme.Styles, names []string, open string, focus bool) (string, []viewSpan) {
 	s, x := st.FrameLine(1), 1
 	var spans []viewSpan
-	for _, name := range sideTabs {
+	for _, name := range names {
 		on := lipgloss.NewStyle().Foreground(st.Gray[1])
-		if t.side.row == (name == sideTabs[0]) {
-			if on = st.Selected.Background(st.MarkBg[theme.Inactive]); m.focus == focusSide {
+		if name == open {
+			if on = st.Selected.Background(st.MarkBg[theme.Inactive]); focus {
 				on = lipgloss.NewStyle().Foreground(st.Bg).Background(st.Inverse)
 			}
 		}
@@ -592,7 +602,17 @@ func (m model) sideTitle(st theme.Styles, t *table, w int) (string, []viewSpan) 
 		spans = append(spans, viewSpan{name, x, x + len(name) + 2})
 		x += len(name) + 2
 	}
-	return fillLine(st, s, w), spans
+	return s, spans
+}
+
+// nameAt — подпись в столбце x.
+func nameAt(spans []viewSpan, x int) (string, bool) {
+	for _, s := range spans {
+		if x >= s.x0 && x < s.x1 {
+			return s.name, true
+		}
+	}
+	return "", false
 }
 
 // sideTabAt — экран, по подписи которого щёлкнули.
@@ -602,12 +622,7 @@ func (m model) sideTabAt(t *table, x, y int) (string, bool) {
 		return "", false
 	}
 	_, spans := m.sideTitle(m.st, t, l.sideW)
-	for _, s := range spans {
-		if x-l.sideX >= s.x0 && x-l.sideX < s.x1 {
-			return s.name, true
-		}
-	}
-	return "", false
+	return nameAt(spans, x-l.sideX)
 }
 
 // CardKeyMin — уже имена свойств не сжимаются.
@@ -744,7 +759,7 @@ func (m model) cardHints(t *table) (h []theme.KeyHint, own bool) {
 	case line.kind == cardUsed:
 		h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "open"})
 	default:
-		if m.set.Write && !strings.HasPrefix(line.name, database.FilePrefix) {
+		if m.write() && !strings.HasPrefix(line.name, database.FilePrefix) {
 			h = append(h, theme.KeyHint{Key: "enter", Do: "edit"})
 		}
 		if r, ok := t.onScreen(); ok && valueLink(r.Values[line.name]) != "" {
@@ -752,7 +767,7 @@ func (m model) cardHints(t *table) (h []theme.KeyHint, own bool) {
 		}
 	}
 	h = append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "screen"})
-	if m.set.Write {
+	if m.write() {
 		h = append(h, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
 	}
 	return append(h, theme.KeyHint{Key: "esc", Do: "back"}), false

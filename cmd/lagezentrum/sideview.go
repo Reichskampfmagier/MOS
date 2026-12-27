@@ -38,7 +38,7 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 	if !ok {
 		gap = -1
 	}
-	return m.sideList(st, l, &t.side, t.sideRows(m.set.Write), gap)
+	return m.sideList(st, l, &t.side, t.sideRows(m.write()), gap)
 }
 
 // sideList — строки rows меню side; gap — между какими ляжет столбец, который тянут.

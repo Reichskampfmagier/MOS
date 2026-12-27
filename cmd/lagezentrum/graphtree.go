@@ -30,7 +30,7 @@ func (g *graph) keep(p string) {
 // graphReveal — показать в дереве то, что выбрано в графе.
 func (m model) graphReveal() (model, tea.Cmd) {
 	t, g := &m.tree, m.graph
-	if t.kids == nil {
+	if t.kids == nil || t.arch() { // в архиве файлов графа нет
 		return m, nil
 	}
 	p := g.picked()

@@ -147,7 +147,6 @@ func (m model) sortHints() []theme.KeyHint {
 // («A-z», size, created, modified) и стрелка
 // направления.
 func (m model) treeTitle(st theme.Styles, w int) string {
-	left := title(st, "files", m.focus == focusTree, w)
 	name := "A-z"
 	for _, it := range sortItems[1:] {
 		if it.key == m.set.TreeSort {
@@ -156,8 +155,9 @@ func (m model) treeTitle(st theme.Styles, w int) string {
 	}
 	ind := st.Row.Render(name+" ") + m.sortArrow(st)
 	iw := ansi.StringWidth(ind)
-	lw := ansi.StringWidth(ansi.Strip(st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: "files"}}, -1)))
-	if lw+iw+3 > w {
+	names, spans := m.treeNames(st, w) // archiveview.go
+	left := fillLine(st, names, w)
+	if spans[len(spans)-1].x1+iw+3 > w {
 		return left // узко: только подпись
 	}
 	head := ansi.Truncate(left, w-iw-3, "") // пробел, индикатор, пробел, «─»

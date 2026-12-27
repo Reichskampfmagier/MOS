@@ -235,7 +235,7 @@ func (m model) factLine(st theme.Styles, p string, w int) string {
 	list := []fact{{"changed:", changed}, {"words:", count(f.words)}, {"out:", count(out)}, {"in:", count(in)}}
 	dir := ""
 	if d := path.Dir(filepath.ToSlash(p)); d != "." {
-		dir = safeName(strings.ReplaceAll(d, "/", " / "))
+		dir = safeName(strings.ReplaceAll(strings.TrimPrefix(d, MarkerDir+"/"), "/", " / "))
 	}
 	dirW := ansi.StringWidth(dir)
 	for len(list) > 0 && factsW(list, FactGap)+btoi(dir != "")*(min(dirW, FactDirMin)+FactGap) > w {

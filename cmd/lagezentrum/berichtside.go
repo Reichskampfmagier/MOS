@@ -151,7 +151,7 @@ func (m model) berichtKey(b *berichtFile, k string) (model, tea.Cmd) {
 	case "enter":
 		return m.berichtEnter(b, r)
 	case "ctrl+z", "ctrl+shift+z":
-		if m.set.Write && m.ed != nil && !m.nvimDown && !m.inConflict() {
+		if m.write() && m.ed != nil && !m.nvimDown && !m.inConflict() {
 			m.ed.input(map[string]string{"ctrl+z": "<C-z>", "ctrl+shift+z": "<C-S-Z>"}[k])
 		}
 	}
@@ -163,7 +163,7 @@ func (m model) berichtEnter(b *berichtFile, r sideRow) (model, tea.Cmd) {
 	if r.fold {
 		return m.berichtFold(b, r.key, !r.open)
 	}
-	if !m.set.Write || r.dot == theme.Active || m.ed == nil || m.nvimDown || m.inConflict() {
+	if !m.write() || r.dot == theme.Active || m.ed == nil || m.nvimDown || m.inConflict() {
 		return m, nil
 	}
 	m.err = ""
@@ -195,10 +195,10 @@ func (m model) berichtHints(b *berichtFile) []theme.KeyHint {
 	switch r := rows[b.side.index(rows)]; {
 	case r.fold:
 		h = append(h, theme.KeyHint{Key: "enter", Do: "fold"})
-	case m.set.Write:
+	case m.write():
 		h = append(h, theme.KeyHint{Key: "enter", Do: "pick"})
 	}
-	if m.set.Write {
+	if m.write() {
 		h = append(h, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
 	}
 	return append(h, theme.KeyHint{Key: "esc", Do: "text"})

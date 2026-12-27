@@ -29,7 +29,7 @@ type colPull struct {
 // pullAt — столбец, за заголовок которого взялась мышь; 0 — ни за какой. Как и
 // ширину, порядок меняют только в write.
 func (m model) pullAt(x, y int) int {
-	if col, ok := m.headAt(x, y); ok && m.set.Write {
+	if col, ok := m.headAt(x, y); ok && m.write() {
 		return col
 	}
 	return 0

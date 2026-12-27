@@ -240,6 +240,9 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 			mode = m.modeLabel()
 		}
 		left = []string{" " + lipgloss.NewStyle().Foreground(st.Bright).Render(mode) + " "}
+		if m.archived() {
+			left = append(left, " "+st.Row.Render("archive")+" ")
+		}
 		if m.onText() && m.section != "" {
 			left = append(left, " "+st.Row.Render(ansi.Truncate(plainText(safeName(m.section)), SectionMax, "…"))+" ")
 		}

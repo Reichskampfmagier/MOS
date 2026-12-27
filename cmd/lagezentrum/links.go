@@ -83,7 +83,7 @@ func cutLink(target string) (name, head string) {
 
 // offer — файлы к набранному имени.
 func (m model) offer(name string) {
-	if m.files == nil || m.ed == nil || !m.set.Write {
+	if m.files == nil || m.ed == nil || !m.write() {
 		return
 	}
 	list := [][]string{}
@@ -255,7 +255,7 @@ func (m model) openLink(t *table, name string) (model, tea.Cmd) {
 // makeLinked — файла по ссылке нет: создать. Место — папка файла from, где стоит
 // ссылка, или та, что названа в ней.
 func (m model) makeLinked(v visit, from, name string, new bool) (model, tea.Cmd) {
-	if !m.set.Write {
+	if !m.write() {
 		m.err = "no such note"
 		return m, nil
 	}

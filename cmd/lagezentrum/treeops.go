@@ -22,6 +22,7 @@ import (
 //   - Ctrl+A — меню создания (типы файлов, icons.go, и папка), имя — полем прямо в дереве;
 //   - Ctrl+N — переименовать (поле на месте строки);
 //   - X — удалить: у строки «delete?», подтверждает Enter;
+//   - Ctrl+E — убрать в архив (archiveview.go);
 //   - Ctrl+X, Ctrl+V — вырезать и вставить (перенос); мышью — перетащить;
 //   - Space — выделить: удаление и перенос берут всё выделенное (select.go);
 //   - Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть отменённое.
@@ -85,13 +86,13 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		mm, cmd := m.createKey(k)
 		return mm, cmd, true
 	case t.confirm != "":
-		if k == "x" {
+		if k == t.asked.key {
 			return m, nil, true // повторное нажатие ничего не меняет
 		}
 		paths := t.pend
 		t.confirm, t.pend = "", nil
 		if k == "enter" {
-			mm, cmd := m.trashOp(paths)
+			mm, cmd := m.answer(t.asked, paths) // archiveview.go
 			return mm, cmd, true
 		}
 		return m, nil, true // любая другая клавиша только снимает вопрос (как в ex)
@@ -100,6 +101,9 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 	cur := treeRow{}
 	if i >= 0 {
 		cur = t.rows[i]
+	}
+	if t.arch() && notInArchive[k] {
+		return m, nil, true
 	}
 	switch k {
 	case "ctrl+a":
@@ -119,14 +123,25 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 			text: []rune(name), pos: len([]rune(name)), picked: time.Now()}
 		return m, m.startTick(), true
 	case "x":
-		t.askDelete(i) // select.go
+		if t.arch() {
+			t.askAbout(i, askForever) // select.go
+		} else {
+			t.askAbout(i, askTrash)
+		}
+	case "ctrl+e":
+		t.askAbout(i, askArchive)
+	case "f":
+		if !t.arch() {
+			return m, nil, false
+		}
+		t.askAbout(i, askRestore)
 	case "ctrl+x":
 		t.cut = t.targets(i)
 	case "ctrl+v":
 		if len(t.cut) == 0 {
 			// В дереве ничего не вырезано — вставляют текст, а мышь просто
 			// осталась над деревом.
-			if m.note() && m.set.Write && !m.inConflict() {
+			if m.note() && m.write() && !m.inConflict() {
 				m.focus = focusEditor
 				mm, cmd := m.textKey(msg, k)
 				return mm, cmd, true
@@ -342,15 +357,14 @@ func (m model) eachOp(paths []string, one func(base, p string) ([]step, [][2]str
 				if failed++; failed == 1 {
 					r.err = err
 				}
-				continue
-			}
+			} // и с ошибкой что-то могло быть сделано
 			steps, moves, gone = append(steps, s...), append(moves, mv...), append(gone, g...)
 		}
 		if failed > 1 {
 			r.err = fmt.Errorf("%w (+%d more)", r.err, failed-1)
 		}
 		switch {
-		case len(steps) == 0:
+		case len(steps) == 0 && len(gone) == 0:
 			r.cursor, r.expand = "", ""
 		case r.cursor == "" && len(moves) > 0:
 			r.cursor = moves[0][1]
@@ -359,29 +373,12 @@ func (m model) eachOp(paths []string, one func(base, p string) ([]step, [][2]str
 	})
 }
 
-// trashOp — удалить paths в корзину базы вместе со слоями. Курсор — на
-// соседнюю строку, которая остаётся.
-func (m model) trashOp(paths []string) (model, tea.Cmd) {
-	next := ""
-	stays := func(r treeRow) bool {
-		return !slices.ContainsFunc(paths, func(p string) bool { return goesWith(r.path, p) })
-	}
-	if i := m.tree.index(); i >= 0 {
-		rows := m.tree.rows
-		if j := slices.IndexFunc(rows[i:], stays); j >= 0 {
-			next = rows[i+j].path
-		} else {
-			for j := i - 1; j >= 0 && next == ""; j-- {
-				if stays(rows[j]) {
-					next = rows[j].path
-				}
-			}
-		}
-	}
+// trashOp — удалить paths в корзину базы вместе со слоями.
+func (m model) trashOp(paths []string, r treeOpMsg) (model, tea.Cmd) {
 	return m.eachOp(paths, func(base, p string) ([]step, [][2]string, []string, error) {
 		steps, gone, err := trashWithLayers(base, p) // layers.go
 		return steps, nil, gone, err
-	}, treeOpMsg{cursor: next})
+	}, r)
 }
 
 // moveOp — перенести from в папку dir (имена те же). Кто уже там —
@@ -420,7 +417,13 @@ func undone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
 			r.cursor = s.From
 		case opCreate:
 			gone = append(gone, s.To)
-		case opTrash:
+		case opTrash, opEmpty:
+			r.cursor = s.From
+		case opArchive:
+			moves = append(moves, [2]string{s.To, s.From})
+			r.cursor = s.From
+		case opRestore: // снова в архиве
+			gone = append(gone, s.To)
 			r.cursor = s.From
 		}
 	}
@@ -439,8 +442,13 @@ func redone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
 			if !s.Dir {
 				r.made = append(r.made, s.To)
 			}
-		case opTrash:
+		case opTrash, opArchive, opEmpty:
 			gone = append(gone, s.From)
+		case opRestore:
+			moves = append(moves, [2]string{s.From, s.To})
+			if !strings.HasSuffix(s.To, LayersExt) { // у папки слоёв своей строки нет
+				r.cursor = s.To
+			}
 		}
 	}
 	return r, moves, gone
@@ -521,10 +529,10 @@ func doOp(base string, v *nvim.Nvim, op opFunc) treeOpMsg {
 	}
 	r, steps, moves, gone := op(base)
 	r.moves, r.gone, r.steps, r.at = moves, gone, steps, time.Now()
-	if err := followDatabases(base, moves); err != nil && r.err == nil { // follow.go
+	if err := followDatabases(base, outOfArchive(moves)); err != nil && r.err == nil { // follow.go
 		r.err = err
 	}
-	if err := followLinks(base, v, moves); err != nil && r.err == nil { // linkfollow.go
+	if err := followLinks(base, v, outOfArchive(moves)); err != nil && r.err == nil { // linkfollow.go
 		r.err = err
 	}
 	left := slices.Clone(gone) // откуда ушли: пустая папка-спутник удаляется сама
@@ -644,16 +652,30 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 		t.open[msg.expand] = true
 		m.graph.keep(msg.expand) // graphtree.go
 	}
+	if t.arch() { // вернули или отменили, глядя в архив: в файлах базы это уже на виду
+		show := ""
+		if !inArchive(msg.cursor) {
+			show, msg.cursor = msg.cursor, ""
+		}
+		if back := returned(msg.moves); len(back) > 0 {
+			show = back[0]
+		}
+		if show != "" {
+			t.away.cur = show
+			t.reach(show)
+		}
+	} else if inArchive(msg.cursor) {
+		msg.cursor = ""
+	}
 	if msg.cursor != "" {
 		t.cur = msg.cursor
 		m.graph.keep(msg.cursor)
-		for p := parentOf(msg.cursor); p != ""; p = parentOf(p) {
-			if !strings.HasSuffix(p, LayersExt) {
-				t.open[p] = true // новое место видно (слои видны и так)
-			}
-		}
+		t.reach(msg.cursor)
 	}
 	dirs := []string{""}
+	if t.arch() {
+		dirs = append(dirs, ArchiveDir)
+	}
 	for d := range t.open {
 		dirs = append(dirs, d)
 	}
@@ -685,11 +707,20 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+// reach — раскрыть папки, где лежит p: его видно (слои видны и так).
+func (t *treeState) reach(p string) {
+	for d := parentOf(p); d != "" && d != ArchiveDir; d = parentOf(d) {
+		if !strings.HasSuffix(d, LayersExt) {
+			t.open[d] = true
+		}
+	}
+}
+
 // opDirs — папки, где после операции другие файлы.
 func opDirs(msg treeOpMsg) []string {
 	var out []string
 	add := func(p string) {
-		if d := parentOf(p); !slices.Contains(out, d) {
+		if d := parentOf(p); !slices.Contains(out, d) && !inArchive(p) {
 			out = append(out, d)
 		}
 	}
@@ -756,7 +787,7 @@ func (m model) opsHints() ([]theme.KeyHint, bool) {
 		}
 		return h, true
 	case t.confirm != "":
-		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
+		return []theme.KeyHint{{Key: "enter", Do: t.asked.do}, {Key: "esc", Do: "cancel"}}, true
 	}
 	return nil, false
 }

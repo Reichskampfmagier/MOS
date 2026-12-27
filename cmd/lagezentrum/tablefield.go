@@ -120,7 +120,7 @@ func (m model) editKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd,
 		}
 		return m, nil, true
 	}
-	if !m.set.Write {
+	if !m.write() {
 		return m, nil, false
 	}
 	var cmd tea.Cmd
@@ -188,7 +188,7 @@ func (m model) editCell(t *table, typed string) (model, tea.Cmd) {
 // editValue — править значение name строки под курсором: галочку — переключить, у
 // choice и multi — список, у остальных — поле. side — в боковой панели.
 func (m model) editValue(t *table, name, typed string, side bool) (model, tea.Cmd) {
-	if !m.set.Write || t.row >= len(t.rows) || strings.HasPrefix(name, database.FilePrefix) {
+	if !m.write() || t.row >= len(t.rows) || strings.HasPrefix(name, database.FilePrefix) {
 		return m, nil
 	}
 	r, kind := t.rows[t.row], t.db.KindOf(name)
@@ -507,7 +507,7 @@ func pasteCell(p tablePasteMsg) tea.Cmd {
 func (m model) tablePaste(p tablePasteMsg) (model, tea.Cmd) {
 	t := p.t
 	text := strings.TrimRight(strings.ReplaceAll(p.text, "\r", ""), "\n")
-	if t != m.shownTable() || !t.ready || t.err != "" || !m.set.Write || text == "" {
+	if t != m.shownTable() || !t.ready || t.err != "" || !m.write() || text == "" {
 		return m, nil
 	}
 	if f := t.field; f != nil {

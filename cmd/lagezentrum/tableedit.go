@@ -694,6 +694,10 @@ func (m model) tableDo(t *table, o tableOp) (model, tea.Cmd) { return m.tableDoA
 // tableDoAt — то же над базой path: она бывает и не на экране.
 func (m model) tableDoAt(t *table, path string, o tableOp) (model, tea.Cmd) {
 	m.err = ""
+	if inArchive(path) {
+		m.err = errReadOnly.Error()
+		return m, nil
+	}
 	if o.change != nil {
 		db := t.db.Clone()
 		if err := o.change(&db); err != nil {

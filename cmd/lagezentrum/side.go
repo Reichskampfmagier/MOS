@@ -459,7 +459,7 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	rows := t.sideRows(m.set.Write)
+	rows := t.sideRows(m.write())
 	if len(rows) == 0 {
 		return m, nil
 	}
@@ -492,7 +492,7 @@ func (m model) sideKey(t *table, k string) (model, tea.Cmd) {
 	case "enter":
 		return m.sideEnter(t, r)
 	}
-	if !m.set.Write {
+	if !m.write() {
 		return m, nil
 	}
 	switch k {
@@ -532,7 +532,7 @@ func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
 	case rowView:
 		return m.showView(t, r.name)
 	}
-	if !m.set.Write {
+	if !m.write() {
 		if r.fold {
 			return m.sideFold(t, r.key, !r.open)
 		}
@@ -1212,7 +1212,7 @@ func (m model) sideAt(t *table, x, y int) (r sideRow, i int, ok bool) {
 	if !l.open || m.menu || m.help || x < l.sideX || x >= l.sideX+l.sideW || y < 1 || y > l.h {
 		return r, 0, false
 	}
-	rows := t.sideRows(m.set.Write)
+	rows := t.sideRows(m.write())
 	if i = t.side.top + y - 1; i >= len(rows) {
 		return r, 0, false
 	}
@@ -1238,11 +1238,11 @@ func (m model) sideClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	t.touched()
-	t.side.moveTo(t.sideRows(m.set.Write), i)
+	t.side.moveTo(t.sideRows(m.write()), i)
 	if x := ms.X - m.layout().sideX - r.pad; (r.kind == rowColumn || r.kind == rowGroup) && x >= 0 && x < 2 {
 		return m.sideFold(t, r.key, !r.open)
 	}
-	if m.set.Write && r.kind == rowColumn && r.moves() { // может, его потянут (tablepull.go)
+	if m.write() && r.kind == rowColumn && r.moves() { // может, его потянут (tablepull.go)
 		t.pullColumn(t.column(r.name))
 		t.pull.side, t.pull.x, t.pull.y = true, ms.X, ms.Y
 		return m, nil
@@ -1276,7 +1276,7 @@ func (m model) sideHover(x, y int) {
 		return
 	}
 	if r, i, ok := m.sideAt(t, x, y); ok && r.kind != rowLine {
-		t.side.moveTo(t.sideRows(m.set.Write), i)
+		t.side.moveTo(t.sideRows(m.write()), i)
 	}
 }
 
@@ -1293,7 +1293,7 @@ func (m model) sideWheel(t *table, up bool) {
 		t.card.scroll(3-6*btoi(up), m.layout().h)
 		return
 	}
-	s, rows, h := &t.side, t.sideRows(m.set.Write), m.layout().h
+	s, rows, h := &t.side, t.sideRows(m.write()), m.layout().h
 	if s.input != nil || s.ask {
 		return
 	}
@@ -1336,17 +1336,17 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
 	}
 	h = []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "←→", Do: "fold"}}
-	rows := t.sideRows(m.set.Write)
+	rows := t.sideRows(m.write())
 	if len(rows) == 0 {
 		return nil, false
 	}
 	h = append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "screen"})
 	r := rows[s.index(rows)]
 	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowUnit: "change", rowTotal: "change", rowAdd: "add"}[r.kind]
-	if do != "" && (m.set.Write || r.kind <= rowView || r.kind == rowSource) {
+	if do != "" && (m.write() || r.kind <= rowView || r.kind == rowSource) {
 		h = append(h, theme.KeyHint{Key: "enter", Do: do})
 	}
-	if m.set.Write {
+	if m.write() {
 		if r.adds() {
 			h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "add"})
 		}
