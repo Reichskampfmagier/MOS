@@ -18,6 +18,9 @@ type noteWeb struct {
 	changed time.Time // когда меняли её файл
 	created time.Time // и когда он появился
 	out, in int
+
+	near  []nearFile // сами файлы, по алфавиту (neargraph.go)
+	edges [][2]int   // и связи между ними
 }
 
 // webMsg — связи файла p прочитаны.
@@ -44,10 +47,17 @@ func (m model) readWeb(p string) tea.Cmd {
 			}
 		}
 		web.out = len(out)
+		links := map[string][]string{}
 		for q, names := range noteLinks.load(base, files.linking()) {
-			if q != p && slices.ContainsFunc(names, func(n string) bool { return files.find(n, q) == p }) {
-				web.in++
+			for _, n := range names {
+				if to := files.find(n, q); to != "" && to != q && !slices.Contains(links[q], to) {
+					links[q] = append(links[q], to)
+				}
 			}
+		}
+		web.near, web.edges = nearOf(p, out, links)
+		for _, x := range web.near {
+			web.in += btoi(x.in)
 		}
 		return webMsg{base, p, web}
 	}

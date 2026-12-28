@@ -109,6 +109,7 @@ type model struct {
 	steps       int                     // номер последнего перехода
 	graph       *graph                  // граф базы (graph.go)
 	book        *propBook               // свойства других заметок (propedit.go)
+	nearPic     *nearGraph              // картинка локального графа (neargraph.go)
 	panel       *notePanel              // боковая панель заметки (notepanel.go)
 	stamp       *stampEdit              // меняют время блока журнала (berichttime.go)
 	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtset.go)
@@ -123,7 +124,7 @@ func newModel(set settings, err error) model {
 	if set.Start != "" {
 		set.Write = set.Start == StartWrite
 	}
-	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}, book: &propBook{}}
+	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}, nearPic: &nearGraph{art: newGraphNames()}, book: &propBook{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -231,7 +232,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncNotes() // notetableview.go
 	m.syncPanel()
 	m, graph := m.syncGraph()
-	cmds := []tea.Cmd{cmd, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
+	cmds := []tea.Cmd{cmd, table, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
 	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
 		cmds = append(cmds, p.syncSortPics(), p.syncMarkPics(), p.syncHeads())
 	}
@@ -256,7 +257,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.markPics.Delivered(msg) // метки дерева (treemarks.go)
 		m.dropPic.delivered(msg)
 		m.headPics.pics.Delivered(msg) // заголовки (heads.go)
-		return m, m.graphDrawn(msg)
+		return m, tea.Batch(m.graphDrawn(msg), m.nearDrawn(msg))
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

@@ -43,6 +43,7 @@ type notePanel struct {
 	low     bool // курсор — в нижней половине; у объединённой — где он был до неё
 	drag    bool // линию между половинами тянут
 	path    string
+	near    string // выбранный сосед на графе (neargraph.go)
 	outline sideState
 	props   sideState
 	field   *propField // открытое поле (propedit.go)
@@ -161,6 +162,9 @@ func (m model) syncPanel() {
 	if p := m.panel; p.path != m.file {
 		*p = notePanel{path: m.file, low: p.low}
 	}
+	if _, _, ok := m.screenPlace(screenGraph); ok {
+		m.syncNearAt()
+	}
 	if _, h, ok := m.screenPlace(screenOutline); ok {
 		m.syncOutline(h)
 	}
@@ -187,6 +191,9 @@ func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 			m.panel.low = !m.panel.low
 		}
 	default:
+		if name == screenGraph {
+			return m.nearGraphKey(k)
+		}
 		if name == screenOutline {
 			return m.outlineKey(k, h)
 		}
@@ -198,7 +205,10 @@ func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 }
 
 func (m model) panelHints() (h []theme.KeyHint, own bool) {
-	if name, _, _ := m.panelNow(); name == screenOutline && len(m.outlineRows()) > 0 {
+	name, _, _ := m.panelNow()
+	if name == screenGraph && m.panel.near != "" {
+		h = append(h, nearHints()...)
+	} else if name == screenOutline && len(m.outlineRows()) > 0 {
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "enter", Do: "go to"})
 	} else if name == screenProps {
 		if h, own = m.propsHints(); own {
@@ -246,6 +256,9 @@ func (m model) panelClick(ms tea.Mouse) (model, tea.Cmd) {
 	if name == screenProps {
 		return m.propClick(ms, i)
 	}
+	if name == screenGraph {
+		return m.nearOpen(m.nearUnder(ms.X, i), ms.Mod.Contains(tea.ModCtrl))
+	}
 	if name == screenOutline {
 		if rows := m.outlineRows(); i < len(rows) {
 			m.panel.outline.moveTo(rows, i)
@@ -253,6 +266,12 @@ func (m model) panelClick(ms tea.Mouse) (model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// screenUnder — экран под мышью.
+func (m model) screenUnder(x, y int) string {
+	name, _ := m.panelRowAt(x, y)
+	return name
 }
 
 // panelRowAt — экран под мышью и строка его списка; name "" — мимо.
@@ -325,11 +344,17 @@ func (m *model) panelDrag(y int) {
 
 // panelHover — мышь над панелью.
 func (m model) panelHover(x, y int) {
-	if m.focus != focusSide || !m.panelOn() || y == m.mouseY {
+	if m.focus != focusSide || !m.panelOn() || y == m.mouseY && m.panel.list(m.screenUnder(x, y)) != nil {
 		return
 	}
 	m.panelEnter(y)
-	if name, i := m.panelRowAt(x, y); m.panel.list(name) != nil {
+	name, i := m.panelRowAt(x, y)
+	if name == screenGraph {
+		if p := m.nearUnder(x, i); p != "" {
+			m.panel.near = p
+		}
+	}
+	if m.panel.list(name) != nil {
 		if s, rows := m.panel.list(name), m.listRows(name); i < len(rows) && !s.ask {
 			s.moveTo(rows, i)
 		}
@@ -368,11 +393,11 @@ func (m model) panelRows(st theme.Styles, l layout) []string {
 
 // screenRows — экран name: h строк по w знаков.
 func (m model) screenRows(st theme.Styles, name string, w, h int) []string {
-	if name == screenOutline {
+	switch name {
+	case screenGraph:
+		return m.nearRows(st, w, h)
+	case screenOutline:
 		return m.outlineView(st, w, h)
 	}
-	if name == screenProps {
-		return m.propsView(st, w, h)
-	}
-	return nil
+	return m.propsView(st, w, h)
 }
