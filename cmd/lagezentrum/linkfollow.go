@@ -408,8 +408,11 @@ func relink(p, text string, to map[string]string) (string, error) {
 		return db.Format()
 	}
 	if isBoard(p) {
-		// карточек не разобрать — исправятся хотя бы свойства: чужое содержимое цело
-		if head, b, err := parseBoard(text); err == nil && b.Relink(func(s string) string { return renamed(s, nameLinks(s), to) }) {
+		head, b, err := parseBoard(text)
+		if err != nil { // такой файл не трогается, и свойства тоже: о нём скажут
+			return text, err
+		}
+		if b.Relink(func(s string) string { return renamed(s, nameLinks(s), to) }) {
 			body, err := b.Format()
 			if err != nil {
 				return text, err

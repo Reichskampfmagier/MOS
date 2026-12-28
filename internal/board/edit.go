@@ -272,8 +272,12 @@ func (b *Board) Align(ids []string, how Edge) {
 	for i, x := range list {
 		with[i] = b.With([]string{x.id})
 	}
+	done := map[string]bool{} // лежит в двух группах сразу — двигается с первой
 	for i := range list {
-		b.Move(with[i], moves[i].X, moves[i].Y)
+		b.Move(slices.DeleteFunc(with[i], func(id string) bool { return done[id] }), moves[i].X, moves[i].Y)
+		for _, id := range with[i] {
+			done[id] = true
+		}
 	}
 }
 
@@ -359,7 +363,7 @@ func (b *Board) Put(p *Board, dx, dy float64) []string {
 	return ids
 }
 
-// Relink — тексты карточек, групп и стрелок — такие, какими их вернёт change. true —
+// Relink — тексты карточек — такие, какими их вернёт change. true —
 // что-то изменилось.
 func (b *Board) Relink(change func(string) string) bool {
 	changed := false

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"time"
@@ -344,7 +345,8 @@ func (m model) boardDown(ms tea.Mouse) (_ model, _ tea.Cmd, ok bool) {
 		p.what, p.ids = pressBox, slices.Clone(b.sel)
 	case h.part == partEdge:
 		p.what = pressPull
-		p.pull = &boardPull{made: true, at: p.at, arrow: board.Arrow{ID: d.NextID(), From: h.id, FromSide: h.side, Shape: m.newShape(b), Ends: m.newEnds(b)}}
+		look := m.newLook()
+		p.pull = &boardPull{made: true, at: p.at, arrow: board.Arrow{ID: d.NextID(), From: h.id, FromSide: h.side, Shape: look.Shape, Ends: look.Ends}}
 	case h.part == partTo || h.part == partFrom:
 		p.what = pressPull
 		p.pull = &boardPull{back: h.part == partFrom, at: p.at, arrow: *arrow}
@@ -368,26 +370,10 @@ func (m model) boardDown(ms tea.Mouse) (_ model, _ tea.Cmd, ok bool) {
 	return m, nil, true
 }
 
-// newShape, newEnds — вид новой стрелки: как у последней изменённой, а в этот раз ни одной
-// не меняли — как у последней на доске.
-func (m model) newShape(b *boardTab) board.Shape {
-	if s := m.boardPic.shape; s != "" {
-		return s
-	}
-	if n := len(b.data.Arrows); n > 0 {
-		return shapeOf(&b.data.Arrows[n-1])
-	}
-	return board.Curve
-}
-
-func (m model) newEnds(b *boardTab) board.Ends {
-	if e := m.boardPic.ends; e != "" {
-		return e
-	}
-	if n := len(b.data.Arrows); n > 0 {
-		return endsOf(&b.data.Arrows[n-1])
-	}
-	return board.One
+// newLook — вид новой стрелки: как у последней изменённой. Ни одной не меняли — кривая с
+// одним концом.
+func (m model) newLook() arrowLook {
+	return arrowLook{cmp.Or(m.tree.arrow.Shape, board.Curve), cmp.Or(m.tree.arrow.Ends, board.One)}
 }
 
 // ——— Двигают ———
@@ -430,8 +416,8 @@ func (m model) boardMotion(ms tea.Mouse) (model, tea.Cmd) {
 		p.link = ""
 		b.pan(f, float64(dx*m.cw), float64(dy*m.ch))
 	case pressText:
-		if pos, _ := b.fieldAt(f, m.boardPic.art, at); b.field != nil {
-			b.field.pos = pos
+		if b.field != nil {
+			b.field.pos, _ = b.fieldAt(f, m.boardPic.art, at)
 			return m, m.boardTyped(b)
 		}
 	case pressMove:

@@ -60,6 +60,7 @@ type boardTab struct {
 	edits   int // сколько было правок
 	pending int // сколько ещё не на диске
 	log     boardLog
+	stale   bool      // запись не вышла: на экране не то, что в файле
 	later   []tea.Cmd // то, что начали там, откуда команду не вернуть: отдаёт syncBoard
 }
 
@@ -266,8 +267,6 @@ type boardPic struct {
 	drawn          time.Time // когда начат последний кадр
 	soon           bool      // следующий ждёт своей очереди
 	art            *graphNames
-	shape          board.Shape // вид последней изменённой стрелки: такой будет новая
-	ends           board.Ends
 	part           *board.Board // скопированное
 	copied         string       // и его текст в буфере обмена
 }

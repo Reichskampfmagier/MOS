@@ -235,3 +235,15 @@ func TestRoute(t *testing.T) {
 		t.Error(d)
 	}
 }
+
+// Карточка лежит сразу в двух группах — двигается один раз.
+func TestAlignShared(t *testing.T) {
+	b := &Board{
+		Cards:  []Card{{ID: "1", X: 12, Y: 2, W: 10, Text: "а"}},
+		Groups: []Group{{ID: "2", X: 0, Y: 0, W: 30, H: 10}, {ID: "3", X: 10, Y: 0, W: 30, H: 10}},
+	}
+	b.Align([]string{"2", "3"}, AlignCenter)
+	if b.Groups[0].X != 5 || b.Groups[1].X != 5 || b.Cards[0].X != 17 {
+		t.Fatalf("%+v %+v", b.Groups, b.Cards)
+	}
+}

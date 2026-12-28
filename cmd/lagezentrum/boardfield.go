@@ -120,7 +120,7 @@ func (m *model) boardOpen(b *boardTab, f *boardField) tea.Cmd {
 	b.pick(f.id())
 	if fr, ok := m.boardFrameNow(); ok {
 		if f.group == nil && b.view.Zoom != 1 {
-			at := fr.size2()
+			at := fr.middle()
 			if r, ok := b.fieldRect(fr, m.boardPic.art); ok {
 				at = r.Mid()
 			}
@@ -133,8 +133,8 @@ func (m *model) boardOpen(b *boardTab, f *boardField) tea.Cmd {
 	return m.startTick()
 }
 
-// size2 — середина картинки.
-func (f boardFrame) size2() board.Vec {
+// middle — середина картинки.
+func (f boardFrame) middle() board.Vec {
 	w, h := f.size()
 	return board.Vec{X: w / 2, Y: h / 2}
 }
@@ -142,14 +142,14 @@ func (f boardFrame) size2() board.Vec {
 // boardFinish — закрыть поле и сохранить набранное. Пустая карточка исчезает.
 func (m model) boardFinish(b *boardTab) tea.Cmd {
 	f := b.field
-	if f == nil {
+	if f == nil || b.err != "" { // файл вдруг не разобрать: набранное ждёт, пока его исправят
 		return nil
 	}
 	f.text = []rune(strings.TrimRight(string(f.text), " \n"))
 	if f.oneLine() {
 		f.text = []rune(strings.TrimSpace(string(f.text)))
 	}
-	b.field = nil
+	b.field, b.press = nil, boardPress{}
 	b.touch()
 	if f.turned && b.view == f.during { // сам человек вид не менял
 		b.view = f.before
@@ -160,11 +160,11 @@ func (m model) boardFinish(b *boardTab) tea.Cmd {
 		b.prune()
 		return nil
 	case f.card != nil && empty:
-		return m.boardEdit(b, func(d *board.Board) { d.Remove([]string{id}) })
+		return m.boardAct(b, boardOp{change: func(d *board.Board) { d.Remove([]string{id}) }, field: f})
 	case string(f.text) == f.was && !f.made:
 		return nil
 	}
-	cmd := m.boardEdit(b, f.put)
+	cmd := m.boardAct(b, boardOp{change: f.put, field: f})
 	if b.data.Has(id) {
 		b.pick(id)
 	}
@@ -251,7 +251,7 @@ func (f *boardField) marked() (from, to int) { return min(f.pos, f.from), max(f.
 // change — text[from:to] заменить на r; run — чем занята правка: одинаковые подряд — один
 // шаг отмены.
 func (f *boardField) change(from, to int, r []rune, run string) bool {
-	if len(f.text)-(to-from)+len(r) > f.limit() {
+	if len(r) > to-from && len(f.text)-(to-from)+len(r) > f.limit() { // длиннее из файла — укоротить можно
 		return false
 	}
 	if run == "" || run != f.run {
@@ -264,7 +264,7 @@ func (f *boardField) change(from, to int, r []rune, run string) bool {
 	return true
 }
 
-// put r вместо выделенного.
+// insert — r вместо выделенного.
 func (f *boardField) insert(r []rune, run string) bool {
 	from, to := f.marked()
 	return f.change(from, to, r, run)

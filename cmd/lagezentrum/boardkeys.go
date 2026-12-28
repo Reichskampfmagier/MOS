@@ -110,7 +110,7 @@ func (m model) boardKey(msg tea.KeyPressMsg, k string) (_ model, _ tea.Cmd, ok b
 // mouseOn — где мышь на картинке; не над доской — середина.
 func (b *boardTab) mouseOn(f boardFrame) board.Vec {
 	if b.mouse == (board.Vec{}) {
-		return f.size2()
+		return f.middle()
 	}
 	return b.mouse
 }
@@ -290,6 +290,11 @@ func (b *boardTab) menuItems() (out []boardItem) {
 		}
 		return out
 	}
+	return b.lookItems()
+}
+
+// lookItems — пункты меню F для выбранного.
+func (b *boardTab) lookItems() (out []boardItem) {
 	var arrows []*board.Arrow
 	var cards []*board.Card
 	for _, id := range b.sel {
@@ -345,7 +350,16 @@ func (b *boardTab) menuItems() (out []boardItem) {
 			}})
 		}
 	}
+	if len(out) == 0 && len(b.sel) == 1 && b.data.Group(b.sel[0]) != nil { // у безымянной не по чему щёлкнуть дважды
+		out = append(out, boardItem{winItem: winItem{key: "n", name: "name", plain: true}})
+	}
 	return out
+}
+
+// arrowLook — форма и концы стрелки.
+type arrowLook struct {
+	Shape board.Shape `json:"shape,omitempty"`
+	Ends  board.Ends  `json:"ends,omitempty"`
 }
 
 func shapeOf(a *board.Arrow) board.Shape {
@@ -398,8 +412,12 @@ func (m model) boardMenuKey(b *boardTab, k string) (model, tea.Cmd) {
 }
 
 func (m model) boardChoose(b *boardTab, it boardItem) (model, tea.Cmd) {
-	if it.do == nil { // подпись
+	if it.do == nil { // подпись или название
 		for _, id := range b.sel {
+			if g := b.data.Group(id); g != nil {
+				g := *g
+				return m, m.boardOpen(b, &boardField{group: &g})
+			}
 			if a := b.data.Arrow(id); a != nil {
 				a := *a
 				return m, m.boardOpen(b, &boardField{arrow: &a})
@@ -414,13 +432,16 @@ func (m model) boardChoose(b *boardTab, it boardItem) (model, tea.Cmd) {
 	if b.menu.align {
 		ids = b.boxes()
 	}
-	cmd := m.boardEdit(b, func(d *board.Board) { it.do(d, ids) })
+	cmd, look := m.boardEdit(b, func(d *board.Board) { it.do(d, ids) }), m.tree.arrow
 	if !b.menu.align {
 		for _, id := range ids {
 			if a := b.data.Arrow(id); a != nil {
-				m.boardPic.shape, m.boardPic.ends = shapeOf(a), endsOf(a) // такой будет новая
+				m.tree.arrow = arrowLook{shapeOf(a), endsOf(a)} // такой будет новая
 			}
 		}
+	}
+	if look != m.tree.arrow {
+		cmd = tea.Batch(cmd, m.saveTree())
 	}
 	return m, cmd
 }
@@ -449,10 +470,9 @@ func (m model) boardHints() []theme.KeyHint {
 		return []theme.KeyHint{{Key: "double click", Do: "new card"}, {Key: "ctrl+drag", Do: "select"}, {Key: "g", Do: "group"}, {Key: "+/−", Do: "zoom"}, {Key: "ctrl+v", Do: "paste"}, {Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+click", Do: "open link"}}
 	}
 	h := []theme.KeyHint{}
-	if b.menu = (&boardMenu{}); len(b.menuItems()) > 0 {
+	if len(b.lookItems()) > 0 {
 		h = append(h, theme.KeyHint{Key: "f", Do: "look"})
 	}
-	b.menu = nil
 	if len(b.boxes()) > 1 {
 		h = append(h, theme.KeyHint{Key: "a", Do: "align"})
 	}

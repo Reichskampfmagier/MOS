@@ -600,7 +600,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.panel.field != nil && !m.help {
 		return m.propFieldKey(msg, k) // propedit.go
 	}
-	if b := m.shownBoard(); b != nil && b.field != nil && !m.help {
+	if b := m.shownBoard(); b != nil && b.field != nil && b.err == "" && !m.help {
 		return m.boardFieldKey(b, msg, k) // boardfield.go
 	}
 	if m.stamp != nil && !m.help {

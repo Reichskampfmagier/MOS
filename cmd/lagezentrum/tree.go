@@ -92,6 +92,7 @@ type treeState struct {
 
 	tables map[string]savedTable      // какой вид у базы данных и что раскрыто в её меню (side.go)
 	boards map[string]boardView       // место и масштаб досок (board.go)
+	arrow  arrowLook                  // вид последней изменённой стрелки: такой будет новая
 	shown  map[string]bool            // какие свойства видны над текстом (noteprops.go)
 	own    map[string]map[string]bool // и у каких файлов иначе
 
@@ -128,6 +129,7 @@ type treeSaved struct {
 
 	Tables map[string]savedTable `json:"tables,omitempty"` // базы данных, и закрытые (side.go)
 	Boards map[string]boardView  `json:"boards,omitempty"` // и доски (board.go)
+	Arrow  arrowLook             `json:"arrow,omitzero"`
 
 	Shown []string                   `json:"props,omitempty"`    // свойства, видные над текстом (noteprops.go)
 	Own   map[string]map[string]bool `json:"ownProps,omitempty"` // и где у файла иначе
@@ -208,6 +210,7 @@ func loadTree(base string) treeState {
 				t.tables[p] = x
 			}
 		}
+		t.arrow = s.Arrow
 		for p, x := range s.Boards {
 			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil {
 				t.boards[p] = x
@@ -246,7 +249,7 @@ func (m model) saveTree() tea.Cmd {
 	}
 	slices.Sort(s.Open)
 	s.Tables = maps.Clone(m.tree.tables)
-	s.Boards = m.tree.savedBoards()
+	s.Boards, s.Arrow = m.tree.savedBoards(), m.tree.arrow
 	s.Shown = slices.Sorted(maps.Keys(m.tree.shown))
 	s.Own = map[string]map[string]bool{}
 	for p, x := range m.tree.own {

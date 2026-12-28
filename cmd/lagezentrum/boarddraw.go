@@ -239,7 +239,6 @@ func (f boardFrame) namePx() int {
 
 // groupName — где имя группы: над её левым углом, не шире её; px — высота букв, 0 — не
 // влезает.
-
 func (f boardFrame) groupName(g board.Group, names *graphNames) (board.Rect, int) {
 	r := f.rect(g.Rect())
 	px := f.namePx()

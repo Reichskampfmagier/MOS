@@ -28,6 +28,14 @@ func TestBoardLinks(t *testing.T) {
 	if err := moved(t, b, "Река.md", "Озеро.md"); err != nil {
 		t.Fatal(err)
 	}
+	bad := strings.Replace(text, `"version": 1`, `"version": 2`, 1) // файл новее не трогается, и об этом сказано
+	put(t, b, "Новая.board", bad)
+	if err := moved(t, b, "Озеро.md", "Река.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := moved(t, b, "Река.md", "Озеро.md"); err == nil || get(t, b, "Новая.board") != bad {
+		t.Errorf("файл новее программы: %v", err)
+	}
 	got := get(t, b, "Рыба.board")
 	if want := strings.NewReplacer("Снасти", "Удочки", "Река", "Озеро").Replace(text); got != want {
 		t.Errorf("%s\nа нужно\n%s", got, want)

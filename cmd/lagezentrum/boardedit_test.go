@@ -451,7 +451,7 @@ func TestBoardFast(t *testing.T) {
 		start = time.Now()
 		for range n {
 			b.touch()
-			b.hit(f, f.size2(), true, names)
+			b.hit(f, f.middle(), true, names)
 		}
 		t.Logf("масштаб %.2f: кадр %v, что под мышью %v", zoom, took, time.Since(start)/n)
 		if took > 120*time.Millisecond {
@@ -459,4 +459,87 @@ func TestBoardFast(t *testing.T) {
 		}
 	}
 	boardShot(t, h.m, "big")
+}
+
+// Набранное не пропадает: запись не вышла — поле открывается снова, файл стал не
+// разобрать — ждёт, пока его исправят. На экране — то, что в файле.
+func TestBoardKeepsText(t *testing.T) {
+	h := hand(t, twoCards)
+	p := filepath.Join(h.m.base, "Рыба.board")
+	h.double(10, 1)
+	h.typ(" важное")
+	if err := os.Chmod(h.m.base, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	h.key("esc")
+	os.Chmod(h.m.base, 0o700)
+	if f := h.b().field; f == nil || string(f.text) != "один важное" || h.m.err == "" {
+		t.Fatalf("поле %+v, ошибка %q", f, h.m.err)
+	}
+	if err := os.WriteFile(p, []byte("{сломано"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.send(h.m.readBoard("Рыба.board")())
+	h.key("esc")
+	if h.b().err == "" || h.b().field == nil {
+		t.Fatal("поле закрылось, хотя писать некуда")
+	}
+	if err := os.WriteFile(p, []byte(twoCards), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.send(h.m.readBoard("Рыба.board")())
+	h.key("esc")
+	if c := h.file().Card("1"); c == nil || c.Text != "один важное" {
+		t.Fatalf("карточка %+v", c)
+	}
+	// Удаление не записалось — карточка снова на экране.
+	h.click(60, 1, 0)
+	os.Chmod(h.m.base, 0o500)
+	h.key("x", "enter")
+	os.Chmod(h.m.base, 0o700)
+	if h.b().data.Card("2") == nil {
+		t.Fatal("карточки нет на экране, а в файле есть")
+	}
+}
+
+// Esc при нажатой кнопке, потом движение мыши; слишком длинный текст можно укоротить.
+func TestBoardFieldEdges(t *testing.T) {
+	h := hand(t, strings.Replace(twoCards, "один", strings.Repeat("а", BoardTextMax+50), 1))
+	h.b().pick("1")
+	c := *h.b().data.Card("1")
+	h.m.boardOpen(h.b(), &boardField{card: &c})
+	h.key("backspace")
+	if n := len(h.b().field.text); n != BoardTextMax+49 {
+		t.Fatalf("знаков %d", n)
+	}
+	h = hand(t, twoCards)
+	h.double(10, 1)
+	h.down(10, 1, 0)
+	h.key("esc")
+	h.to(20, 1, 0)
+	h.up(20, 1, 0)
+}
+
+// Группе без имени название дают из меню; в read меню закрывается. Вид стрелки помнит база.
+func TestBoardMenus(t *testing.T) {
+	h := hand(t, twoCards)
+	h.click(10, 1, 0)
+	h.key("g", "enter")
+	h.key("f", "n")
+	h.typ("пара")
+	h.key("enter")
+	if g := h.file().Groups; len(g) != 1 || g[0].Name != "пара" {
+		t.Fatalf("группы %+v", g)
+	}
+	h = hand(t, strings.Replace(twoCards, `"arrows":[]`, `"arrows":[{"id":"9","from":"1","to":"2"}]`, 1))
+	h.m.saveTree()()
+	h.b().pick(h.b().data.Arrows[0].ID)
+	h.key("f", "e")
+	if a := loadTree(h.m.base).arrow; a.Shape != board.Elbow || a.Ends != board.One {
+		t.Fatalf("база помнит %+v", a)
+	}
+	h.key("ctrl+i")
+	if h.b().menu != nil {
+		t.Fatal("меню осталось в read")
+	}
 }

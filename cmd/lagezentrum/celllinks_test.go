@@ -12,7 +12,7 @@ func TestFollowValues(t *testing.T) {
 	b := treeBase(t)
 	put(t, b, "Люди/Лем.md", "")
 	put(t, b, "Книги/Солярис.md", "---\nавтор: \"[[Лем]]\"\nтеги: ['[[Лем|пан]]', x]\n---\n[[Лем]]\n")
-	put(t, b, "Доска.board", "---\nавтор: \"[[Лем]]\"\n---\n[[Лем]]\n")
+	put(t, b, "Доска.board", "---\nавтор: \"[[Лем]]\"\n---\n")
 	db := strings.Replace(shelfText, "Толстой", "[[Люди/Лем#Жизнь]]", 1)
 	put(t, b, "Полка.database", db)
 	was := map[string]string{}
@@ -25,7 +25,7 @@ func TestFollowValues(t *testing.T) {
 	if s := get(t, b, "Книги/Солярис.md"); s != "---\nавтор: \"[[Станислав]]\"\nтеги: ['[[Станислав|пан]]', x]\n---\n[[Станислав]]\n" {
 		t.Error(s)
 	}
-	if s := get(t, b, "Доска.board"); s != "---\nавтор: \"[[Станислав]]\"\n---\n[[Лем]]\n" { // текст доски — не заметка
+	if s := get(t, b, "Доска.board"); s != "---\nавтор: \"[[Станислав]]\"\n---\n" {
 		t.Error(s)
 	}
 	if s := get(t, b, "Полка.database"); strings.Count(s, "[[Люди/Станислав#Жизнь]]") != 1 || strings.Contains(s, "Люди/Лем") {

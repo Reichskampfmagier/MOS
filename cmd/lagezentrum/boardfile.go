@@ -84,9 +84,10 @@ func (m model) boardRead(msg boardReadMsg) (model, tea.Cmd) {
 
 // take — на доске теперь это; ответ — стало иначе.
 func (b *boardTab) take(text, head string, data *board.Board) bool {
-	if b.ready && b.err == "" && b.text == text {
+	if b.ready && b.err == "" && b.text == text && !b.stale {
 		return false
 	}
+	b.stale = false
 	b.ready, b.err, b.text, b.head, b.data = true, "", text, head, data
 	b.touch()
 	b.prune()
@@ -122,6 +123,7 @@ type boardOp struct {
 	change      func(*board.Board)
 	head        func(text string) (string, error)
 	back, again bool
+	field       *boardField // чем набрано: не записалось — откроется снова
 }
 
 // boardDoneMsg — действие записано (err — не вышло); дальше — файл, какой он теперь.
@@ -132,6 +134,8 @@ type boardDoneMsg struct {
 	head string
 	data *board.Board
 	err  error
+
+	field *boardField
 }
 
 // boardAct — выполнить действие: на экране сразу, на диск — в фоне, по порядку. Перед
@@ -152,13 +156,13 @@ func (m model) boardAct(b *boardTab, o boardOp) tea.Cmd {
 	base, ch := m.base, make(chan boardDoneMsg, 1)
 	m.jobs.add(func() {
 		r := o.run(base, path, &b.log)
-		r.base, r.b = base, b
+		r.base, r.b, r.field = base, b, o.field
 		ch <- r
 	})
 	return func() tea.Msg { return <-ch }
 }
 
-// edit — правка карточек, групп и стрелок. change выполняется дважды: над тем, что на
+// boardEdit — правка карточек, групп и стрелок. change выполняется дважды: над тем, что на
 // экране, и над свежим файлом.
 func (m model) boardEdit(b *boardTab, change func(*board.Board)) tea.Cmd {
 	return m.boardAct(b, boardOp{change: change})
@@ -284,12 +288,16 @@ func (m model) boardDone(msg boardDoneMsg) (model, tea.Cmd) {
 	}
 	if msg.err != nil {
 		m.err = safeName(msg.err.Error())
+		b.stale = true // на экране осталось незаписанное
+		if msg.field != nil && b.field == nil && m.shownBoard() == b && m.write() {
+			b.field = msg.field
+			b.touch()
+		}
 	}
 	if b.pending > 0 {
 		return m, nil
 	}
 	if msg.data == nil {
-		b.text = "" // на экране могло остаться незаписанное
 		return m, m.readBoard(path)
 	}
 	b.take(msg.text, msg.head, msg.data)
