@@ -251,6 +251,10 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.panelOn() && m.layout().inSide(ms.X) {
+		m.panelWheel(ms) // notepanel.go
+		return m, nil
+	}
 	if t := m.shownTable(); t != nil && t.field != nil && t.field.side { // поле в панели не уезжает
 		if t.field.date != nil {
 			m.dateWheel(t, ms)

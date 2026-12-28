@@ -71,6 +71,9 @@ type noteFacts struct {
 	props []fact
 	words int // -1 — ещё не сосчитаны
 	links *noteWeb
+
+	outline []outlineItem // outline.go; nil — ещё не сосчитано
+	rows    outlineCache  // его строки
 }
 
 type fact struct{ name, value string }

@@ -80,6 +80,7 @@ type model struct {
 	pos         [2]int                  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
 	part        int                     // сколько текста пройдено, в процентах (title.lua)
 	section     string                  // в каком разделе курсор
+	row         int                     // в какой он строке файла, с 0
 	notes       *noteTables             // таблицы в тексте заметок (notetable.go)
 	facts       map[string]*noteFacts   // факты открытых файлов (title.go)
 	asked       [2]int                  // размер сетки, который у Neovim уже попросили
@@ -418,7 +419,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.scr.selecting = bool(msg)
 		}
 	case nvimCursorMsg:
-		m.pos, m.part, m.section = [2]int{msg.line, msg.col}, msg.part, msg.section
+		m.pos, m.part, m.section, m.row = [2]int{msg.line, msg.col}, msg.part, msg.section, msg.row
 	case nvimTitleMsg:
 		return m.titleProps(msg) // title.go
 	case nvimNoteTablesMsg:
@@ -440,6 +441,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.notePaste(msg), nil // notetableedit.go
 	case noteTypeMsg:
 		return m.noteType(msg), nil
+	case nvimOutlineMsg:
+		return m.outlineCame(msg), nil // outline.go
 	case nvimWordsMsg:
 		return m.titleWords(msg), nil
 	case webMsg:

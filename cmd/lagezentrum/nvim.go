@@ -54,6 +54,7 @@ type nvimSelectMsg bool
 type nvimCursorMsg struct {
 	line, col, part int
 	section         string
+	row             int // строка файла, с 0
 }
 
 // nvimErrMsg — запрос к Neovim не выполнился.
@@ -196,8 +197,8 @@ func (e *editor) redraw(updates ...[]any) {
 
 // notify — свои уведомления из init.lua и сторожей: rpcnotify(0, 'lagezentrum', …).
 func (e *editor) notify(args ...any) {
-	if len(args) == 5 && args[0] == "cursor" {
-		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2]), part: toInt(args[3]), section: toStr(args[4])})
+	if len(args) == 6 && args[0] == "cursor" {
+		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2]), part: toInt(args[3]), section: toStr(args[4]), row: toInt(args[5])})
 	}
 	if len(args) == 3 && args[0] == "title" {
 		e.send(nvimTitleMsg{toStr(args[1]), toStr(args[2])})
@@ -224,6 +225,9 @@ func (e *editor) notify(args ...any) {
 			out = append(out, toInt(x))
 		}
 		e.send(out)
+	}
+	if len(args) == 3 && args[0] == "outline" {
+		e.send(nvimOutlineMsg{toStr(args[1]), toStr(args[2])})
 	}
 	if len(args) == 3 && args[0] == "words" {
 		e.send(nvimWordsMsg{toStr(args[1]), toInt(args[2])})

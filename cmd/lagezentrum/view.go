@@ -145,7 +145,9 @@ func (m model) frame(st theme.Styles, l layout) string {
 		top = cut(top, "┬", name)
 		bottom = cut(bottom, "┴", foot)
 		for i := range edit {
-			edit[i] = ansi.Truncate(edit[i], l.sideX-1-l.editX, "")
+			if l.over { // иначе редактор и так ровно до панели
+				edit[i] = ansi.Truncate(edit[i], l.sideX-1-l.editX, "")
+			}
 		}
 	}
 	b.WriteString(joint(st, "┌") + top + joint(st, "┐") + "\n")

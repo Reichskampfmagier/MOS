@@ -216,11 +216,17 @@ end
 ---------------------------------------------------------------- счёт
 
 -- Слова и заголовки считаются в другом потоке: длинная заметка набор не задерживает.
+local outlined = {} -- буфер → оглавление, о котором Lagezentrum знает (outline.go)
 local info = {} -- буфер → {tick, heads = {{строка с 0, текст}…}}
 local count = vim.uv.new_work(function(buf, tick, skip, brht, text)
 	local words, heads, row, fence = 0, {}, 0, nil
+	local fresh -- блок журнала начался, а текста ещё не было
 	for l in (text .. '\n'):gmatch('(.-)\n') do
-		local stamp = brht and l:match('^###### %d%d%d%d%-%d%d%-%d%d %d%d:%d%d%s*$')
+		local stamp = brht and l:match('^###### (%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)%s*$')
+		if stamp then
+			fence, fresh = nil, true
+			heads[#heads + 1] = row .. ' 0 ' .. stamp
+		end
 		if row >= skip and not stamp then
 			local f = l:match('^%s*(```+)') or l:match('^%s*(~~~+)')
 			if fence then
@@ -229,7 +235,15 @@ local count = vim.uv.new_work(function(buf, tick, skip, brht, text)
 				fence = f
 			else
 				local marks, h = l:match('^(#+)%s+(.-)%s*#*%s*$')
-				if marks and #marks <= 6 and h ~= '' then heads[#heads + 1] = row .. ' ' .. h end
+				if marks and #marks <= 6 and h ~= '' then
+					heads[#heads + 1] = row .. (fresh and ' 8 ' or ' ' .. #marks .. ' ') .. h
+					fresh = nil
+				end
+			end
+			if fresh and not f and l:find('%S') then
+				local cut = #l > 400 and l:sub(1, 400):gsub('[\192-\255][\128-\191]*$', '') or l
+				heads[#heads + 1] = row .. ' 9 ' .. cut
+				fresh = nil
 			end
 			for w in l:gmatch('%S+') do
 				if w:find('[%w\195-\225\227-\244]') then words = words + 1 end
@@ -241,8 +255,14 @@ local count = vim.uv.new_work(function(buf, tick, skip, brht, text)
 end, vim.schedule_wrap(function(buf, tick, words, heads)
 	if not api.nvim_buf_is_valid(buf) then return end
 	local list = {}
-	for row, text in heads:gmatch('(%d+) ([^\n]*)') do table.insert(list, {tonumber(row), text}) end
+	for row, kind, text in heads:gmatch('(%d+) (%d) ([^\n]*)') do
+		if kind ~= '0' and kind ~= '9' then table.insert(list, {tonumber(row), text}) end
+	end
 	info[buf] = {tick = tick, heads = list}
+	if outlined[buf] ~= heads then
+		outlined[buf] = heads
+		vim.rpcnotify(0, 'lagezentrum', 'outline', api.nvim_buf_get_name(buf), heads)
+	end
 	vim.rpcnotify(0, 'lagezentrum', 'words', api.nvim_buf_get_name(buf), words)
 	if buf == api.nvim_get_current_buf() then lagezentrum_cursor() end
 end))
@@ -256,12 +276,13 @@ local function recount(buf)
 	count:queue(buf, tick, h.hide, journal(buf), table.concat(api.nvim_buf_get_lines(buf, 0, -1, true), '\n'))
 end
 
--- lagezentrum_where — сколько пройдено (в процентах; -1 — неизвестно) и в каком
--- разделе курсор.
+-- lagezentrum_where — сколько пройдено (в процентах; -1 — неизвестно), в каком разделе
+-- курсор и в какой строке файла (с 0).
 function _G.lagezentrum_where()
 	local buf = api.nvim_get_current_buf()
-	if not is(buf) then return -1, '' end
-	local row, from = fn.line('.') - 1, head(buf).hide
+	local row = fn.line('.') - 1
+	if not is(buf) then return -1, '', row end
+	local from = head(buf).hide
 	local n = api.nvim_buf_line_count(buf) - from - 1
 	local part = n > 0 and math.floor(100 * math.max(row - from, 0) / n + 0.5) or 100
 	local heads = info[buf] and info[buf].heads or {}
@@ -270,7 +291,45 @@ function _G.lagezentrum_where()
 		local mid = math.ceil((lo + hi) / 2)
 		if heads[mid][1] <= row then lo = mid else hi = mid - 1 end
 	end
-	return part, heads[lo] and heads[lo][2] or ''
+	return part, heads[lo] and heads[lo][2] or '', row
+end
+
+-- lagezentrum_jump — курсор — к заголовку в строке row (с 0) или, если есть stamp, к блоку
+-- журнала с этим временем. Текст могли сменить после счёта — ищется ближайший такой же.
+-- Раздел встаёт наверх, но ниже конца текста не листается.
+function _G.lagezentrum_jump(row, stamp)
+	local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+	local text
+	for _, h in ipairs(info[buf] and info[buf].heads or {}) do
+		if h[1] == row then text = h[2] end
+	end
+	local function same(l)
+		if stamp ~= '' then return l == '###### ' .. stamp end
+		return l:match('^#+%s+(.-)%s*#*%s*$') == text
+	end
+	local lines = api.nvim_buf_get_lines(buf, 0, -1, true)
+	local to
+	for d = 0, #lines do
+		for _, i in ipairs({row + 1 - d, row + 1 + d}) do
+			if not to and lines[i] and same(lines[i]) then to = i end
+		end
+		if to then break end
+	end
+	if not to then return end
+	_G.lagezentrum_jump_go = function()
+		api.nvim_win_set_cursor(win, {#lines, 0})
+		vim.cmd('noautocmd normal! zb')
+		local last = fn.line('w0')
+		local at = stamp ~= '' and math.min(to + 1, #lines) or to
+		api.nvim_win_set_cursor(win, {at, stamp == '' and #lines[to]:match('^#+%s+') or 0})
+		fn.winrestview({topline = math.min(to, last), topfill = 0, skipcol = 0})
+		update()
+	end
+	if fn.mode():match('^[vVsS\22\19]') then -- выделение сначала снимается
+		api.nvim_feedkeys(api.nvim_replace_termcodes('<Esc><Cmd>lua lagezentrum_jump_go()<CR>', true, true, true), 'ni', false)
+	else
+		lagezentrum_jump_go()
+	end
 end
 
 -------------------------------------------------------------- события
@@ -278,6 +337,10 @@ end
 local group = api.nvim_create_augroup('lagezentrum_title', {})
 local function own(a) return a.buf == api.nvim_get_current_buf() end
 api.nvim_create_autocmd({'BufWinEnter', 'FileType', 'BufFilePost'}, {group = group, callback = function(a)
+	if a.event == 'BufFilePost' then -- имя новое: слова и оглавление Lagezentrum ждёт под ним
+		if info[a.buf] then info[a.buf].tick = -1 end
+		outlined[a.buf] = nil
+	end
 	if not own(a) then return end
 	if is(a.buf) and not opened[a.buf] and fn.line('.') <= head(a.buf).hide then -- открыли: курсор — на текст
 		if not journal(a.buf) then api.nvim_win_set_cursor(0, {head(a.buf).hide + 1, 0}) end
@@ -311,5 +374,5 @@ api.nvim_create_autocmd({'TextChanged', 'TextChangedI', 'TextChangedP'}, {group 
 	later:start(250, 0, vim.schedule_wrap(function() if api.nvim_buf_is_valid(a.buf) then recount(a.buf) end end))
 end})
 api.nvim_create_autocmd('BufWipeout', {group = group, callback = function(a)
-	for _, t in ipairs({cache, opened, plain, placed, told, info}) do t[a.buf] = nil end
+	for _, t in ipairs({cache, opened, plain, placed, told, info, outlined}) do t[a.buf] = nil end
 end})

@@ -157,12 +157,16 @@ func (m model) syncPanel() {
 	if p := m.panel; p.path != m.file {
 		*p = notePanel{path: m.file, low: p.low}
 	}
+	if _, h, ok := m.screenPlace(screenOutline); ok {
+		m.syncOutline(h)
+	}
 }
 
 // ——— Клавиши ———
 
 // panelKey — клавиша в панели.
 func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
+	name, _, h := m.panelNow()
 	switch k {
 	case "esc", "backspace":
 		m.err, m.focus = "", focusEditor
@@ -170,11 +174,18 @@ func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 		if !m.panelMerged() {
 			m.panel.low = !m.panel.low
 		}
+	default:
+		if name == screenOutline {
+			return m.outlineKey(k, h)
+		}
 	}
 	return m, nil
 }
 
 func (m model) panelHints() (h []theme.KeyHint, own bool) {
+	if name, _, _ := m.panelNow(); name == screenOutline && len(m.outlineRows()) > 0 {
+		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "enter", Do: "go to"})
+	}
 	if !m.panelMerged() {
 		h = append(h, theme.KeyHint{Key: "tab", Do: "other half"})
 	}
@@ -212,7 +223,61 @@ func (m model) panelClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.panelEnter(ms.Y)
+	if name, i := m.panelRowAt(ms.X, ms.Y); name == screenOutline {
+		if rows := m.outlineRows(); i < len(rows) {
+			m.panel.outline.moveTo(rows, i)
+			return m.outlineGo(rows[i])
+		}
+	}
 	return m, nil
+}
+
+// panelRowAt — экран под мышью и строка его списка; name "" — мимо.
+func (m model) panelRowAt(x, y int) (name string, row int) {
+	l := m.layout()
+	if !m.panelOn() || !l.open || m.menu || m.help || x < l.sideX || x >= l.sideX+l.sideW {
+		return "", 0
+	}
+	p := m.panelPlace(l.h)
+	for k := range 2 {
+		if at := y - 1 - p.y[k]; at >= 0 && at < p.h[k] {
+			name = m.panelScreen(k == 1)
+			if s := m.panel.list(name); s != nil {
+				at += s.top
+			}
+			return name, at
+		}
+	}
+	return "", 0
+}
+
+// list — список экрана name; nil — там не список.
+func (p *notePanel) list(name string) *sideState {
+	if name == screenOutline {
+		return &p.outline
+	}
+	return nil
+}
+
+// listRows — его строки.
+func (m model) listRows(name string) []sideRow {
+	if name == screenOutline {
+		return m.outlineRows()
+	}
+	return nil
+}
+
+// panelWheel — колесо листает список под мышью; курсор остаётся в видимом.
+func (m model) panelWheel(ms tea.Mouse) {
+	name, _ := m.panelRowAt(ms.X, ms.Y)
+	s := m.panel.list(name)
+	if s == nil || s.ask || ms.Button != tea.MouseWheelUp && ms.Button != tea.MouseWheelDown {
+		return
+	}
+	_, h, _ := m.screenPlace(name)
+	rows := m.listRows(name)
+	s.top = max(min(s.top+3-6*btoi(ms.Button == tea.MouseWheelUp), len(rows)-h), 0)
+	s.moveTo(rows, max(min(s.index(rows), s.top+h-1), s.top))
 }
 
 // panelEnter — мышь в строке y экрана: курсор — в той половине, что под ней.
@@ -235,6 +300,11 @@ func (m model) panelHover(x, y int) {
 		return
 	}
 	m.panelEnter(y)
+	if name, i := m.panelRowAt(x, y); m.panel.list(name) != nil {
+		if s, rows := m.panel.list(name), m.listRows(name); i < len(rows) && !s.ask {
+			s.moveTo(rows, i)
+		}
+	}
 }
 
 // ——— Вид ———
@@ -261,10 +331,13 @@ func (m model) panelRows(st theme.Styles, l layout) []string {
 			out = append(out, fitRows(m.screenRows(st, m.panelScreen(k == 1), l.sideW, p.h[k]), l.sideW, p.h[k])...)
 		}
 	}
-	return fitRows(out, l.sideW, l.h)
+	return out
 }
 
 // screenRows — экран name: h строк по w знаков.
 func (m model) screenRows(st theme.Styles, name string, w, h int) []string {
+	if name == screenOutline {
+		return m.outlineView(st, w, h)
+	}
 	return nil
 }
