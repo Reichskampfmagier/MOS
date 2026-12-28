@@ -388,11 +388,10 @@ function _G.lagezentrum_table_set(n, id, from, to, old, new, r)
 	done(n, buf)
 end
 
--- lagezentrum_table_undo — отмена или возврат; ответ приходит, что бы ни вышло: его ждут
--- клавиши.
-function _G.lagezentrum_table_undo(n, cmd)
+-- answer — выполнить f по просьбе n и ответить, что бы ни вышло: ответа ждут клавиши.
+local function answer(n, f)
 	local buf = api.nvim_get_current_buf()
-	local ok, err = pcall(lagezentrum_undo, cmd)
+	local ok, err = pcall(f)
 	if api.nvim_buf_is_valid(buf) and bufs[buf] then
 		update(buf)
 		if buf == api.nvim_get_current_buf() then settle() end
@@ -403,9 +402,14 @@ function _G.lagezentrum_table_undo(n, cmd)
 	if not ok then error(err, 0) end
 end
 
+-- lagezentrum_table_undo — отмена или возврат.
+function _G.lagezentrum_table_undo(n, cmd)
+	answer(n, function() lagezentrum_undo(cmd) end)
+end
+
 -- lagezentrum_table_new — новая таблица под абзацем курсора (insert.go): три столбца и
 -- две строки, вокруг — по пустой строке.
-function _G.lagezentrum_table_new()
+local function new()
 	if not lagezentrum_insert_ready() then return end
 	local buf, l = api.nvim_get_current_buf(), fn.line('.') - 1
 	deselect()
@@ -452,6 +456,7 @@ function _G.lagezentrum_table_new()
 		vim.rpcnotify(0, 'lagezentrum', 'notenew', t.id)
 	end
 end
+function _G.lagezentrum_table_new(n) answer(n, new) end
 
 -- lagezentrum_table_into — в таблицу, где стоит строка row (с 0): Backspace под ней и
 -- Delete над ней к скрытым строкам ничего не приклеивают.

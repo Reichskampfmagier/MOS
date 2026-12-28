@@ -178,7 +178,8 @@ func (m model) insertPick(i int) model {
 		return m
 	}
 	m.insert = nil
-	if !m.ed.lua("lagezentrum_table_new()") {
+	if !m.ed.lua("lagezentrum_table_new(...)", m.notes.wait()) {
+		m.notes.waiting = 0 // ответа не будет
 		m.err = "nvim: " + errLost.Error()
 	}
 	return m

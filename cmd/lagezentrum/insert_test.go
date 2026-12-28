@@ -79,8 +79,8 @@ func TestInsertNowhere(t *testing.T) {
 	lv := newLive(t, "один\nдва\n", 100, 24)
 	lv.pump("текст", func(m model) bool { return m.scr != nil && m.scr.mode == "normal" && m.pos[0] > 0 })
 	lv.press("down ctrl+p")
-	lv.settle()
-	if lv.m.insert != nil || lv.m.pos[0] != 2 {
+	lv.pump("курсор ниже", func(m model) bool { return m.pos[0] == 2 })
+	if lv.m.insert != nil {
 		t.Fatalf("read: меню %v, курсор %v", lv.m.insert, lv.m.pos)
 	}
 	lv.write()

@@ -183,3 +183,17 @@ func TestNoteCellsBack(t *testing.T) {
 		}
 	}
 }
+
+// Ctrl+P, b и сразу буквы, не дожидаясь Neovim: они ложатся в заголовки.
+func TestNoteTableNewFast(t *testing.T) {
+	lv := newNoted(t, "", 80, 24)
+	lv.write()
+	lv.press("ctrl+p")
+	lv.typ(txt("bщука")...)
+	lv.typ(keyed("enter"))
+	lv.typ(txt("сом")...)
+	lv.typ(keyed("enter"))
+	if got, _, _ := strings.Cut(lv.buf(), "\n"); got != "| щука | сом |  |" {
+		t.Fatalf("получилось:\n%s", lv.buf())
+	}
+}

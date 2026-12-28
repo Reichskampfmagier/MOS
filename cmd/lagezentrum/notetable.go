@@ -32,7 +32,7 @@ type noteTables struct {
 	all map[int]*noteTable
 	seq int
 
-	undoing int               // просьба об отмене: пока не ответили, клавиши ждут
+	waiting int               // просьба, после которой таблица другая: пока не ответили, клавиши ждут
 	late    []tea.KeyPressMsg // эти клавиши
 
 	edited int // просьба с последней правкой и её файл
@@ -339,16 +339,16 @@ func (n *noteTables) clamp() {
 	n.col = max(min(n.col, t.cols-1), 0)
 }
 
-// noteCame — Neovim сказал, где курсор. Ждали отмены — теперь клавиши, которые нажали
-// тем временем.
+// noteCame — Neovim сказал, где курсор. Ждали отмены или новой таблицы — теперь
+// клавиши, которые нажали тем временем.
 func (m model) noteCame(msg nvimNoteAtMsg) (model, tea.Cmd) {
 	m = m.noteAt(msg)
 	n := m.notes
-	if n.undoing == 0 || msg.seq < n.undoing {
+	if n.waiting == 0 || msg.seq < n.waiting {
 		return m, nil
 	}
 	late := n.late
-	n.undoing, n.late = 0, nil
+	n.waiting, n.late = 0, nil
 	var cmds []tea.Cmd
 	for _, k := range late {
 		var cmd tea.Cmd
@@ -360,10 +360,14 @@ func (m model) noteCame(msg nvimNoteAtMsg) (model, tea.Cmd) {
 
 // noteUndo — общая с текстом отмена: undo или redo.
 func (m model) noteUndo(cmd string) {
-	n := m.notes
+	m.ed.lua("lagezentrum_table_undo(...)", m.notes.wait(), cmd)
+}
+
+// wait — номер просьбы, ответа на которую ждут клавиши.
+func (n *noteTables) wait() int {
 	n.seq++
-	n.undoing = n.seq
-	m.ed.lua("lagezentrum_table_undo(...)", n.seq, cmd)
+	n.waiting = n.seq
+	return n.seq
 }
 
 // noteAt — курсор туда, где он у Neovim.
@@ -437,7 +441,7 @@ func (n *noteTables) mark(t *noteTable, col int) {
 
 // noteKeyOn — клавиша — таблице в заметке; ok — false: она не для неё.
 func (m model) noteKeyOn(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
-	if n := m.notes; n.undoing > 0 && m.focus == focusEditor && !m.help {
+	if n := m.notes; n.waiting > 0 && m.focus == focusEditor && !m.help {
 		n.late = append(n.late, msg) // таблица сейчас станет другой
 		return m, nil, true
 	}
