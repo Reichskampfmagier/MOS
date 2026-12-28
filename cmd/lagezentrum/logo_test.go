@@ -1,24 +1,37 @@
 package main
 
 import (
+	"bytes"
 	"image/color"
 	"testing"
+
+	"mos/internal/theme"
 )
 
-// logo.svg разбирается целиком: три контура, прорези маски.
+// logo.svg разбирается целиком: буквы и черта, без красных линий объёма.
 func TestLogoParse(t *testing.T) {
 	if parseErr != nil {
 		t.Fatal(parseErr)
 	}
-	if len(parsedLogo.paths) != 3 || len(parsedLogo.cuts) < 30 {
-		t.Errorf("контуров %d, прорезей %d", len(parsedLogo.paths), len(parsedLogo.cuts))
+	n := 0
+	for _, o := range parsedLogo.paths[0] {
+		if o.op == 'Z' {
+			n++
+		}
+	}
+	if len(parsedLogo.paths) != 1 || n != 89 {
+		t.Errorf("путей %d, контуров в первом %d", len(parsedLogo.paths), n)
+	}
+	if bytes.Contains(logoSVG, []byte("stroke")) {
+		t.Error("в logo.svg остались линии")
 	}
 	if _, err := parsePath("M0 0 l1 1", &svgLogo{}); err == nil {
 		t.Error("относительная команда принята")
 	}
 }
 
-// Логотип — своей ширины; не влезает по высоте — меньше. Картинка — с буквами и с прорезями.
+// Логотип — своей ширины; не влезает по высоте — меньше. Картинка — с буквами и
+// с просветами между полосами.
 func TestLogoBox(t *testing.T) {
 	const want = 70
 	cols, rows, ok := logoBox(10, 20, 200, 50)
@@ -63,5 +76,26 @@ func TestLogoWaitsForBackground(t *testing.T) {
 	}
 	if _, cmd := m.Update(bgTimeoutMsg{}); cmd == nil {
 		t.Error("логотип не уходит и после ожидания фона")
+	}
+}
+
+// Экран входа и «нет доступа к архиву» чёрные при любой внутренней теме; открытая
+// база — в своей.
+func TestEntryBlack(t *testing.T) {
+	fresh(t)
+	black := theme.ForPage(theme.PageBlack).Bg
+	for _, name := range theme.PageThemes {
+		m := setupModel(t, settings{Theme: name})
+		if !m.setup.shown || m.View().BackgroundColor != black {
+			t.Errorf("%s: фон экрана входа %v", name, m.View().BackgroundColor)
+		}
+		m.setup.shown, m.locked = false, true
+		if m.View().BackgroundColor != black {
+			t.Errorf("%s: фон без доступа к архиву %v", name, m.View().BackgroundColor)
+		}
+		m.locked, m.open = false, true
+		if want := theme.ForPage(name).Bg; m.View().BackgroundColor != want {
+			t.Errorf("%s: фон базы %v, нужно %v", name, m.View().BackgroundColor, want)
+		}
 	}
 }

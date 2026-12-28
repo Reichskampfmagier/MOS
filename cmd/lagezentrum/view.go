@@ -18,6 +18,9 @@ const WindowTitle = "Lagezentrum"
 
 // View — кадр.
 func (m model) View() tea.View {
+	if m.logoShown() { // экраны с логотипом чёрные при любой внутренней теме (logo.go)
+		m.st = entrySt
+	}
 	v := tea.NewView(m.render())
 	v.AltScreen = true                      // полноэкранная: в базе задерживаешься
 	v.KeyboardEnhancements = theme.Keyboard // протокол kitty: Ctrl+H — не Backspace, клавиши на любой раскладке

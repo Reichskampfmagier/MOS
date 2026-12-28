@@ -22,13 +22,16 @@ import (
 	"mos/internal/theme"
 )
 
-// Логотип Lagezentrum — «/agezentrum» с прорезями, которые растут книзу
-// (logo.svg, макет автора «Пустоты растут книзу»). Рисуется из SVG под
-// настоящий размер знака в пикселях: картинка kitty (заполнители,
-// theme.Pics), как логотип MOS на экране входа. Цвет — самый яркий серый темы. Без картинок — слово.
+// Логотип Lagezentrum — «/agezentrum» из крупных полос над чертой (logo.svg — буквы
+// из макета автора «Сетка 3, крупные полосы», без его красных линий объёма).
+// Рисуется из SVG под настоящий размер знака в пикселях: картинка kitty
+// (заполнители, theme.Pics), как логотип MOS на экране входа. Цвет — самый яркий
+// серый. Без картинок — слово.
 //
-// Из SVG берётся только то, что в нём есть: контуры букв (M, L, H, Q, Z)
-// и прорези — чёрные полосы маски.
+// Из SVG берётся только то, что в нём есть: контуры (M, L, H, Q, Z).
+
+// entrySt — цвета экранов с логотипом: фон у них чёрный при любой внутренней теме.
+var entrySt = theme.ForPage(theme.PageBlack)
 
 //go:embed logo.svg
 var logoSVG []byte
@@ -45,11 +48,9 @@ type pathOp struct {
 	p  []float64
 }
 
-// svgLogo — разобранный логотип: контуры, прорези (y от, y до) и рамка
-// контуров.
+// svgLogo — разобранный логотип: контуры и их рамка.
 type svgLogo struct {
 	paths          [][]pathOp
-	cuts           [][2]float64
 	x0, y0, x1, y1 float64
 }
 
@@ -74,24 +75,14 @@ func parseLogo(data []byte) (svgLogo, error) {
 		for _, a := range el.Attr {
 			attr[a.Name.Local] = a.Value
 		}
-		switch el.Name.Local {
-		case "rect":
-			if attr["fill"] != "#000" {
-				continue
-			}
-			y, err1 := strconv.ParseFloat(attr["y"], 64)
-			h, err2 := strconv.ParseFloat(attr["height"], 64)
-			if err1 != nil || err2 != nil {
-				return l, errors.New("logo: bad rect")
-			}
-			l.cuts = append(l.cuts, [2]float64{y, y + h})
-		case "path":
-			p, err := parsePath(attr["d"], &l)
-			if err != nil {
-				return l, err
-			}
-			l.paths = append(l.paths, p)
+		if el.Name.Local != "path" {
+			continue
 		}
+		p, err := parsePath(attr["d"], &l)
+		if err != nil {
+			return l, err
+		}
+		l.paths = append(l.paths, p)
 	}
 	if len(l.paths) == 0 {
 		return l, errors.New("logo: no paths")
@@ -200,19 +191,9 @@ func drawLogo(c color.Color, w, h int) *image.NRGBA {
 	r, g, b, _ := c.RGBA()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for py := range h {
-		// Прорези: какая доля ряда пикселей в них.
-		y0, y1 := by+(float64(py)-oy)/s, by+(float64(py+1)-oy)/s
-		cut := 0.0
-		for _, c := range l.cuts {
-			cut += max(min(y1, c[1])-max(y0, c[0]), 0)
-		}
-		keep := 1 - min(cut/(y1-y0), 1)
 		for px := range w {
-			a := float64(mask.AlphaAt(px, py).A) * keep
-			if a <= 0 {
-				continue
-			}
-			img.SetNRGBA(px, py, color.NRGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(math.Round(a))})
+			a := mask.AlphaAt(px, py).A
+			img.SetNRGBA(px, py, color.NRGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), a})
 		}
 	}
 	return img
@@ -250,7 +231,7 @@ func (m model) logoSpec(maxRows int) (theme.PicSpec, bool) {
 	if !ok || m.logoPics == nil {
 		return theme.PicSpec{}, false
 	}
-	c := m.st.Gray[3]
+	c := entrySt.Gray[3]
 	w, h := cols*m.cw, rows*m.ch
 	key := fmt.Sprintf("%dx%d %v", w, h, c)
 	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
@@ -265,7 +246,7 @@ func (m model) logoLines(maxRows int) []string {
 	if spec, ok := m.logoSpec(maxRows); ok {
 		return logo.Placeholders(m.logoPics, spec.Key, spec.Cols, spec.Rows)
 	}
-	return []string{lipgloss.NewStyle().Foreground(m.st.Gray[3]).Bold(true).Render("Lagezentrum")}
+	return []string{lipgloss.NewStyle().Foreground(entrySt.Gray[3]).Bold(true).Render("Lagezentrum")}
 }
 
 // logoShown — логотип сейчас на экране (экран первого входа или «нет
