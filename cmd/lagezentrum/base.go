@@ -131,15 +131,18 @@ type mountsMsg struct{ err error }
 type baseCheckMsg struct{}
 
 // openMounts — /proc/self/mountinfo, прочитанный до конца: poll сообщит
-// о следующем изменении. Тестовая папка — не следим.
+// о следующем изменении. Тестовая папка — не следим. Открывается мимо os.Open: тот
+// подписал бы файл на события ещё и у себя, а каждое изменение ядро сообщает только
+// первому, кто спросит, — и закрытие архива до нас могло не дойти.
 func openMounts() *os.File {
 	if os.Getenv(BaseEnv) != "" {
 		return nil
 	}
-	f, err := os.Open("/proc/self/mountinfo")
+	fd, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil
 	}
+	f := os.NewFile(uintptr(fd), "mountinfo")
 	drain(f)
 	return f
 }
@@ -322,6 +325,21 @@ func (m model) baseClosed() model {
 	m.graph.clear()
 	m.prefs = prefs{}
 	return m
+}
+
+// late — сообщение от Neovim, а базы уже нет: оно опоздало.
+func (m model) late(msg tea.Msg) bool {
+	if m.open {
+		return false
+	}
+	switch msg.(type) {
+	case redrawMsg, nvimStartedMsg, nvimErrMsg, nvimStampMsg, nvimStaleMsg, nvimStalePropsMsg, nvimUnbornMsg, nvimConflictMsg,
+		nvimPropsMsg, nvimFormatMsg, nvimHeadsMsg, nvimInsertGoneMsg, nvimLinksMsg, nvimLinkMsg, nvimBackMsg, nvimOfferMsg,
+		nvimNoteTablesMsg, nvimNoteAtMsg, nvimNoteNewMsg, nvimNoteStrayMsg, nvimNotePasteMsg, nvimNoteSelMsg, nvimSelectMsg,
+		nvimCursorMsg, nvimOutlineMsg, nvimClosedMsg, nvimFileMsg, nvimSplitMsg, nvimCopyMsg, nvimTitleMsg, nvimWordsMsg:
+		return true
+	}
+	return false
 }
 
 // sender — куда Neovim шлёт сообщения: в программу (main ставит p.Send,

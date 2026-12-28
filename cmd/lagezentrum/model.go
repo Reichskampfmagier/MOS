@@ -248,6 +248,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func isAlt(k tea.Key) bool { return k.Code == tea.KeyLeftAlt || k.Code == tea.KeyRightAlt }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
+	if m.late(msg) {
+		return m, nil // base.go
+	}
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg, bgTimeoutMsg:
 		m.ready = true // цвет не нужен, фон у окна свой: важно, что терминал ответил
@@ -341,6 +344,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case blinkMsg:
 		return m.blink(time.Time(msg))
 	case treeReadMsg:
+		if m.open && m.mounts != nil && msg.base == m.base && msg.errs[""] != "" && !isBase(m.base) {
+			return m.baseCheck() // не прочёлся корень: базы нет (base.go); без mounts её и так проверяет таймер
+		}
 		return m.treeRead(msg), nil // tree.go
 	case treeChangedMsg:
 		return m.treeChanged(msg) // tree.go

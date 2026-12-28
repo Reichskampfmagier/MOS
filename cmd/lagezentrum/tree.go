@@ -277,11 +277,14 @@ func (m model) saveTree() tea.Cmd {
 		}
 		s.Tabs = append(s.Tabs, savedTab{f, m.nums[i], m.pairs[f].file, m.pairs[f].right})
 	}
-	path := filepath.Join(m.base, TreeFile)
+	base, path := m.base, filepath.Join(m.base, TreeFile)
 	return func() tea.Msg {
 		data, err := json.Marshal(s)
 		if err == nil {
 			err = writeFileMode(path, data, 0o600)
+		}
+		if err != nil && !isBase(base) {
+			err = nil // архив закрыли раньше: писать некуда, и об этом скажет экран
 		}
 		return treeSavedMsg{err}
 	}
