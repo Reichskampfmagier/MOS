@@ -93,13 +93,14 @@ local function paint(buf)
 	api.nvim_buf_clear_namespace(buf, ns, 0, -1)
 	for _, t in ipairs(bufs[buf].list) do
 		for r = t.first, t.last do
-			local top = r == t.first and {mark(t.id, 't')} or nil
 			api.nvim_buf_set_extmark(buf, ns, r, 0, {
 				end_col = #t.lines[r - t.first + 1], conceal = '', priority = 250, undo_restore = false,
 				virt_text = mark(t.id, r - t.first), virt_text_pos = 'overlay', hl_mode = 'combine',
-				virt_lines = top, virt_lines_above = true,
 			})
 		end
+		-- На знак правее начала строки: там стоит название (title.lua), а в одном месте
+		-- порядок строк случайный — рамка оказалась бы над ним.
+		api.nvim_buf_set_extmark(buf, ns, t.first, 1, {virt_lines = {mark(t.id, 't')}, virt_lines_above = true, undo_restore = false})
 		api.nvim_buf_set_extmark(buf, ns, t.last, 0, {virt_lines = {mark(t.id, 'b')}, undo_restore = false})
 	end
 end

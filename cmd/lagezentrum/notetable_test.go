@@ -322,3 +322,32 @@ func TestNoteTableSplit(t *testing.T) {
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}) // ссылка — в новой вкладке
 	lv.pump("по ссылке", func(m model) bool { return m.file == "б.md" })
 }
+
+// Рамка таблицы в начале заметки — под названием, как бы таблица туда ни попала.
+func TestNoteTableUnderTitle(t *testing.T) {
+	const alone = "| а | б |\n|---|---|\n| 1 | 2 |\n\n"
+	for _, c := range []struct{ name, text, keys string }{
+		{"новая в пустой", "", "ctrl+p b esc"},
+		{"открыли", alone, ""},
+		{"правка заголовка", alone, "enter 'x enter"},
+		{"столбец", alone, "ctrl+right"},
+		{"отмена", alone, "enter 'x enter ctrl+z"},
+		{"удалили текст над ней", "а\n" + alone, "delete delete"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lv := titled(t, "n.md", c.text, 80, 30)
+			lv.write()
+			lv.settle()
+			for _, k := range strings.Fields(c.keys) {
+				lv.press(k)
+				lv.settle()
+			}
+			rows := lv.column()
+			name := slices.IndexFunc(rows, func(s string) bool { return strings.TrimSpace(s) == "n" })
+			top := slices.IndexFunc(rows, func(s string) bool { return strings.HasPrefix(s, "┌") })
+			if name < 0 || top < name || !strings.HasPrefix(rows[top+1], "│") {
+				t.Fatalf("рамка не на месте:\n%s", strings.Join(rows, "\n"))
+			}
+		})
+	}
+}
