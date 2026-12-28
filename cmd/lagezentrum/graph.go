@@ -50,8 +50,8 @@ const (
 	GraphFrame = 16 * time.Millisecond
 )
 
-// ownTab — содержимое вкладки рисует Lagezentrum, а не Neovim: база данных и граф.
-func ownTab(p string) bool { return p == graphTab || isTable(p) }
+// ownTab — содержимое вкладки рисует Lagezentrum, а не Neovim: база данных, граф и доска.
+func ownTab(p string) bool { return p == graphTab || isTable(p) || isBoard(p) }
 
 // graph — граф базы. Меняет его только Update; данные не меняются, а заменяются: кадр
 // рисуется в фоне.

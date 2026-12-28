@@ -279,7 +279,7 @@ func (t *noteTable) step(row, d int) int {
 // noteOn — таблица под курсором; nil — он в тексте или идёт выделение текста.
 func (m model) noteOn() *noteTable {
 	n := m.notes
-	if n == nil || n.id == 0 || m.file == "" || m.table() != "" || m.graphOn() || m.ed == nil || m.nvimDown {
+	if n == nil || n.id == 0 || m.file == "" || m.drawn() || m.ed == nil || m.nvimDown {
 		return nil
 	}
 	if m.scr != nil {

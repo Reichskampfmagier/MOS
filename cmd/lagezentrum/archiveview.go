@@ -75,8 +75,8 @@ func (m model) readShownTree() tea.Cmd {
 	return readTree(m.base, dirs...)
 }
 
-// archived — открытый файл или таблица лежит в архиве.
-func (m model) archived() bool { return inArchive(cmp.Or(m.table(), m.file)) && !m.graphOn() }
+// archived — открытый файл, таблица или доска лежит в архиве.
+func (m model) archived() bool { return inArchive(cmp.Or(m.table(), m.doc())) && !m.graphOn() }
 
 // write — открытое можно править: режим write, и это не архив.
 func (m model) write() bool { return m.set.Write && !m.archived() }

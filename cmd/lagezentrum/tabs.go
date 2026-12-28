@@ -154,7 +154,7 @@ func (m model) openFile(p string) model {
 		return m
 	}
 	i := m.tabAt(p)
-	if i < 0 && ownTab(p) && m.pair().file != "" {
+	if i < 0 && m.pair().file != "" && !canPair(p, m.halfFile(btoi(!m.rightHalf()))) {
 		return m.openNew(p) // в половину двойной вкладки таблица и граф не встают
 	}
 	if i < 0 {
@@ -297,7 +297,7 @@ func (m model) closedFile(p string) model {
 	case len(m.tabs) > 0:
 		m = m.openTab(m.tab)
 	default: // :qa закрыл всё, а соседнюю вкладку уже просили показать
-		m = m.ask("lagezentrum_show(...)", "", "", false)
+		m = m.ask("lagezentrum_show(...)", "", "", false, false)
 	}
 	return m
 }
@@ -319,7 +319,7 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 	pairs := map[string]half{}
 	for i, f := range m.tabs {
 		m.tabs[i] = moved(f)
-		if h := m.pairs[f]; h.file != "" && !isTable(m.tabs[i]) && !isTable(moved(h.file)) {
+		if h := m.pairs[f]; h.file != "" && canPair(m.tabs[i], moved(h.file)) {
 			pairs[m.tabs[i]] = half{moved(h.file), h.right}
 		}
 		if t := m.tables[f]; t != nil && m.tabs[i] != f {
@@ -367,6 +367,7 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 	m.bornFollow(moves, gone)   // born.go
 	m.trailsFollow(moves, gone) // links.go
 	m.graph.follow(moves)       // graph.go
+	m.boardsFollow(moves)       // board.go
 	closedCur := false
 	for _, f := range m.openFiles() {
 		if f != "" && slices.ContainsFunc(gone, func(p string) bool { return under(f, p) }) {

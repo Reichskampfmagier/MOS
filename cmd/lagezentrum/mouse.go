@@ -146,6 +146,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	if m.graphDown(ms) { // graph.go
 		return m, nil
 	}
+	if mm, cmd, ok := m.boardDown(ms); ok { // boardmouse.go
+		return mm, cmd
+	}
 	if name, ok := m.viewAt(ms.X, ms.Y); ok { // viewtabs.go
 		return m.showView(m.shownTable(), name)
 	}
@@ -281,7 +284,7 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f == focusEditor && m.shownTable() != nil && !m.menu && !m.help {
 		return m.tableWheel(ms), nil // table.go
 	}
-	if m.graphWheel(ms) { // graph.go
+	if m.graphWheel(ms) || m.boardWheel(ms) { // graph.go, boardmouse.go
 		return m, nil
 	}
 	l, row, col, ok := m.gridAt(ms.X, ms.Y)
@@ -368,6 +371,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.graphMotion(ms) // graph.go
 		return m, nil
 	}
+	if m.boardPressed() {
+		return m.boardMotion(ms) // boardmouse.go
+	}
 	if m.notes.press.on {
 		return m.noteDrag(ms), nil // notetablemouse.go
 	}
@@ -406,11 +412,12 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.focus = focusTree
 	}
 	m.graphMotion(ms)
+	m, over := m.boardMotion(ms)
 	m.graphSideHover(ms.X, ms.Y)
 	m.sideHover(ms.X, ms.Y)  // side.go
 	m.panelHover(ms.X, ms.Y) // notepanel.go
 	m.mouseY = ms.Y
-	return m.treeHover(ms.X, ms.Y), nil // tree.go
+	return m.treeHover(ms.X, ms.Y), over // tree.go
 }
 
 // pressPlace — где нажали кнопку над текстом и сдвинулась ли мышь. Клик
@@ -446,6 +453,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.graph.press.on {
 		return m.graphUp() // graph.go
+	}
+	if m.boardPressed() {
+		return m.boardUp(ms) // boardmouse.go
 	}
 	if m.notes.press.on {
 		return m.noteUp(), nil // notetablemouse.go

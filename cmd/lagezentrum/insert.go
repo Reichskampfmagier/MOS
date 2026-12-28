@@ -96,7 +96,7 @@ func (in *insertion) follow(now time.Time) {
 
 // canInsert — вставлять есть куда.
 func (m model) canInsert() bool {
-	return m.open && m.focus == focusEditor && m.write() && hasText(m.file) && m.table() == "" && !m.graphOn() &&
+	return m.open && m.focus == focusEditor && m.write() && hasText(m.file) && !m.drawn() &&
 		!m.inConflict() && m.ed != nil && !m.nvimDown && m.scr != nil && !m.scr.cmdLineOn() && !m.layout().small
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	tea "charm.land/bubbletea/v2"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -94,6 +95,9 @@ type model struct {
 	nearHeads   nvimHeadsMsg            // заголовки на экране и рядом
 	tables      map[string]*table       // базы данных во вкладках (table.go)
 	load        tableLoad               // их чтение (tabledata.go)
+	boards      map[string]*boardTab    // доски во вкладках (board.go)
+	boardOn     string                  // какая из них на экране
+	boardPic    *boardPic               // её картинка у терминала
 	noteCache   *noteCache              // свойства заметок
 	tableWatch  *treeWatch              // inotify папок базы на экране; nil — её нет
 	born        map[string]birth        // файлы, созданные в этот раз (born.go)
@@ -124,7 +128,7 @@ func newModel(set settings, err error) model {
 	if set.Start != "" {
 		set.Write = set.Start == StartWrite
 	}
-	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}, nearPic: &nearGraph{art: newGraphNames()}, book: &propBook{}}
+	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}, nearPic: &nearGraph{art: newGraphNames()}, boardPic: &boardPic{art: newGraphNames()}, book: &propBook{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -224,6 +228,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
+	m, board := m.syncBoard()
 	m.syncGraphSide()
 	m = m.checkStamp().checkInsert().checkBerichtMenu()
 	if !m.layout().small {
@@ -232,7 +237,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncNotes() // notetableview.go
 	m.syncPanel()
 	m, graph := m.syncGraph()
-	cmds := []tea.Cmd{cmd, table, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
+	cmds := []tea.Cmd{cmd, table, board, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
 	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
 		cmds = append(cmds, p.syncSortPics(), p.syncMarkPics(), p.syncHeads())
 	}
@@ -257,7 +262,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.markPics.Delivered(msg) // метки дерева (treemarks.go)
 		m.dropPic.delivered(msg)
 		m.headPics.pics.Delivered(msg) // заголовки (heads.go)
-		return m, tea.Batch(m.graphDrawn(msg), m.nearDrawn(msg))
+		return m, tea.Batch(m.graphDrawn(msg), m.nearDrawn(msg), m.boardDrawn(msg))
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -306,8 +311,17 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		msg.g.soon = false // рисует syncGraph
 	case filesChangedMsg:
 		if m.open && msg.base == m.base {
-			return m.loadFiles(msg.dirs...)
+			var read tea.Cmd
+			if p, _ := m.boardSeen(); p != "" && slices.Contains(msg.dirs, parentOf(p)) {
+				read = m.readBoard(p)
+			}
+			m, cmd := m.loadFiles(msg.dirs...)
+			return m, tea.Batch(cmd, read)
 		}
+	case boardReadMsg:
+		return m.boardRead(msg) // boardfile.go
+	case boardSoonMsg:
+		m.boardPic.soon = false // рисует syncBoard
 	case nvimFormatMsg:
 		m.format.on = msg
 	case nvimCopyMsg:
@@ -466,18 +480,18 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 // gridLayout — раскладка, по которой размер сетки у Neovim: файла ещё нет — такая, какой
 // она станет с заметкой, иначе та открывалась бы в одну ширину и тут же менялась.
 func (m model) gridLayout() layout {
-	if m.file == "" && m.table() == "" && !m.graphOn() {
+	if m.file == "" && !m.drawn() {
 		m.file = "note.md"
 	}
 	return m.layout()
 }
 
 // syncSize — место текста изменилось (окно, панели, граница): попросить
-// у Neovim сетку того же размера. Под таблицей и графом его не видно, а панель у них
+// у Neovim сетку того же размера. Под таблицей, графом и доской его не видно, а панель у них
 // другая: размер он сменит, когда вернётся текст.
 func (m model) syncSize() model {
 	l := m.gridLayout()
-	if m.ed == nil || m.nvimDown || l.small || m.table() != "" || m.graphOn() || m.asked == [2]int{l.gridW, l.h} {
+	if m.ed == nil || m.nvimDown || l.small || m.drawn() && m.pair().file == "" || m.asked == [2]int{l.gridW, l.h} {
 		return m
 	}
 	if m.ed.resize(l.gridW, l.h) {
@@ -635,6 +649,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			return mm, cmd
 		}
 	}
+	if m.focus == focusEditor && m.board() != "" && (m.scr == nil || !m.scr.cmdLineOn()) {
+		if mm, cmd, ok := m.boardKey(msg, k); ok { // boardkeys.go
+			return mm, cmd
+		}
+	}
 	if t := m.shownTable(); m.focus == focusSide && t != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		if t.side.row {
 			return m.cardKey(t, msg, k) // siderow.go
@@ -783,6 +802,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if m.focus == focusEditor && m.graphOn() {
 		h = append(h, m.graphHints()...)
 	}
+	if m.focus == focusEditor && m.board() != "" {
+		h = append(h, m.boardHints()...)
+	}
 	if nh, own, ok := m.noteHints(); ok && !m.inConflict() { // notetable.go
 		if own {
 			return nh, true
@@ -796,7 +818,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"}, theme.KeyHint{Key: "ctrl+p", Do: "insert"})
 	}
-	if m.table() == "" && !m.graphOn() && !m.archived() {
+	if !m.drawn() && !m.archived() {
 		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})
 	}
 	return h, false
@@ -823,7 +845,7 @@ func (m model) hints() []theme.KeyHint {
 	if len(m.tabs) > 0 {
 		h = append(h, theme.KeyHint{Key: "ctrl+w", Do: "close"})
 	}
-	if (m.table() != "" || m.graphOn()) && !m.archived() {
+	if m.drawn() && !m.archived() {
 		h = append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.write())})
 	}
 	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "alt+s", Do: "settings"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})

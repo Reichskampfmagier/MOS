@@ -307,6 +307,7 @@ func (m model) baseClosed() model {
 	m.format, m.insert, m.bset, m.nearHeads = formatMenu{}, nil, nil, nil
 	m.pairs, m.split = nil, false
 	m.tables, m.load, m.noteCache = nil, tableLoad{}, &noteCache{}
+	m.boards, m.boardOn = nil, ""
 	m.book, m.panel.field = &propBook{}, nil
 	m.tableWatch.Close()
 	m.tableWatch = nil

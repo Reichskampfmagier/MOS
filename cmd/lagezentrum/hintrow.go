@@ -146,9 +146,9 @@ func (b *lineBuf) String() string {
 }
 
 // axis — столбец колонки текста от начала редактора: с него начинаются имя первой
-// вкладки, режим и действия. У таблицы и графа колонки нет — от левого края.
+// вкладки, режим и действия. У таблицы, графа и доски колонки нет — от левого края.
 func (m model) axis(l layout) int {
-	if m.table() != "" || m.graphOn() || m.file == "" && !l.two {
+	if !l.two && (m.drawn() || m.file == "") {
 		return AxisEdge
 	}
 	return l.on(0).textX - l.editX

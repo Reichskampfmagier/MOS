@@ -130,13 +130,13 @@ func (m model) dropFile(p string) model {
 // showCode — код и аргументы для Neovim: показать вкладку i.
 func (m model) showCode(i int) (string, []any) {
 	first, h := m.tabs[i], m.pairs[m.tabs[i]]
-	args := []any{"", "", h.right}
-	if first != "" && !ownTab(first) { // под таблицей и графом — пустой буфер
-		args[0] = m.fullPath(first)
+	path := func(p string) string {
+		if p == "" || ownTab(p) { // под таблицей, графом и доской — пустой буфер
+			return ""
+		}
+		return m.fullPath(p)
 	}
-	if h.file != "" {
-		args[1] = m.fullPath(h.file)
-	}
+	args := []any{path(first), path(h.file), h.right, h.file != ""}
 	return "lagezentrum_show(...)", args
 }
 
@@ -161,7 +161,7 @@ func (m model) openNew(p string) model {
 // ничего; рядом ставить не с чем — открывается один.
 func (m model) openPair(p string) model {
 	cur := m.curTab()
-	if ownTab(p) || m.table() != "" || m.graphOn() { // таблица и граф рядом ни с чем не стоят
+	if cur >= 0 && m.tabs[cur] != "" && !canPair(m.tabs[cur], p) { // таблица и граф рядом ни с чем не стоят
 		return m.openNew(p)
 	}
 	if cur < 0 || m.tabs[cur] == "" {
@@ -224,7 +224,7 @@ func (m model) selected() bool {
 	return w == "visual" || w == "select"
 }
 
-// note — во вкладке текст, а не таблица и не граф.
+// note — во вкладке текст, а не таблица, граф или доска.
 func (m model) note() bool {
-	return m.file != "" && m.ed != nil && !m.nvimDown && m.shownTable() == nil && m.table() == "" && !m.graphOn()
+	return m.file != "" && m.ed != nil && !m.nvimDown && !m.drawn()
 }

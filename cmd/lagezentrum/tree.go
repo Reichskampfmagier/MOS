@@ -91,6 +91,7 @@ type treeState struct {
 	crow  string      // по какой строке
 
 	tables map[string]savedTable      // какой вид у базы данных и что раскрыто в её меню (side.go)
+	boards map[string]boardView       // место и масштаб досок (board.go)
 	shown  map[string]bool            // какие свойства видны над текстом (noteprops.go)
 	own    map[string]map[string]bool // и у каких файлов иначе
 
@@ -126,6 +127,7 @@ type treeSaved struct {
 	Tab    int        `json:"tab,omitempty"`
 
 	Tables map[string]savedTable `json:"tables,omitempty"` // базы данных, и закрытые (side.go)
+	Boards map[string]boardView  `json:"boards,omitempty"` // и доски (board.go)
 
 	Shown []string                   `json:"props,omitempty"`    // свойства, видные над текстом (noteprops.go)
 	Own   map[string]map[string]bool `json:"ownProps,omitempty"` // и где у файла иначе
@@ -164,7 +166,7 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 		if t.Num < 1 || t.Num > 9 || (len(nums) > 0 && t.Num <= nums[len(nums)-1]) {
 			continue
 		}
-		if ownTab(t.File) || ownTab(t.Pair) { // таблица и граф — всегда одни во вкладке
+		if !canPair(t.File, t.Pair) { // таблица и граф — всегда одни во вкладке
 			t.Pair = ""
 		}
 		first, second := good(t.File), good(t.Pair)
@@ -190,7 +192,7 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 // loadTree — состояние дерева из базы. Нет файла или он битый — всё
 // свёрнуто, курсор сверху.
 func loadTree(base string) treeState {
-	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1, tables: map[string]savedTable{}, shown: map[string]bool{}, own: map[string]map[string]bool{}}
+	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1, tables: map[string]savedTable{}, boards: map[string]boardView{}, shown: map[string]bool{}, own: map[string]map[string]bool{}}
 	var s treeSaved
 	if data, err := os.ReadFile(filepath.Join(base, TreeFile)); err == nil && json.Unmarshal(data, &s) == nil {
 		for _, p := range s.Open {
@@ -204,6 +206,11 @@ func loadTree(base string) treeState {
 		for p, x := range s.Tables {
 			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil {
 				t.tables[p] = x
+			}
+		}
+		for p, x := range s.Boards {
+			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil {
+				t.boards[p] = x
 			}
 		}
 		for _, n := range s.Shown {
@@ -239,6 +246,7 @@ func (m model) saveTree() tea.Cmd {
 	}
 	slices.Sort(s.Open)
 	s.Tables = maps.Clone(m.tree.tables)
+	s.Boards = m.tree.savedBoards()
 	s.Shown = slices.Sorted(maps.Keys(m.tree.shown))
 	s.Own = map[string]map[string]bool{}
 	for p, x := range m.tree.own {
@@ -719,7 +727,7 @@ func (m model) menuAt(w, h int, l layout) (x, y int) {
 	if t.cur != "" {
 		i = t.index()
 	}
-	if file := cmp.Or(m.file, m.table()); i < 0 && file != "" {
+	if file := cmp.Or(m.file, m.table(), m.board()); i < 0 && file != "" {
 		for j, r := range t.rows {
 			if r.path == file {
 				i = j

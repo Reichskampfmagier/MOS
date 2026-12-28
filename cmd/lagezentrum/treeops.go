@@ -636,10 +636,10 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	} else {
 		m.err = ""
 	}
-	was := m.table() != ""
+	was := m.drawn()
 	m = m.tabsFollow(msg.moves, msg.gone) // tabs.go
-	if was != (m.table() != "") {
-		m = m.openTab(m.curTab()) // сменилось окончание: таблица стала текстом или наоборот
+	if was != m.drawn() {
+		m = m.openTab(m.curTab()) // сменилось окончание: таблица или доска стала текстом или наоборот
 	}
 	for _, p := range msg.made {
 		m.born[p] = birth{}

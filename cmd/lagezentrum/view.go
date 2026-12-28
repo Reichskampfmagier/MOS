@@ -234,8 +234,8 @@ func (m model) bottomLine(st theme.Styles, l layout) string {
 	return tree + itemsAt(st, left, right, l.editW, from, to)
 }
 
-// onText — на экране текст, а не таблица или граф.
-func (m model) onText() bool { return m.file != "" && m.table() == "" && !m.graphOn() && m.scr != nil }
+// onText — на экране текст, а не таблица, граф или доска.
+func (m model) onText() bool { return m.file != "" && !m.drawn() && m.scr != nil }
 
 // SectionMax — длиннее раздел в нижней линии обрезается.
 const SectionMax = 40
@@ -248,6 +248,8 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 		left = m.tableItems(st)
 	case m.graphOn():
 		left = m.graphItems(st)
+	case m.board() != "":
+		left = m.boardItems(st)
 	default:
 		mode := "—"
 		if m.scr != nil {
@@ -338,21 +340,30 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = m.tableRows(st, l) // tableview.go
 	} else if m.graphOn() {
 		rows = m.graphRows(st, l) // graph.go
+	} else if p, a := m.boardSeen(); p != "" && !l.two {
+		rows = m.boardRows(st, p, a) // board.go
 	} else if m.scr != nil && (m.file != "" || l.two) {
 		rows = make([]string, l.h)
 		x := l.editX
 		for k := range 1 + btoi(l.two) { // у двойной вкладки две колонки
 			p := l.on(k)
+			before, n := "", p.textX-x
+			if k == 1 {
+				before, n = spaces(l.sep-x)+joint(st, "│"), p.textX-l.sep-1
+			}
+			if name, a := m.boardSeen(); l.two && name != "" && name == m.paneFile(k) { // эта половина — доска
+				for i, r := range m.boardRows(st, name, a) {
+					rows[i] += before + r
+				}
+				x = a.x + a.w
+				continue
+			}
 			text := m.scr.part(p).rows(p.textW, l.h)
 			m.drawHeads(p, text)                    // крупные заголовки (heads.go)
 			m.drawTitle(st, p, m.paneFile(k), text) // название и факты (title.go)
 			m.drawNotes(st, p, text)                // таблицы (notetableview.go)
 			blocks := m.scr.blocks(p, !l.two || p.textX == l.textX)
 			drawBlocks(st, p, text, blocks, m.sepOf(k) == sepLine) // журнал (bericht.go)
-			before, n := "", p.textX-x
-			if k == 1 {
-				before, n = spaces(l.sep-x)+joint(st, "│"), p.textX-l.sep-1
-			}
 			left := before + spaces(n)
 			for i := range rows {
 				if blocks != nil {
