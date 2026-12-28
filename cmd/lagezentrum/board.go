@@ -47,6 +47,19 @@ type boardTab struct {
 	rev    int       // сколько раз менялось то, что видно
 	mouse  board.Vec // где мышь на картинке; нуль — не над доской
 	press  boardPress
+	hover  boardHit // что под мышью
+	click  boardClick
+	sel    []string    // выбранное: карточки, группы, стрелки
+	field  *boardField // набирают текст (boardfield.go)
+	menu   *boardMenu
+	ask    bool         // «delete?»
+	seen   *board.Board // то, что видно: data вместе с недоделанным (now)
+	rects  []board.Rect // места его карточек
+	seenAt int
+
+	edits   int // сколько было правок
+	pending int // сколько ещё не на диске
+	log     boardLog
 }
 
 // boardView — что на экране: точка поля в середине окна и масштаб; 1 — обычный: знак
@@ -111,6 +124,43 @@ func (m model) shownBoard() *boardTab { return m.boards[m.board()] }
 // touch — видно стало другое: нужен новый кадр.
 func (b *boardTab) touch() { b.rev++ }
 
+// now — доска, какой она видна: вместе с тем, что сейчас тянут и набирают.
+func (b *boardTab) now() *board.Board {
+	if b.seen != nil && b.seenAt == b.rev {
+		return b.seen
+	}
+	d := b.data
+	if b.press.live != nil || b.field != nil {
+		d = d.Clone()
+		if b.press.live != nil {
+			b.press.live(d)
+		}
+		if b.field != nil {
+			b.field.put(d)
+		}
+	}
+	b.seen, b.seenAt, b.rects = d, b.rev, make([]board.Rect, len(d.Cards))
+	for i := range d.Cards {
+		b.rects[i] = d.Cards[i].Rect()
+	}
+	return d
+}
+
+// pick — выбрать ids.
+func (b *boardTab) pick(ids ...string) {
+	if !slices.Equal(b.sel, ids) {
+		b.sel = ids
+		b.touch()
+	}
+	b.ask = false
+	b.checkMenu()
+}
+
+// prune — из выбранного убрать то, чего на доске больше нет.
+func (b *boardTab) prune() {
+	b.pick(slices.DeleteFunc(slices.Clone(b.sel), func(id string) bool { return !b.data.Has(id) })...)
+}
+
 // ——— Место и масштаб ———
 
 // scale — сколько пикселей в знаке и в строке доски.
@@ -160,7 +210,7 @@ func (b *boardTab) pan(f boardFrame, dx, dy float64) {
 }
 
 func (b *boardTab) within(f boardFrame) {
-	r, ok := b.data.Whole()
+	r, ok := b.now().Whole()
 	if !ok {
 		return
 	}
@@ -211,6 +261,10 @@ type boardPic struct {
 	drawn          time.Time // когда начат последний кадр
 	soon           bool      // следующий ждёт своей очереди
 	art            *graphNames
+	shape          board.Shape // вид последней изменённой стрелки: такой будет новая
+	ends           board.Ends
+	part           *board.Board // скопированное
+	copied         string       // и его текст в буфере обмена
 }
 
 // boardSoonMsg — пора рисовать следующий кадр.
@@ -234,13 +288,14 @@ func (m model) boardFrameNow() (boardFrame, bool) {
 		}
 	}
 	f.view = b.view
+	f.caret = b.field != nil && theme.BlinkOn(m.now, b.field.picked)
 	return f, true
 }
 
 // syncBoard — доска на экране: прочитать её, показать новый кадр. Доски закрытых вкладок
 // забываются.
 func (m model) syncBoard() (model, tea.Cmd) {
-	g := m.boardPic
+	g, cmds := m.boardPic, []tea.Cmd(nil)
 	if !m.open {
 		old := g.shown
 		g.shown, g.pending = boardFrame{}, boardFrame{}
@@ -251,10 +306,18 @@ func (m model) syncBoard() (model, tea.Cmd) {
 		m.file, m.pos = "", [2]int{} // у Neovim под доской пустой буфер
 	}
 	p, _ := m.boardSeen()
+	for q, b := range m.boards { // ушли с доски — набранное сохраняется
+		if b.field != nil && (q != p || q != m.board()) {
+			cmds = append(cmds, m.boardFinish(b))
+		}
+		if q != p {
+			b.drop()
+		}
+	}
 	if p == "" {
 		m.boardOn = ""
 		if len(m.boards) > 0 { // вернутся — кадр ещё пригодится
-			return m, nil
+			return m, tea.Batch(cmds...)
 		}
 		old := g.shown
 		g.shown, g.pending = boardFrame{}, boardFrame{}
@@ -267,10 +330,10 @@ func (m model) syncBoard() (model, tea.Cmd) {
 		m.boards[p] = &boardTab{data: &board.Board{}}
 	}
 	b := m.boards[p]
-	var read tea.Cmd
+	read := tea.Batch(cmds...)
 	if m.boardOn != p { // пока её не было видно, файл мог измениться
 		m.boardOn = p
-		read = m.readBoard(p)
+		read = tea.Batch(append(cmds, m.readBoard(p))...)
 	}
 	want, ok := m.boardFrameNow()
 	if ok && m.tree.boards != nil {
@@ -290,7 +353,7 @@ func (m model) syncBoard() (model, tea.Cmd) {
 		want.id = BoardPicID + g.next
 	}
 	g.pending = want
-	scene, names := b.scene(), g.art
+	scene, names := b.scene(m.write()), g.art
 	return m, tea.Batch(read, func() tea.Msg {
 		png := drawBoard(want, scene, names)
 		if over { // того же размера — поверх прежнего

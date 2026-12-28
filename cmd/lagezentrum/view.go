@@ -401,6 +401,9 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 	if m.format.open && !m.help {
 		rows = m.formatOverlay(st, l, rows) // format.go
 	}
+	if !m.help {
+		rows = m.boardOverlay(st, l, rows) // boardkeys.go
+	}
 	if m.insert != nil && !m.help {
 		rows = m.insertOverlay(st, l, rows) // insert.go
 	}

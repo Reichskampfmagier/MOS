@@ -20,6 +20,7 @@ type boardReadMsg struct {
 	text, head string
 	data       *board.Board
 	err        error
+	edits      int // сколько правок было, когда начали читать
 }
 
 // parseBoard — свойства и карточки файла text.
@@ -40,9 +41,9 @@ func (m model) readBoard(path string) tea.Cmd {
 		return nil
 	}
 	b.busy, b.again = true, false
-	base := m.base
+	base, edits := m.base, b.edits
 	return func() tea.Msg {
-		msg := boardReadMsg{base: base, path: path, b: b}
+		msg := boardReadMsg{base: base, path: path, b: b, edits: edits}
 		data, err := os.ReadFile(filepath.Join(base, path))
 		msg.text, msg.err = string(data), err
 		if err == nil {
@@ -56,26 +57,36 @@ func (m model) readBoard(path string) tea.Cmd {
 func (m model) boardRead(msg boardReadMsg) (model, tea.Cmd) {
 	b := msg.b
 	b.busy = false
-	if !m.open || msg.base != m.base || m.boards[msg.path] != b {
+	path := m.boardPath(b)
+	if !m.open || msg.base != m.base || path == "" {
 		return m, nil
 	}
 	switch {
+	case path != msg.path: // пока читали, файл переехал
+		b.again = true
+	case b.pending > 0: // на экране новее; что вышло, скажет запись
+	case msg.edits != b.edits:
+		b.again = true
 	case msg.err != nil:
 		b.ready, b.err, b.text = true, safeName(msg.err.Error()), msg.text
 		b.touch()
-	case !b.ready || b.err != "" || b.text != msg.text:
+	default:
 		b.take(msg.text, msg.head, msg.data)
 	}
 	if b.again {
-		return m, m.readBoard(msg.path)
+		return m, m.readBoard(path)
 	}
 	return m, nil
 }
 
 // take — на доске теперь это.
 func (b *boardTab) take(text, head string, data *board.Board) {
+	if b.ready && b.err == "" && b.text == text {
+		return
+	}
 	b.ready, b.err, b.text, b.head, b.data = true, "", text, head, data
 	b.touch()
+	b.prune()
 }
 
 // cardLink — ссылка [[имя]] в тексте карточки: знаки [from, to) вместе со скобками.
@@ -93,4 +104,150 @@ func cardLinks(text string) []cardLink {
 		out = append(out, cardLink{from, from + utf8.RuneCountInString(text[f[0]:f[1]]), target})
 	}
 	return out
+}
+
+// ——— Правки ———
+
+// boardLog — история доски, до закрытия вкладки: что изменилось в файле. Трогают её только
+// работы (jobs).
+type boardLog struct{ undo, redo []textEdit }
+
+// boardOp — действие над доской: правка карточек (change), правка свойств (head), либо
+// отмена и возврат.
+type boardOp struct {
+	change      func(*board.Board)
+	head        func(text string) (string, error)
+	back, again bool
+}
+
+// boardDoneMsg — действие записано (err — не вышло); дальше — файл, какой он теперь.
+type boardDoneMsg struct {
+	base string
+	b    *boardTab
+	text string
+	head string
+	data *board.Board
+	err  error
+}
+
+// boardAct — выполнить действие: на экране сразу, на диск — в фоне, по порядку. Перед
+// записью файл перечитывается, и правится свежее содержимое: чужое не затирается.
+func (m model) boardAct(b *boardTab, o boardOp) tea.Cmd {
+	path := m.boardPath(b)
+	if path == "" || !b.ready || b.err != "" || !m.set.Write || inArchive(path) { // путь — её: на экране уже может быть другая вкладка
+		return nil
+	}
+	if o.change != nil {
+		b.data = b.data.Clone()
+		o.change(b.data)
+		b.touch()
+		b.prune()
+	}
+	b.edits++
+	b.pending++
+	base, ch := m.base, make(chan boardDoneMsg, 1)
+	m.jobs.add(func() {
+		r := o.run(base, path, &b.log)
+		r.base, r.b = base, b
+		ch <- r
+	})
+	return func() tea.Msg { return <-ch }
+}
+
+// edit — правка карточек, групп и стрелок. change выполняется дважды: над тем, что на
+// экране, и над свежим файлом.
+func (m model) boardEdit(b *boardTab, change func(*board.Board)) tea.Cmd {
+	return m.boardAct(b, boardOp{change: change})
+}
+
+// boardPath — файл доски b; "" — её уже закрыли.
+func (m model) boardPath(b *boardTab) string {
+	for p, x := range m.boards {
+		if x == b {
+			return p
+		}
+	}
+	return ""
+}
+
+func (o boardOp) run(base, path string, h *boardLog) (r boardDoneMsg) {
+	dbFiles.Lock()
+	defer dbFiles.Unlock()
+	text, err := readIn(base, path)
+	if err != nil {
+		r.err = err
+		return r
+	}
+	to := text
+	from, back := &h.undo, &h.redo
+	if o.again {
+		from, back = back, from
+	}
+	switch {
+	case o.back || o.again:
+		if len(*from) == 0 {
+			if r.err = errNothingToUndo; o.again {
+				r.err = errNothingToRedo
+			}
+			break
+		}
+		last := (*from)[len(*from)-1]
+		if to, r.err = last.apply(text); r.err != nil {
+			*from = nil // файл изменили мимо доски: ни эту правку, ни прежние уже не отменить
+			to = text
+		} else {
+			*from = (*from)[:len(*from)-1]
+		}
+	case o.head != nil:
+		if to, r.err = o.head(text); r.err != nil {
+			to = text
+		}
+	default:
+		head, data, err := parseBoard(text)
+		if err == nil {
+			o.change(data)
+			to, err = data.Format()
+			to = head + to
+		}
+		if r.err = err; err != nil {
+			to = text
+		}
+	}
+	if to != text {
+		if err := writeIn(base, path, to); err != nil {
+			r.err, to = err, text
+		} else if e := diff(path, text, to); o.back || o.again {
+			*back = append(*back, e.back())
+		} else {
+			h.redo, h.undo = nil, lastOf(append(h.undo, e.back()))
+		}
+	}
+	r.text = to
+	var bad error
+	if r.head, r.data, bad = parseBoard(to); r.err == nil {
+		r.err = bad
+	}
+	return r
+}
+
+// boardDone — действие записано: на экране — то, что в файле.
+func (m model) boardDone(msg boardDoneMsg) (model, tea.Cmd) {
+	b := msg.b
+	b.pending--
+	path := m.boardPath(b)
+	if !m.open || msg.base != m.base || path == "" {
+		return m, nil
+	}
+	if msg.err != nil {
+		m.err = safeName(msg.err.Error())
+	}
+	if b.pending > 0 {
+		return m, nil
+	}
+	if msg.data == nil {
+		b.text = "" // на экране могло остаться незаписанное
+		return m, m.readBoard(path)
+	}
+	b.take(msg.text, msg.head, msg.data)
+	return m, nil
 }

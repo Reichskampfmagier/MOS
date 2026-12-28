@@ -107,6 +107,13 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		t.side.close() // щёлкнули мимо
 	}
+	if b := m.boardUnder(); b != nil && !m.boardPressed() {
+		mm, cmd, done := m.boardClick(b, ms) // boardmouse.go
+		if done {
+			return mm, cmd
+		}
+		m, saved = mm, tea.Batch(saved, cmd)
+	}
 	if m.noteFieldAt(ms) { // notetablemouse.go
 		return m, nil
 	}
@@ -371,7 +378,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.graphMotion(ms) // graph.go
 		return m, nil
 	}
-	if m.boardPressed() {
+	if m.boardPressed() || m.boardTyping() {
 		return m.boardMotion(ms) // boardmouse.go
 	}
 	if m.notes.press.on {

@@ -28,13 +28,59 @@ const (
 
 // boardScene — что рисовать: снимок доски, который уже не меняется.
 type boardScene struct {
-	data *board.Board
+	data   *board.Board
+	sel    map[string]bool
+	hover  boardHit // у чего показать, за что браться
+	target boardHit // куда попадёт стрелка, которую ведут
+	pull   *board.Arrow
+	free   board.Vec // её свободный конец
+	back   bool      // это начало
+	box    board.Rect
+	typing *boardTyping
 }
 
-func (b *boardTab) scene() boardScene { return boardScene{data: b.data} }
+// boardTyping — поле, где набирают.
+type boardTyping struct {
+	id       string
+	text     []rune
+	pos      int
+	from, to int // выделено
+}
 
-// boardOp — рисунок между строками пикселей y0 и y1.
-type boardOp struct {
+// scene — edit: доску можно править.
+func (b *boardTab) scene(edit bool) boardScene {
+	s := boardScene{data: b.now(), sel: map[string]bool{}}
+	for _, id := range b.sel {
+		s.sel[id] = true
+	}
+	p := b.press
+	switch {
+	case p.what == pressBox && p.moved:
+		s.box = board.Around(p.at, p.pull.at)
+	case p.what == pressPull && p.moved:
+		if s.target = p.pull.on; s.target.id == "" {
+			a := p.pull.arrow
+			s.pull, s.free, s.back = &a, p.pull.at, p.pull.back
+		}
+	case !p.on && edit && b.field == nil:
+		s.hover = b.hover
+	}
+	if f := b.field; f != nil {
+		from, to := f.marked()
+		s.typing = &boardTyping{id: f.id(), text: f.text, pos: f.pos, from: from, to: to}
+		if f.made { // номер у неё тот, под каким она легла на доску
+			if n := len(s.data.Cards); f.card != nil && n > 0 {
+				s.typing.id = s.data.Cards[n-1].ID
+			} else if n := len(s.data.Groups); f.group != nil && n > 0 {
+				s.typing.id = s.data.Groups[n-1].ID
+			}
+		}
+	}
+	return s
+}
+
+// boardInk — рисунок между строками пикселей y0 и y1.
+type boardInk struct {
 	y0, y1 float64
 	do     func(k *ink, up float64) // up — на сколько полоса ниже начала картинки
 }
@@ -45,7 +91,7 @@ type boardPainter struct {
 	c     graphInks
 	names *graphNames
 	w, h  float64
-	ops   []boardOp
+	ops   []boardInk
 	glyph map[int]*[0x500]*image.Alpha // буквы по высоте: латиница и кириллица
 }
 
@@ -80,7 +126,7 @@ func drawBoard(f boardFrame, s boardScene, names *graphNames) []byte {
 
 func (p *boardPainter) add(y0, y1 float64, do func(k *ink, up float64)) {
 	if y1 >= 0 && y0 <= p.h {
-		p.ops = append(p.ops, boardOp{y0, y1, do})
+		p.ops = append(p.ops, boardInk{y0, y1, do})
 	}
 }
 
@@ -108,32 +154,95 @@ func (p *boardPainter) paint(s boardScene) {
 	for _, l := range labels {
 		l()
 	}
+	if s.pull != nil {
+		p.pull(s)
+	}
 	for _, c := range d.Cards {
 		p.card(s, c)
 	}
+	p.marks(s)
 }
 
 // ——— Группа ———
 
 func (p *boardPainter) group(s boardScene, g board.Group) {
 	r := p.f.rect(g.Rect())
-	name, px := p.groupName(g)
+	name, px := p.f.groupName(g, p.names)
 	if !p.seen(r.Join(name)) {
 		return
 	}
-	p.box(r, p.c.plate, 0.3, p.c.rule, p.thin(1))
-	if px > 0 {
-		p.words(name.X, name.Y, []rune(safeName(g.Name)), name.W, px, p.c.label)
+	edge, wide, c := p.c.rule, p.thin(1), p.c.label
+	if s.target.id == g.ID || s.hover.id == g.ID && s.hover.part == partSize {
+		edge = p.c.label
 	}
+	if s.sel[g.ID] {
+		edge, wide, c = p.c.text, p.thin(1.6), p.c.top
+	}
+	p.box(r, p.c.plate, 0.3, edge, wide)
+	if s.typing != nil && s.typing.id == g.ID {
+		name, px = p.f.nameField(g, p.names)
+		p.line(name, *s.typing, px)
+	} else if px > 0 {
+		p.words(name.X, name.Y, []rune(safeName(g.Name)), name.W, px, c)
+	}
+}
+
+// line — поле в одну строку: название или подпись, которую правят.
+func (p *boardPainter) line(r board.Rect, t boardTyping, px int) {
+	cw := p.names.charW(px)
+	p.add(r.Y-2, r.Y+r.H+2, func(k *ink, up float64) { k.panel(r.Grow(cw/2, 2), up, 0, p.c.plate, 1, 0, 0) })
+	p.marked(t, 0, len(t.text), r.X, r.Y, cw, r.H)
+	p.text(r.X, r.Y, t.text, cw, r.H, p.c.top)
+	if p.f.caret {
+		p.caret(r.X+float64(runesW(t.text[:t.pos]))*cw, r.Y, r.H)
+	}
+}
+
+// marked — подложка выделенного в строке из знаков from…to.
+func (p *boardPainter) marked(t boardTyping, from, to int, x, y, cw, ch float64) {
+	a, b := max(t.from, from), min(t.to, to)
+	if a >= b {
+		return
+	}
+	x0, x1 := x+float64(runesW(t.text[from:a]))*cw, x+float64(runesW(t.text[from:b]))*cw
+	p.add(y, y+ch, func(k *ink, up float64) {
+		k.box(int(x0), int(y)-int(up), int(x1), int(y+ch)-int(up), p.c.dot, 0.8)
+	})
+}
+
+func (p *boardPainter) caret(x, y, ch float64) {
+	wide := max(int(p.thin(1.6)+0.5), 2)
+	p.add(y, y+ch, func(k *ink, up float64) {
+		k.box(int(x)-wide/2, int(y)-int(up), int(x)-wide/2+wide, int(y+ch)-int(up), p.c.top, 1)
+	})
+}
+
+// nameField — место названия, пока его правят: не уже нескольких знаков.
+func (f boardFrame) nameField(g board.Group, names *graphNames) (board.Rect, int) {
+	r := f.rect(g.Rect())
+	px := f.namePx()
+	return board.Rect{X: r.X, Y: r.Y - float64(px)*1.15, W: float64(max(runesW([]rune(g.Name))+1, 8)) * names.charW(px), H: float64(px)}, px
+}
+
+// labelField — то же для подписи.
+func (f boardFrame) labelField(a board.Arrow, path []board.Vec, names *graphNames) (board.Rect, int) {
+	_, y := f.scale()
+	px := int(math.Round(y * 0.9))
+	m, w := board.Half(path), float64(max(runesW([]rune(a.Text))+1, 6))*names.charW(px)
+	return board.Rect{X: m.X - w/2, Y: m.Y - float64(px)/2, W: w, H: float64(px)}, px
+}
+
+// namePx — высота букв в названии группы.
+func (f boardFrame) namePx() int {
+	return int(math.Round(max(float64(f.ch)*f.view.Zoom, groupWord*float64(f.ch))))
 }
 
 // groupName — где имя группы: над её левым углом, не шире её; px — высота букв, 0 — не
 // влезает.
-func (p *boardPainter) groupName(g board.Group) (board.Rect, int) { return p.f.groupName(g, p.names) }
 
 func (f boardFrame) groupName(g board.Group, names *graphNames) (board.Rect, int) {
 	r := f.rect(g.Rect())
-	px := int(math.Round(max(float64(f.ch)*f.view.Zoom, groupWord*float64(f.ch))))
+	px := f.namePx()
 	cw := names.charW(px)
 	if g.Name == "" || r.W < 3*cw {
 		return r, 0
@@ -155,7 +264,14 @@ func (p *boardPainter) card(s boardScene, c board.Card) {
 	case board.Faint:
 		text, edge, fill = p.c.dot, p.c.rule, 0
 	}
-	p.box(r, fill, 1, edge, p.thin(1))
+	wide := p.thin(1)
+	if s.target.id == c.ID {
+		edge = p.c.text
+	}
+	if s.sel[c.ID] {
+		edge, wide = p.c.top, p.thin(2)
+	}
+	p.box(r, fill, 1, edge, wide)
 	x, y := p.f.scale()
 	if y < boardLeast {
 		p.firstLine(r, c.Text, text)
@@ -168,6 +284,9 @@ func (p *boardPainter) card(s boardScene, c board.Card) {
 		if top > p.h || top+y < 0 {
 			continue
 		}
+		if s.typing != nil && s.typing.id == c.ID {
+			p.marked(*s.typing, l.From, l.To, r.X+board.Pad*x, top, x, y)
+		}
 		p.text(r.X+board.Pad*x, top, runes[l.From:l.To], x, y, text)
 		for _, k := range links {
 			if a, b := max(k.from, l.From), min(k.to, l.To); a < b {
@@ -175,6 +294,10 @@ func (p *boardPainter) card(s boardScene, c board.Card) {
 				p.under(r.X+(board.Pad+float64(from))*x, r.X+(board.Pad+float64(to))*x, top+y*0.93, text)
 			}
 		}
+	}
+	if t := s.typing; t != nil && t.id == c.ID && p.f.caret {
+		row, col := spotOf(runes, board.Wrap(runes, board.TextW(c.W)), t.pos)
+		p.caret(r.X+(board.Pad+float64(min(col, board.TextW(c.W))))*x, r.Y+(0.5+float64(row))*y, y)
 	}
 }
 
@@ -214,10 +337,94 @@ func (f boardFrame) arrowPath(d *board.Board, a board.Arrow) (path []board.Vec, 
 	if !ok1 || !ok2 {
 		return nil, false
 	}
-	from, to = f.rect(from), f.rect(to)
+	return f.route(a, f.rect(from), f.rect(to)), true
+}
+
+func (f boardFrame) route(a board.Arrow, from, to board.Rect) []board.Vec {
 	s, e := a.Sides(from, to)
 	_, y := f.scale()
-	return board.Route(a.Shape, from.At(s), s, to.At(e), e, boardUnit*y), true
+	return board.Route(a.Shape, from.At(s), s, to.At(e), e, boardUnit*y)
+}
+
+// around — прямоугольник вокруг пути.
+func around(path []board.Vec) board.Rect {
+	box := board.Rect{X: path[0].X, Y: path[0].Y, W: 1e-6, H: 1e-6}
+	for _, q := range path {
+		box = box.Join(board.Rect{X: q.X, Y: q.Y, W: 1e-6, H: 1e-6})
+	}
+	return box
+}
+
+// pull — стрелка, которую ведут: один её конец у мыши.
+func (p *boardPainter) pull(s boardScene) {
+	id := s.pull.From
+	if s.back {
+		id = s.pull.To
+	}
+	r, ok := s.data.Rect(id)
+	if !ok {
+		return
+	}
+	a, at := *s.pull, p.f.place(s.free)
+	from, to := p.f.rect(r), board.Rect{X: at.X, Y: at.Y}
+	if a.ToSide = board.Auto; s.back {
+		a.ToSide, a.FromSide = s.pull.ToSide, board.Auto
+		from, to = to, from
+	}
+	p.path(p.f.route(a, from, to), a.Ends, p.c.text, p.thin(1.6))
+}
+
+// marks — за что браться: у карточки под мышью — точки посреди краёв и уголки, у
+// выбранной стрелки — концы; куда попадёт стрелка; прямоугольник выбора.
+func (p *boardPainter) marks(s boardScene) {
+	ch := float64(p.f.ch)
+	dot := func(at board.Vec, r float64, c uint8) {
+		p.add(at.Y-r-2, at.Y+r+2, func(k *ink, up float64) {
+			k.round(vec{at.X, at.Y - up}, r+1.5, func(x, y int, far float64) {
+				k.blend(x, y, 0, min(r+2-far, 1))
+				k.blend(x, y, c, min(r+0.5-far, 1))
+			})
+		})
+	}
+	sides := []board.Side{board.Left, board.Right, board.Top, board.Bottom}
+	if h := s.hover; h.part != partNone {
+		if c := s.data.Card(h.id); c != nil {
+			r := p.f.rect(c.Rect())
+			if r.W >= 8*float64(p.f.cw) && r.H >= 1.2*ch {
+				for _, side := range sides {
+					if on := h.part == partEdge && h.side == side; on || h.part != partCorner {
+						dot(r.At(side), ch*(0.12+0.06*float64(btoi(on))), []uint8{p.c.label, p.c.top}[btoi(on)])
+					}
+				}
+				if h.part == partCorner { // край, который потянется
+					at := r.At(h.side)
+					p.add(r.Y, r.Y+r.H, func(k *ink, up float64) {
+						k.line(vec{at.X, r.Y - up}, vec{at.X, r.Y + r.H - up}, p.c.top, p.thin(4), 0)
+					})
+				}
+			}
+		} else if a := s.data.Arrow(h.id); a != nil && !s.sel[a.ID] {
+			if path, ok := p.f.arrowPath(s.data, *a); ok {
+				p.path(path, a.Ends, p.c.top, p.thin(1.6))
+			}
+		}
+	}
+	if t := s.target; t.id != "" {
+		if r, ok := s.data.Rect(t.id); ok && t.side != board.Auto {
+			dot(p.f.rect(r).At(t.side), ch*0.18, p.c.top)
+		}
+	}
+	for _, a := range s.data.Arrows {
+		if s.sel[a.ID] {
+			if path, ok := p.f.arrowPath(s.data, a); ok {
+				dot(path[0], ch*0.15, p.c.top)
+				dot(path[len(path)-1], ch*0.15, p.c.top)
+			}
+		}
+	}
+	if s.box != (board.Rect{}) {
+		p.box(p.f.rect(s.box), p.c.line, 0.25, p.c.label, 1)
+	}
 }
 
 // arrow — стрелка; ответ — нарисовать её подпись.
@@ -226,20 +433,26 @@ func (p *boardPainter) arrow(s boardScene, a board.Arrow) (label func()) {
 	if !ok {
 		return nil
 	}
-	c, wide := p.c.label, p.thin(1.3)
+	c, wide, text := p.c.label, p.thin(1.3), p.c.text
+	if s.sel[a.ID] {
+		c, wide, text = p.c.top, p.thin(1.8), p.c.top
+	}
 	p.path(path, a.Ends, c, wide)
+	if t := s.typing; t != nil && t.id == a.ID {
+		return func() {
+			r, px := p.f.labelField(a, path, p.names)
+			p.line(r, *t, px)
+		}
+	}
 	if a.Text == "" {
 		return nil
 	}
-	return func() { p.label(a, path, p.c.text) }
+	return func() { p.label(a, path, text) }
 }
 
 // path — линия с остриями.
 func (p *boardPainter) path(path []board.Vec, ends board.Ends, c uint8, wide float64) {
-	box := board.Rect{X: path[0].X, Y: path[0].Y, W: 1e-6, H: 1e-6}
-	for _, q := range path {
-		box = box.Join(board.Rect{X: q.X, Y: q.Y, W: 1e-6, H: 1e-6})
-	}
+	box := around(path)
 	_, y := p.f.scale()
 	long := min(max(arrowHead*y, 5), arrowHead*float64(p.f.ch)*1.5)
 	if box = box.Grow(long, long); !p.seen(box) {

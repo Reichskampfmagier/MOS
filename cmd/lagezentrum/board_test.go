@@ -60,7 +60,7 @@ func boardShot(t *testing.T, m model, name string) {
 	if !ok {
 		t.Fatal("доски нет на экране")
 	}
-	data := drawBoard(f, f.b.scene(), newGraphNames())
+	data := drawBoard(f, f.b.scene(m.write()), newGraphNames())
 	pic, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)

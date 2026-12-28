@@ -55,7 +55,7 @@ type visit struct {
 	from, to string
 	tab      bool // открыта новая вкладка
 	made     bool // файла не было
-	edits    int  // to — таблица: сколько у неё было правок
+	edits    int  // to — таблица или доска: сколько у неё было правок
 }
 
 // tellMissing — сказать Neovim, какие ссылки на экране ведут в никуда.
@@ -145,6 +145,9 @@ func (m model) goTo(v visit, head string, new bool) (model, tea.Cmd) {
 	v.tab = len(m.tabs) > was
 	if t := m.tables[v.to]; t != nil {
 		v.edits = t.edits
+	}
+	if b := m.boards[v.to]; b != nil {
+		v.edits = b.edits
 	}
 	m.steps++
 	v.step = m.steps

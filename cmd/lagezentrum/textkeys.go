@@ -82,6 +82,12 @@ func (m model) paste(text string) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if b := m.shownBoard(); b != nil && !cmdline {
+		if m.open && m.focus == focusEditor && !m.menu {
+			return m.boardPaste(m.boardPasteHere(b, text)) // boardkeys.go
+		}
+		return m, nil
+	}
 	if t := m.noteOn(); t != nil && m.open && m.focus == focusEditor && !m.menu && !m.inConflict() { // notetableedit.go
 		if n := m.notes; n.field != nil {
 			return m.noteType(noteTypeMsg{n.field, text}), nil

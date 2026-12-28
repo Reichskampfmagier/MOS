@@ -320,6 +320,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	case boardReadMsg:
 		return m.boardRead(msg) // boardfile.go
+	case boardDoneMsg:
+		return m.boardDone(msg)
+	case boardPasteMsg:
+		return m.boardPaste(msg) // boardkeys.go
 	case boardSoonMsg:
 		m.boardPic.soon = false // рисует syncBoard
 	case nvimFormatMsg:
@@ -549,6 +553,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		mm, cmd := mm.key(msg)
 		return mm, tea.Batch(saved, cmd)
 	}
+	if b := m.shownBoard(); b != nil && b.field != nil && !m.help && leavesCell(k) { // и с текстом карточки (boardfield.go)
+		saved := m.boardFinish(b)
+		m, cmd := m.key(msg)
+		return m, tea.Batch(saved, cmd)
+	}
 	if m.stamp != nil && !m.help && leavesCell(k) { // то же со временем блока (berichttime.go)
 		m, _ = m.stampSave()
 	}
@@ -590,6 +599,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.panel.field != nil && !m.help {
 		return m.propFieldKey(msg, k) // propedit.go
+	}
+	if b := m.shownBoard(); b != nil && b.field != nil && !m.help {
+		return m.boardFieldKey(b, msg, k) // boardfield.go
 	}
 	if m.stamp != nil && !m.help {
 		return m.stampKey(msg, k)
@@ -750,6 +762,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	}
 	if m.stamp != nil {
 		return stampHints(), true
+	}
+	if b := m.shownBoard(); b != nil && m.focus == focusEditor && (b.field != nil || b.menu != nil || b.ask) {
+		return m.boardHints(), true
 	}
 	var h []theme.KeyHint
 	if m.inConflict() && m.focus == focusEditor {
