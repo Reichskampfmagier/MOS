@@ -221,10 +221,14 @@ func (b *boardTab) within(f boardFrame) {
 	b.view.X, b.view.Y = min(max(b.view.X, r.X), r.X+r.W), min(max(b.view.Y, r.Y), r.Y+r.H)
 }
 
-// zoom — ближе в by раз; точка картинки at не двигается.
+// zoom — ближе в by раз; точка картинки at не двигается. Дальше некуда — доска встаёт
+// целиком посередине: так находят то, что ушло с экрана.
 func (b *boardTab) zoom(f boardFrame, by float64, at board.Vec) {
-	far := min(f.whole(b.data).Zoom, b.view.Zoom)
-	b.zoomTo(f, min(max(b.view.Zoom*by, far), max(BoardClose, b.view.Zoom)), at)
+	if far := f.whole(b.data); by < 1 && b.view.Zoom*by <= far.Zoom {
+		b.view = far
+		return
+	}
+	b.zoomTo(f, min(b.view.Zoom*by, max(BoardClose, b.view.Zoom)), at)
 	b.within(f)
 }
 

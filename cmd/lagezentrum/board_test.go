@@ -146,6 +146,13 @@ func TestBoardZoomPan(t *testing.T) {
 	if len(m.tree.savedBoards()) != 1 {
 		t.Error("место доски не запомнено")
 	}
+	b.pan(f, 1e6, 1e6)
+	for range 30 {
+		m = press(t, m, keyed("-"))
+	}
+	if f, _ = m.boardFrameNow(); b.view != f.whole(b.data) {
+		t.Errorf("дальше некуда, а доска не целиком: %+v", b.view)
+	}
 }
 
 // Большая доска в первый раз видна целиком; место помнит база.

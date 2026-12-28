@@ -189,6 +189,15 @@ func TestRoute(t *testing.T) {
 	if f, to := (Arrow{}).Sides(a, b); f != Right || to != Left && to != Top {
 		t.Error(f, to)
 	}
+	wide := Rect{0, 0, 34, 6}
+	for _, c := range []struct {
+		to   Rect
+		f, t Side
+	}{{Rect{50, -4, 28, 3}, Right, Left}, {Rect{-60, 5, 28, 3}, Left, Right}, {Rect{10, 9, 28, 3}, Bottom, Top}, {Rect{36, -20, 28, 3}, Top, Bottom}} {
+		if f, to := (Arrow{}).Sides(wide, c.to); f != c.f || to != c.t {
+			t.Errorf("к %+v: %s → %s", c.to, f, to)
+		}
+	}
 	if f, to := (Arrow{FromSide: Bottom, ToSide: Bottom}).Sides(a, b); f != Bottom || to != Bottom {
 		t.Error(f, to)
 	}

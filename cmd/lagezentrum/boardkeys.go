@@ -478,7 +478,7 @@ func (m model) boardOverlay(st theme.Styles, l layout, rows []string) []string {
 	if b.field != nil {
 		c, _ := b.caretRect(f, m.boardPic.art)
 		at, _, _ := b.field.linkName()
-		x, y := cell(c.X-float64(runesW(b.field.text[max(at, 0):b.field.pos]))*float64(m.cw), c.Y+c.H/2)
+		x, y := cell(c.X-float64(runesW(b.field.text[max(at, 0):b.field.pos]))*float64(m.cw), c.Y+c.H-1) // нижний край строки: клетки окна с ней не совпадают
 		p := &popup{sel: b.field.offer}
 		for _, o := range b.field.offers {
 			p.items = append(p.items, popupItem{word: safeName(m.files.nameTo(o)), menu: safeName(parentOf(o))})
@@ -488,7 +488,8 @@ func (m model) boardOverlay(st theme.Styles, l layout, rows []string) []string {
 			return rows
 		}
 		if y++; y+len(box) > a.h {
-			y -= len(box) + 1
+			_, y = cell(c.X, c.Y)
+			y -= len(box)
 		}
 		return overlay(rows, box, max(min(x-2, left+a.w-lipgloss.Width(box[0])), left), max(y, 0), l.editW)
 	}

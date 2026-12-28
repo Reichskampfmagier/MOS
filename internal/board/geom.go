@@ -78,15 +78,36 @@ func (r Rect) Toward(p Vec) Side {
 	return Bottom
 }
 
+// Facing — край, который смотрит на o: тот, между которым и o больше места. Строка вдвое
+// выше знака. Места нет ни с какой стороны — по серединам.
+func (r Rect) Facing(o Rect) Side {
+	x := max(o.X-(r.X+r.W), r.X-(o.X+o.W))
+	y := 2 * max(o.Y-(r.Y+r.H), r.Y-(o.Y+o.H))
+	switch {
+	case x <= 0 && y <= 0:
+		return r.Toward(o.Mid())
+	case x >= y && o.Mid().X < r.Mid().X:
+		return Left
+	case x >= y:
+		return Right
+	case o.Mid().Y < r.Mid().Y:
+		return Top
+	}
+	return Bottom
+}
+
 // Sides — какими краями стрелка a соединяет from и to: не выбранный — тот, что смотрит на
 // другую сторону.
 func (a Arrow) Sides(from, to Rect) (Side, Side) {
 	f, t := a.FromSide, a.ToSide
 	if !f.known() {
-		f = from.Toward(to.Mid())
+		f = from.Facing(to)
 	}
 	if !t.known() {
-		t = to.Toward(from.At(f))
+		if t = to.Facing(from); a.FromSide.known() {
+			p := from.At(f)
+			t = to.Facing(Rect{X: p.X, Y: p.Y})
+		}
 		if to.Has(from.Mid()) { // карточка внутри группы: край ближе всего к ней
 			t = f
 		}
@@ -124,8 +145,8 @@ func elbow(a, da, b, db Vec, unit float64) []Vec {
 	mx, my := (p.X+q.X)/2, (p.Y+q.Y)/2
 	best, cost := []Vec(nil), math.Inf(1)
 	for _, mid := range [][]Vec{
+		{{mx, p.Y}, {mx, q.Y}}, {{p.X, my}, {q.X, my}}, // при равной длине — поворот посередине
 		{{q.X, p.Y}}, {{p.X, q.Y}},
-		{{mx, p.Y}, {mx, q.Y}}, {{p.X, my}, {q.X, my}},
 	} {
 		path := append(append([]Vec{a, p}, mid...), q, b)
 		path = straighten(path)
