@@ -41,7 +41,7 @@ func TestPanelHalves(t *testing.T) {
 		t.Fatalf("место: %+v", l)
 	}
 	p := m.panelPlace(l.h)
-	if p.one || p.h[0] < 12 || p.h[0]-p.h[1] > 1 || p.h[1]-p.h[0] > 1 {
+	if p.one || p.h[0] != 17 || p.h[1] != 9 { // квадрату нужно 25 строк, но низу — треть
 		t.Fatalf("части: %+v", p)
 	}
 	look := panelLook(m)
@@ -168,5 +168,51 @@ func TestPanelArchive(t *testing.T) {
 	m.tabs = []string{m.file}
 	if n := m.panelNames(false); len(n) != 1 || n[0] != screenProps {
 		t.Fatal(n)
+	}
+}
+
+// Верх — квадрат: ширина панели в точках — его высота. Панель шире — он выше, пока
+// линию не двигали.
+func TestPanelSquare(t *testing.T) {
+	m := paneled(190, 60)
+	for _, c := range []struct{ side, cw, ch, h int }{{0, 0, 0, 25}, {0, 10, 20, 25}, {0, 9, 21, 21}, {60, 10, 20, 30}, {200, 10, 20, 37}} {
+		m.set.SideW, m.cw, m.ch = c.side, c.cw, c.ch
+		if p := m.panelPlace(m.layout().h); p.h[0] != c.h {
+			t.Errorf("%+v: %+v", c, p)
+		}
+	}
+	m.set.SideW, m.set.PanelLine = 60, 500
+	if p := m.panelPlace(m.layout().h); p.h[0] != 28 {
+		t.Errorf("свою линию не помнит: %+v", p)
+	}
+}
+
+// Рядом встал второй файл — панели нет; остался один — она снова на месте, а
+// спрятанная так и спрятана.
+func TestPanelSplit(t *testing.T) {
+	lv := newSplit(t, 190, 30)
+	has := func(what string, on bool) {
+		t.Helper()
+		lv.settle()
+		if l := lv.m.layout(); l.open != on || strings.Contains(ansi.Strip(lv.m.render()), "graph  properties") != on {
+			t.Fatalf("%s: %+v\n%s", what, l, ansi.Strip(lv.m.render()))
+		}
+	}
+	has("одна", true)
+	for _, hide := range []bool{false, true} {
+		if lv.m.set.HidePanel = hide; !hide {
+			lv.typ(keyed("alt+right")) // курсор был в панели
+		}
+		lv.pick("а.md", ctrlEnter)
+		lv.pump("пара", pairIs("а.md", "а.md", "n.md"))
+		has("пара", false)
+		lv.typ(keyed("ctrl+w"))
+		lv.pump("снова одна", pairIs("n.md", "", "n.md"))
+		has("снова одна", !hide)
+	}
+	lv.pick("а.md", ctrlEnter)
+	lv.pump("пара", pairIs("а.md", "а.md", "n.md"))
+	if lv.typ(keyed("alt+v"), keyed("right"), keyed("esc")); lv.m.set.HidePanel || lv.m.set.HideSide {
+		t.Fatal("alt+v в паре — о панели заметки")
 	}
 }

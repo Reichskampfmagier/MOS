@@ -46,7 +46,7 @@ func (m model) togglePanel(i int) (model, tea.Cmd) {
 	m.menuSel = i
 	if i == 0 {
 		m.set.HideTree = !m.set.HideTree
-	} else if m.panelOn() {
+	} else if m.panelOwn() {
 		m.set.HidePanel = !m.set.HidePanel
 	} else {
 		m.set.HideSide = !m.set.HideSide
@@ -79,7 +79,7 @@ func (m model) menuBox(st theme.Styles) []string {
 		on, note := !m.set.HideTree, ""
 		switch {
 		case i == 1:
-			if on = !m.set.HideSide; m.panelOn() {
+			if on = !m.set.HideSide; m.panelOwn() {
 				on = !m.set.HidePanel
 			}
 			if on && !l.side {

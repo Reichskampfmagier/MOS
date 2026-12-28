@@ -227,7 +227,7 @@ func (m model) prefDo(byF bool) (model, tea.Cmd) {
 		it.opts[p.opt].set(&set)
 		return m.prefSet(set, "", byF)
 	case it.act == actWidths:
-		m.set.TreeW, m.set.SideW = 0, 0
+		m.set.TreeW, m.set.SideW, m.set.PanelLine = 0, 0, 0
 		p.note = "done"
 		return m, m.save()
 	case it.act == actReset:

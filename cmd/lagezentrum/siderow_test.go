@@ -21,7 +21,7 @@ func cardShelf(t *testing.T, w, h int) model {
 	put(t, m.base, "Книги/Дюна.md", duneLong)
 	put(t, m.base, "Что читать.md", "[[Дюна]]\n")
 	put(t, m.base, "Папка/Ещё.md", "про [[Книги/Дюна|неё]]\n")
-	m.set.HideSide = false
+	m.set.HideSide, m.set.SideW = false, 44
 	m = drive(t, m, tableChangedMsg{base: m.base})
 	m = drive(t, m, readFiles(m.base, nil, nil, nil)())
 	m.shownTable().side.row = true

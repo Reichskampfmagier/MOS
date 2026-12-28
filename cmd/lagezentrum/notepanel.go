@@ -35,6 +35,7 @@ const (
 	NoteRoom = 60 // тексту рядом с панелью осталось бы меньше — она поверх
 	HalfMin  = 5  // ниже часть не бывает: видна одна
 	halfFull = 1000
+	LowerMin = 3 // низу по умолчанию остаётся не меньше одной LowerMin-й высоты
 )
 
 // notePanel — панель: где курсор и что на её экранах. Одна на все файлы: открыли
@@ -64,10 +65,14 @@ func panelFile(p string) bool {
 	return ok && (t.kind == kindNote || t.kind == kindText || t.kind == kindSuper)
 }
 
-// panelOn — открыт файл с этой панелью; в двойной вкладке её нет.
-func (m model) panelOn() bool {
-	return m.open && !m.split && m.pair().file == "" && m.table() == "" && !m.graphOn() && panelFile(m.file)
+// panelOwn — открыт файл с этой панелью: Alt+V прячет её, а не панель таблиц.
+func (m model) panelOwn() bool {
+	return m.open && m.table() == "" && !m.graphOn() && panelFile(m.file)
 }
+
+// panelOn — она на месте. В двойной вкладке её нет; вкладка снова обычная — панель такая
+// же, какой была.
+func (m model) panelOn() bool { return m.panelOwn() && !m.split && m.pair().file == "" }
 
 // panelNames — экраны части. В архиве графа нет: на его файлы никто не ссылается.
 func (m model) panelNames(low bool) []string {
@@ -104,16 +109,25 @@ func (m model) panelPlace(h int) panelPlace {
 	case h < 2*HalfMin+1:
 		p.h[btoi(m.panel.low)] = h
 	default:
-		at := m.set.PanelLine
-		if at <= 0 {
-			at = halfFull / 2
-		}
 		p.one = false
-		p.line = max(min(((h-1)*at+halfFull/2)/halfFull, h-1-HalfMin), HalfMin)
+		if p.line = ((h-1)*m.set.PanelLine + halfFull/2) / halfFull; m.set.PanelLine <= 0 { // линию не двигали
+			p.line = min(m.squareH(), (h-1)*(LowerMin-1)/LowerMin)
+		}
+		p.line = max(min(p.line, h-1-HalfMin), HalfMin)
 		p.h = [2]int{p.line, h - p.line - 1}
 		p.y[1] = p.line + 1
 	}
 	return p
+}
+
+// squareH — сколько строк в квадрате шириной с панель. Размер клетки ещё неизвестен — она
+// вдвое выше своей ширины.
+func (m model) squareH() int {
+	w, cw, ch := m.layout().sideW, m.cw, m.ch
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2
+	}
+	return (w*cw + ch/2) / ch
 }
 
 // panelNow — экран, где курсор, и его место.

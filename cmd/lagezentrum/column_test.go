@@ -31,12 +31,12 @@ func TestTextColumn(t *testing.T) {
 // Широкое окно с настоящим Neovim: строка переносится на TextWMax, кадр
 // цел, клик попадает в знак, клик в отступ — в край строки.
 func TestNvimColumn(t *testing.T) {
-	lv := newLive(t, strings.Repeat("слово ", 20)+"\nвторая\n", 160, 12)
+	lv := newLive(t, strings.Repeat("слово ", 20)+"\nвторая\n", 170, 12)
 	lv.pump("текст", func(m model) bool { return screenHas("вторая")(m) && m.scr.w == TextWMax })
 	l := lv.m.layout()
 	rows := strings.Split(lv.m.render(), "\n")
 	for i, r := range rows[:len(rows)-1] {
-		if w := lipgloss.Width(r); w != 160 {
+		if w := lipgloss.Width(r); w != 170 {
 			t.Errorf("строка %d шириной %d", i, w)
 		}
 	}

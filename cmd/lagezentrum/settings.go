@@ -27,11 +27,11 @@ type settings struct {
 	HideSide bool `json:"hideSide,omitempty"`
 
 	// Боковая панель заметки (notepanel.go): спрятана ли, какие экраны выбраны и где
-	// линия между ними, в тысячных высоты; нулевые — первые экраны и пополам.
+	// линия между ними, в тысячных высоты; нулевые — первые экраны и квадратный верх.
 	HidePanel bool   `json:"hidePanel,omitempty"`
 	Upper     string `json:"panelUpper,omitempty"`
 	Lower     string `json:"panelLower,omitempty"`
-	PanelLine int    `json:"panelLine,omitempty"`
+	PanelLine int    `json:"panelSplit,omitempty"`
 
 	Write bool `json:"write,omitempty"` // режим write; false — read (Ctrl+I, appmode.go)
 
