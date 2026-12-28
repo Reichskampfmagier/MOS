@@ -254,6 +254,8 @@ func TestPropsShown(t *testing.T) {
 	}
 	os.Rename(filepath.Join(lv.m.base, "n.md"), filepath.Join(lv.m.base, "м.md"))
 	lv.m = lv.m.tabsFollow([][2]string{{"n.md", "м.md"}}, nil)
+	lv.m.tree.followOwn([][2]string{{"n.md", "м.md"}})
+	lv.m.tellShown()
 	if lv.m.tree.own["n.md"] != nil || len(lv.m.tree.own["м.md"]) != 5 {
 		t.Fatalf("после переезда: %v", lv.m.tree.own)
 	}

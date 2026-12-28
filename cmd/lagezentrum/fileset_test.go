@@ -340,7 +340,7 @@ func TestSetsBoard(t *testing.T) {
 		t.Fatalf("%+v", d.Cards)
 	}
 	h.m.tree = loadTree(h.m.base)
-	h.m.tree.followSets(func(p string) string { return "Папка/" + p })
+	h.m.tree.followOwn([][2]string{{"Рыба.board", "Папка/Рыба.board"}})
 	for p, want := range map[string][3]string{"Папка/Рыба.board": {"elbow", "both", "center"}, "Другая.board": {"curve", "both", "left"}} {
 		for i, prop := range []string{setShape, setEnds, setText} {
 			if got, _ := h.m.setOf(p, prop); got != want[i] {
@@ -421,5 +421,62 @@ func TestSetsScreenBericht(t *testing.T) {
 	lv.settle()
 	if s, _ := lv.m.setOf("ж.brht", propSep); lv.buf() != text || s != sepLine {
 		t.Fatalf("%q, %s", lv.buf(), s)
+	}
+}
+
+// Своя настройка доски переживает корзину, архив, отмену и перезапуск, а новой доске на
+// том же месте не достаётся.
+func TestSetsFollow(t *testing.T) {
+	const p = "Рыба.board"
+	for name, away := range map[string]opFunc{
+		"корзина": func(b string) (treeOpMsg, []step, [][2]string, []string) {
+			steps, gone, err := trashWithLayers(b, p)
+			return treeOpMsg{err: err}, steps, nil, gone
+		},
+		"архив": func(b string) (treeOpMsg, []step, [][2]string, []string) {
+			steps, err := archiveItem(b, p)
+			return treeOpMsg{err: err}, steps, nil, []string{p}
+		},
+	} {
+		h := hand(t, twoCards)
+		h.key("ctrl+s", "m", "esc")
+		h.m.setOwn(p, "тема", true)
+		own := func() bool {
+			to, _ := h.m.setOf(p, setText)
+			return to == string(board.TextCenter)
+		}
+		again := func() {
+			if msg := h.m.saveTree()(); msg != nil {
+				h.send(msg)
+			}
+			ts := loadTree(h.m.base)
+			h.m.tree.sets, h.m.tree.ownSets, h.m.tree.own = ts.sets, ts.ownSets, ts.own
+		}
+		do := func(op opFunc) {
+			msg := doOp(h.m.base, nil, op)
+			if msg.err != nil {
+				t.Fatal(name, msg.err)
+			}
+			h.send(msg)
+			again()
+		}
+		undo := func(b string) (treeOpMsg, []step, [][2]string, []string) {
+			done, err := journalUndo(b)
+			r, moves, gone := undone(done)
+			r.err = err
+			return r, nil, moves, gone
+		}
+		redo := func(b string) (treeOpMsg, []step, [][2]string, []string) {
+			done, err := journalRedo(b)
+			r, moves, gone := redone(done)
+			r.err = err
+			return r, nil, moves, gone
+		}
+		for i, step := range []opFunc{away, undo, redo, undo} {
+			do(step)
+			if back := i%2 == 1; own() != back || h.m.tree.own[p]["тема"] != back {
+				t.Fatalf("%s, шаг %d: %v %v", name, i, h.m.tree.ownSets, h.m.tree.own)
+			}
+		}
 	}
 }

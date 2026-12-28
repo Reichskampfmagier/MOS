@@ -131,13 +131,26 @@ func (m model) toggleProp(name string, all bool) (model, tea.Cmd) {
 	return m, m.saveTree()
 }
 
-// followOwn — файлы переехали: свои настройки показа — за ними.
-func (t *treeState) followOwn(moved func(string) string) bool {
-	any := false
-	for p, x := range maps.Clone(t.own) {
-		if to := moved(p); to != p {
-			delete(t.own, p)
-			t.own[to], any = x, true
+// followOwn — файлы переехали: своё у каждого — за ним. shown — что-то из показа свойств.
+func (t *treeState) followOwn(moves [][2]string) (shown bool) {
+	shown = followFiles(t.own, moves)
+	followFiles(t.ownSets, moves) // fileset.go
+	return shown
+}
+
+// followFiles — ключи files — пути: переехавшие меняются. Что было записано на новом
+// месте раньше, осталось от стёртого файла.
+func followFiles[T any](files map[string]T, moves [][2]string) (any bool) {
+	was := maps.Clone(files)
+	for p := range was {
+		if slices.ContainsFunc(moves, func(mv [2]string) bool { return under(p, mv[0]) || under(p, mv[1]) }) {
+			delete(files, p)
+			any = true
+		}
+	}
+	for p, x := range was {
+		if i := slices.IndexFunc(moves, func(mv [2]string) bool { return under(p, mv[0]) }); i >= 0 {
+			files[moves[i][1]+p[len(moves[i][0]):]] = x
 		}
 	}
 	return any

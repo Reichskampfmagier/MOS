@@ -537,7 +537,8 @@ func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
 // key — нажатая клавиша.
 func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	k := theme.Key(msg)
-	if t := m.editing(); t != nil && !m.help && leavesCell(k) { // из ячейки уходят — набранное сохраняется
+	leaves := leavesCell(k) || m.winLeaves(msg, k)       // propwin.go
+	if t := m.editing(); t != nil && !m.help && leaves { // из ячейки уходят — набранное сохраняется
 		mm, saved, ok := m.saveCell(t)
 		if !ok && k != "ctrl+q" {
 			return mm, nil // не подходит столбцу: поле открыто, внизу — почему
@@ -545,7 +546,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		mm, cmd := mm.key(msg)
 		return mm, tea.Batch(saved, cmd)
 	}
-	if m.panel.field != nil && !m.help && leavesCell(k) { // и со значением свойства (propedit.go)
+	if m.panel.field != nil && !m.help && leaves { // и со значением свойства (propedit.go)
 		mm, saved, ok := m.saveProp()
 		if !ok && k != "ctrl+q" {
 			return mm, nil
@@ -553,21 +554,21 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		mm, cmd := mm.key(msg)
 		return mm, tea.Batch(saved, cmd)
 	}
-	if b := m.shownBoard(); b != nil && b.field != nil && !m.help && leavesCell(k) { // и с текстом карточки (boardfield.go)
+	if b := m.shownBoard(); b != nil && b.field != nil && b.err == "" && !m.help && leaves { // и с текстом карточки (boardfield.go)
 		saved := m.boardFinish(b)
 		m, cmd := m.key(msg)
 		return m, tea.Batch(saved, cmd)
 	}
-	if m.stamp != nil && !m.help && leavesCell(k) { // то же со временем блока (berichttime.go)
+	if m.stamp != nil && !m.help && leaves { // то же со временем блока (berichttime.go)
 		m, _ = m.stampSave()
 	}
-	if !m.help && leavesCell(k) {
+	if !m.help && leaves {
 		m.noteFinish() // и с ячейкой таблицы в заметке (notetableedit.go)
 	}
-	if m.insert != nil && leavesCell(k) { // insert.go
+	if m.insert != nil && leaves { // insert.go
 		m = m.closeInsert()
 	}
-	if m.bset != nil && leavesCell(k) { // fileset.go
+	if m.bset != nil && leaves { // fileset.go
 		m.bset = nil
 	}
 	if m.panel.win && !m.help && leavesCell(k) { // propwin.go
@@ -840,7 +841,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	}
 	if m.focus == focusEditor && m.write() && m.file != "" && !m.inConflict() {
 		if isBericht(m.file) {
-			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"}, theme.KeyHint{Key: "ctrl+s", Do: "bericht"})
+			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"}, theme.KeyHint{Key: "ctrl+s", Do: "settings"})
 		}
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"}, theme.KeyHint{Key: "ctrl+p", Do: "insert"})

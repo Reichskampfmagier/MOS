@@ -315,56 +315,49 @@ func (b *boardTab) lookItems() (out []boardItem) {
 			cards = append(cards, c)
 		}
 	}
-	each := func(set func(a *board.Arrow)) func(d *board.Board, ids []string) {
-		return func(d *board.Board, ids []string) {
-			for _, id := range ids {
-				if a := d.Arrow(id); a != nil {
-					set(a)
-				}
+	add := func(prop string, on func(to string) bool, set func(d *board.Board, ids []string, to string)) { // варианты — те же, что в Ctrl+S (fileset.go)
+		out = append(out, boardItem{winItem: winItem{name: prop, head: true}})
+		for _, it := range setItems[kindBoard] {
+			if it.prop == prop {
+				out = append(out, boardItem{winItem{key: it.key, name: it.name, on: on(it.name)}, func(d *board.Board, ids []string) { set(d, ids, it.name) }})
 			}
 		}
 	}
 	if len(arrows) > 0 {
-		out = append(out, boardItem{winItem: winItem{name: "shape", head: true}})
-		for _, it := range []struct {
-			key, name string
-			to        board.Shape
-		}{{"c", "curve", board.Curve}, {"s", "straight", board.Straight}, {"e", "elbow", board.Elbow}} {
-			on := !slices.ContainsFunc(arrows, func(a *board.Arrow) bool { return shapeOf(a) != it.to })
-			out = append(out, boardItem{winItem{key: it.key, name: it.name, on: on}, each(func(a *board.Arrow) { a.Shape = it.to })})
-		}
-		out = append(out, boardItem{winItem: winItem{name: "ends", head: true}})
-		for _, it := range []struct {
-			key, name string
-			to        board.Ends
-		}{{"o", "one", board.One}, {"b", "both", board.Both}, {"n", "none", board.None}} {
-			on := !slices.ContainsFunc(arrows, func(a *board.Arrow) bool { return endsOf(a) != it.to })
-			out = append(out, boardItem{winItem{key: it.key, name: it.name, on: on}, each(func(a *board.Arrow) { a.Ends = it.to })})
-		}
+		add(setShape, func(to string) bool {
+			return !slices.ContainsFunc(arrows, func(a *board.Arrow) bool { return shapeOf(a) != board.Shape(to) })
+		}, func(d *board.Board, ids []string, to string) {
+			eachOf(d.Arrow, ids, func(a *board.Arrow) { a.Shape = board.Shape(to) })
+		})
+		add(setEnds, func(to string) bool {
+			return !slices.ContainsFunc(arrows, func(a *board.Arrow) bool { return endsOf(a) != board.Ends(to) })
+		}, func(d *board.Board, ids []string, to string) {
+			eachOf(d.Arrow, ids, func(a *board.Arrow) { a.Ends = board.Ends(to) })
+		})
 		if len(arrows) == 1 {
 			out = append(out, boardItem{winItem: winItem{key: "t", name: "label", plain: true}})
 		}
 	}
 	if len(cards) > 0 {
-		out = append(out, boardItem{winItem: winItem{name: "text", head: true}})
-		for _, it := range []struct {
-			key, name string
-			to        board.Align
-		}{{"l", "left", board.TextLeft}, {"m", "center", board.TextCenter}} {
-			on := !slices.ContainsFunc(cards, func(c *board.Card) bool { return alignOf(c) != it.to })
-			out = append(out, boardItem{winItem{key: it.key, name: it.name, on: on}, func(d *board.Board, ids []string) {
-				for _, id := range ids {
-					if c := d.Card(id); c != nil {
-						c.Align = it.to
-					}
-				}
-			}})
-		}
+		add(setText, func(to string) bool {
+			return !slices.ContainsFunc(cards, func(c *board.Card) bool { return alignOf(c) != board.Align(to) })
+		}, func(d *board.Board, ids []string, to string) {
+			eachOf(d.Card, ids, func(c *board.Card) { c.Align = board.Align(to) })
+		})
 	}
 	if len(out) == 0 && len(b.sel) == 1 && b.data.Group(b.sel[0]) != nil { // у безымянной не по чему щёлкнуть дважды
 		out = append(out, boardItem{winItem: winItem{key: "n", name: "name", plain: true}})
 	}
 	return out
+}
+
+// eachOf — set каждому из ids, который find нашёл.
+func eachOf[T any](find func(id string) *T, ids []string, set func(*T)) {
+	for _, id := range ids {
+		if v := find(id); v != nil {
+			set(v)
+		}
+	}
 }
 
 func alignOf(c *board.Card) board.Align {
@@ -466,7 +459,7 @@ func (m model) boardHints() []theme.KeyHint {
 	case !m.write():
 		return []theme.KeyHint{{Key: "+/−", Do: "zoom"}, {Key: "ctrl+click", Do: "open link"}}
 	case len(b.sel) == 0:
-		return []theme.KeyHint{{Key: "double click", Do: "new card"}, {Key: "ctrl+drag", Do: "select"}, {Key: "g", Do: "group"}, {Key: "+/−", Do: "zoom"}, {Key: "ctrl+v", Do: "paste"}, {Key: "ctrl+s", Do: "new cards"}, {Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+click", Do: "open link"}}
+		return []theme.KeyHint{{Key: "double click", Do: "new card"}, {Key: "ctrl+drag", Do: "select"}, {Key: "g", Do: "group"}, {Key: "+/−", Do: "zoom"}, {Key: "ctrl+v", Do: "paste"}, {Key: "ctrl+s", Do: "settings"}, {Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+click", Do: "open link"}}
 	}
 	h := []theme.KeyHint{}
 	if len(b.lookItems()) > 0 {
@@ -475,7 +468,7 @@ func (m model) boardHints() []theme.KeyHint {
 	if len(b.boxes()) > 1 {
 		h = append(h, theme.KeyHint{Key: "a", Do: "align"})
 	}
-	return append(h, theme.KeyHint{Key: "g", Do: "group"}, theme.KeyHint{Key: "x", Do: "delete"}, theme.KeyHint{Key: "ctrl+c/v", Do: "copy/paste"}, esc, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
+	return append(h, theme.KeyHint{Key: "g", Do: "group"}, theme.KeyHint{Key: "x", Do: "delete"}, theme.KeyHint{Key: "ctrl+c/v", Do: "copy/paste"}, esc, theme.KeyHint{Key: "ctrl+s", Do: "settings"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
 }
 
 // boardOverlay — поверх доски: меню у выбранного, список файлов после [[.

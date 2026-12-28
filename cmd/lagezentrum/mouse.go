@@ -79,8 +79,21 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		m = mm // щёлкнули мимо: время сохранено
 	}
 	if l := m.layout(); m.open && !l.small && !m.menu && !m.help && ms.Y == 0 && ms.X >= l.editX && ms.X < l.editX+l.editW && !l.inSide(ms.X) {
+		var saved tea.Cmd
+		if m.panel.field != nil {
+			mm, cmd, ok := m.saveProp() // propedit.go
+			if !ok {
+				return mm, nil
+			}
+			m, saved = mm, cmd
+		}
 		if mm, ok := m.tabClick(ms, ms.X-l.editX); ok { // tabs.go
-			return mm, nil
+			mm.panel.closeWin()
+			return mm, saved
+		}
+		if saved != nil {
+			mm, cmd := m.click(ms) // поля уже нет
+			return mm, tea.Batch(saved, cmd)
 		}
 	}
 	if ms.Button != tea.MouseLeft {

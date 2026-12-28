@@ -214,3 +214,46 @@ func TestPropWinSplit(t *testing.T) {
 		}
 	}
 }
+
+// Щелчок по вкладке сохраняет начатое в окне и закрывает его; Ctrl+O из поля — тоже.
+func TestPropWinKeeps(t *testing.T) {
+	lv := newWin(t)
+	tab := tea.MouseClickMsg{X: lv.m.layout().editX + 3, Y: 0, Button: tea.MouseLeft}
+	for i, c := range []struct {
+		name  string
+		leave func()
+	}{{"Лем", func() { lv.update(tab) }}, {"Гай", func() { lv.press("ctrl+o") }}} {
+		if i > 0 {
+			lv.press("ctrl+o")
+		}
+		lv.press("enter ctrl+backspace '" + c.name)
+		if lv.m.panel.field == nil {
+			t.Fatal("поле не открылось")
+		}
+		c.leave()
+		lv.settle()
+		if lv.m.panel.win || !strings.Contains(lv.head(), "автор: "+c.name+"\n") {
+			t.Fatalf("%s: %v %q", c.name, lv.m.panel.win, lv.head())
+		}
+	}
+}
+
+// Из текста карточки: набранное записано, окно открыто. Файл доски вдруг не разобрать —
+// сочетания не зацикливаются, набранное ждёт.
+func TestPropWinFromCard(t *testing.T) {
+	h := hand(t, twoCards)
+	h.double(3, 1)
+	h.typ("!")
+	h.key("ctrl+o")
+	if h.b().field != nil || !h.m.panel.win || !strings.Contains(h.texts(), "!") {
+		t.Fatalf("%v %q", h.m.panel.win, h.texts())
+	}
+	h.key("esc")
+	h.double(3, 1)
+	h.typ("?")
+	h.b().err = "broken"
+	h.key("ctrl+o", "alt+v")
+	if h.b().field == nil {
+		t.Fatal("набранное пропало")
+	}
+}

@@ -265,7 +265,7 @@ func (b *boardTab) linkAt(f boardFrame, p board.Vec) string {
 
 // ——— Нажали ———
 
-// boardClick — щелчок, пока на доске что-то открыто: поле, меню, вопрос. done — дальше он
+// boardClick — щелчок, пока на доске что-то открыто: поле, меню. done — дальше он
 // ничего не значит.
 func (m model) boardClick(b *boardTab, ms tea.Mouse) (_ model, _ tea.Cmd, done bool) {
 	switch {
@@ -681,7 +681,8 @@ func (m model) pulled(b *boardTab, p boardPress) (model, tea.Cmd) {
 	if !pull.made || !ok || r.Grow(3, 1).Has(pull.at) { // конец готовой стрелки бросили мимо или никуда не увели
 		return m, nil
 	}
-	c := board.Card{ID: b.data.NextID(), W: board.CardNew, X: pull.at.X, Y: pull.at.Y - 1, Align: m.newAlign()}
+	c := m.newCard(b, pull.at)
+	c.X, c.Y = pull.at.X, pull.at.Y-1
 	switch pull.arrow.FromSide { // под мышью — край, которым она соединена
 	case board.Left:
 		c.X -= c.W

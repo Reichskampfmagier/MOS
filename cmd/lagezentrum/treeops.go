@@ -67,6 +67,7 @@ type treeOpMsg struct {
 	expand string      // раскрыть папку
 	moves  [][2]string // что переехало (от корня базы): вкладки идут следом
 	gone   []string    // что пропало: вкладки закрываются
+	kept   [][2]string // что из этого цело — в корзине или архиве: свои настройки идут за ним
 	steps  []step      // что записано в журнал и когда (отмена таблицы)
 	at     time.Time
 	made   []string // созданные файлы (born.go)
@@ -427,7 +428,27 @@ func undone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
 			r.cursor = s.From
 		}
 	}
+	r.kept = keptBy(steps, true)
 	return r, moves, gone
+}
+
+// keptBy — что шаги убрали в корзину или архив и что достали оттуда; undo — их отменили.
+func keptBy(steps []step, undo bool) (out [][2]string) {
+	for _, s := range steps {
+		mv := [2]string{s.From, s.To}
+		switch s.Op {
+		case opTrash:
+			mv[1] = filepath.Join(TrashDir, "files", s.Trash)
+		case opArchive, opRestore:
+		default:
+			continue
+		}
+		if undo {
+			mv[0], mv[1] = mv[1], mv[0]
+		}
+		out = append(out, mv)
+	}
+	return out
 }
 
 // redone — то же, когда шаги выполнены снова.
@@ -451,6 +472,7 @@ func redone(steps []step) (r treeOpMsg, moves [][2]string, gone []string) {
 			}
 		}
 	}
+	r.kept = keptBy(steps, false)
 	return r, moves, gone
 }
 
@@ -529,6 +551,9 @@ func doOp(base string, v *nvim.Nvim, op opFunc) treeOpMsg {
 	}
 	r, steps, moves, gone := op(base)
 	r.moves, r.gone, r.steps, r.at = moves, gone, steps, time.Now()
+	if len(steps) > 0 {
+		r.kept = keptBy(steps, false)
+	}
 	if err := followDatabases(base, outOfArchive(moves)); err != nil && r.err == nil { // follow.go
 		r.err = err
 	}
@@ -638,6 +663,9 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	}
 	was := m.drawn()
 	m = m.tabsFollow(msg.moves, msg.gone) // tabs.go
+	if m.tree.followOwn(append(slices.Clone(msg.moves), msg.kept...)) {
+		m.tellShown() // noteprops.go
+	}
 	if was != m.drawn() {
 		m = m.openTab(m.curTab()) // сменилось окончание: таблица или доска стала текстом или наоборот
 	}

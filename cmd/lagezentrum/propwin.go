@@ -54,6 +54,11 @@ func (m model) propsOn() bool {
 	return m.focus == focusSide && name == screenProps
 }
 
+// winLeaves — Ctrl+O открывает или закрывает окно, и начатое в поле сохраняется.
+func (m model) winLeaves(msg tea.KeyPressMsg, k string) bool {
+	return k == "ctrl+o" && !msg.IsRepeat && !m.help && m.panelOwn()
+}
+
 // openWin — Ctrl+O; ok — false: клавиша не наша.
 func (m model) openWin(msg tea.KeyPressMsg, k string) (_ model, ok bool) {
 	if k != "ctrl+o" || m.scr != nil && m.scr.cmdLineOn() {

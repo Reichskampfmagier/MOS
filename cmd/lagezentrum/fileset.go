@@ -125,7 +125,7 @@ func (m model) setOf(p, prop string) (here, all string) {
 
 // ownSet — своя настройка файла p; "" — её нет.
 func (m model) ownSet(p, prop string) string {
-	if b := m.berichts[p]; b != nil {
+	if b := m.berichts[p]; b != nil && isBericht(p) {
 		return *b.at(prop)
 	}
 	return m.tree.ownSets[p][prop]
@@ -183,16 +183,6 @@ func (m model) pickSet(it setItem, all bool) (model, tea.Cmd) {
 func (m model) setMark(it setItem) (on, own bool) {
 	here, all := m.setOf(m.doc(), it.prop)
 	return it.name == here, here != all && (it.name == here || it.name == all)
-}
-
-// followSets — файлы переехали: свои настройки — за ними.
-func (t *treeState) followSets(moved func(string) string) {
-	for p, x := range maps.Clone(t.ownSets) {
-		if to := moved(p); to != p {
-			delete(t.ownSets, p)
-			t.ownSets[to] = x
-		}
-	}
 }
 
 // ——— Меню ———
@@ -431,6 +421,9 @@ func (m model) setsHints() []theme.KeyHint {
 	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}}
 	if m.canSet() {
 		h = append(h, setHints...)
+		if m.board() == "" {
+			h = append(h, theme.KeyHint{Key: "ctrl+z", Do: "undo"})
+		}
 	}
 	return h
 }
