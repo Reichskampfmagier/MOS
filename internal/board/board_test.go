@@ -10,7 +10,7 @@ const sample = `{
 "version": 1,
 "cards": [
   {"id":"1","x":0,"y":0,"w":30,"text":"Осенью держится у бровок, см. [[Снасти]]"},
-  {"id":"2","x":40,"y":0.5,"w":30,"text":"Где <ямы>?","tone":"bright","color":"red"}
+  {"id":"2","x":40,"y":0.5,"w":30,"text":"Где <ямы>?","align":"center","color":"red","tone":"bright"}
 ],
 "groups": [
   {"id":"3","x":-2,"y":-2,"w":80,"h":12,"name":"Щука"}
