@@ -64,8 +64,8 @@ func (m model) paste(text string) (model, tea.Cmd) {
 		return m.prefsPaste(text), nil // prefs.go
 	}
 	cmdline := m.scr != nil && m.scr.cmdLineOn()
-	if m.insert != nil {
-		return m, nil // в поле даты вставлять нечего
+	if m.insert != nil || m.bset != nil {
+		return m, nil // в поле даты и в меню вставлять нечего
 	}
 	if m.stamp != nil {
 		return m.stampPaste(stampPasteMsg{m.stamp, text}), nil // berichttime.go

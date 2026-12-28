@@ -120,6 +120,7 @@ type winItem struct {
 	key, name string
 	on        bool
 	plain     bool
+	head      bool // название раздела: не выбирается
 }
 
 // winBox — меню окном в рамке с заголовком, как в map:
@@ -144,6 +145,9 @@ func winBox(st theme.Styles, title string, items []winItem, sel int) []string {
 
 // winLine — пункт окна-меню: курсор, буква, глиф, имя (как menuLine в map).
 func winLine(st theme.Styles, it winItem, sel bool) string {
+	if it.head {
+		return st.Dim.Render(" " + it.name)
+	}
 	var bg lipgloss.Style
 	mark, key, name := " ", st.Gray[2], st.Gray[1]
 	if sel {

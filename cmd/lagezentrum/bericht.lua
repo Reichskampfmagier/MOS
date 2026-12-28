@@ -15,7 +15,7 @@ end
 
 function _G.lagezentrum_now() return os.date('%Y-%m-%d %H:%M') end
 
--- Настройки журнала — в свойствах в начале файла (berichtside.go); первое значение
+-- Настройки журнала — в свойствах в начале файла (berichtset.go); первое значение
 -- — по умолчанию, в файл оно не пишется. Свойства не видны, как и границы.
 local PROPS = {time = {'time', 'date time', 'date'}, separator = {'line', 'gap'}}
 

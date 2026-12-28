@@ -69,7 +69,7 @@ func (f *dateField) toNow(now time.Time) {
 // stampOpen — открыть ввод.
 func (m model) stampOpen(msg nvimStampMsg) (model, tea.Cmd) {
 	p := m.relFile(msg.path)
-	if !m.open || !m.write() || m.focus != focusEditor || p != m.file || m.menu || m.format.open || m.insert != nil || m.inConflict() {
+	if !m.open || !m.write() || m.focus != focusEditor || p != m.file || m.menu || m.format.open || m.insert != nil || m.bset != nil || m.inConflict() {
 		return m, nil
 	}
 	now := time.Now()

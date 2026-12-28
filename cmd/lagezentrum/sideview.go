@@ -9,9 +9,9 @@ import (
 	"mos/internal/theme"
 )
 
-// Вид бокового меню таблицы (side.go) и журнала (berichtside.go).
+// Вид бокового меню таблицы (side.go).
 
-// sideBar — граница между таблицей или журналом и меню; пока её тянут — ярче.
+// sideBar — граница между таблицей и меню; пока её тянут — ярче.
 func (m model) sideBar(st theme.Styles) string {
 	if m.dragSide {
 		return ansi.Style{}.ForegroundColor(st.Gray[2]).Styled("│")
@@ -21,9 +21,6 @@ func (m model) sideBar(st theme.Styles) string {
 
 // sideRows — меню: l.h строк по l.sideW знаков.
 func (m model) sideRows(st theme.Styles, l layout) []string {
-	if b := m.shownBericht(); b != nil { // berichtside.go
-		return m.sideList(st, l, &b.side, b.rows(), -1)
-	}
 	if m.graphOn() {
 		return m.graphSideRows(st, l) // graphside.go
 	}

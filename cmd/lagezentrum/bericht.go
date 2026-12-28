@@ -42,7 +42,7 @@ const (
 	StampTextMin = 40
 
 	// StampWideMin — если рядом с датой тексту осталось бы меньше, время —
-	// короче (berichtside.go).
+	// короче (berichtset.go).
 	StampWideMin = 24
 )
 

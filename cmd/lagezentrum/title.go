@@ -113,7 +113,7 @@ func (m model) titleProps(msg nvimTitleMsg) (model, tea.Cmd) {
 				f.props = append(f.props, fact{safeName(n), "…"})
 				continue
 			}
-			if v.Empty() || isBericht(p) && (n == sideTime || n == sideSep) {
+			if v.Empty() || isBericht(p) && (n == propTime || n == propSep) {
 				continue
 			}
 			f.props = append(f.props, fact{safeName(n), safeName(factValue(v))})

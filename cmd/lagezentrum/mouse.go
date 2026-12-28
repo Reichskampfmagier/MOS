@@ -68,6 +68,9 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if m.insert != nil {
 		return m.insertClick(ms), nil // insert.go
 	}
+	if m.bset != nil {
+		return m.berichtClick(ms), nil // berichtset.go
+	}
 	if m.stamp != nil {
 		mm, done := m.stampClick(ms) // berichttime.go
 		if done {
@@ -122,9 +125,6 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m.showArchive(name == archiveName) // archiveview.go
 	}
 	if m.focus == focusSide {
-		if b := m.shownBericht(); b != nil {
-			return m.berichtClick(b, ms) // berichtside.go
-		}
 		if m.graphOn() {
 			return m.graphSideClick(ms) // graphside.go
 		}
@@ -229,6 +229,9 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		m.insertWheel(ms) // insert.go
 		return m, nil
 	}
+	if m.bset != nil { // меню стоит у курсора: текст под ним не едет
+		return m, nil
+	}
 	if m.inTree(ms.X, ms.Y) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
 			m = m.treeWheel(ms.Button == tea.MouseWheelUp).treeHover(ms.X, ms.Y)
@@ -238,9 +241,6 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if m.stamp != nil {
 		m.stampWheel(ms) // berichttime.go
 		return m, nil
-	}
-	if m.shownBericht() != nil && m.layout().inSide(ms.X) {
-		return m, nil // меню короткое: листать нечего
 	}
 	if m.graphOn() && m.layout().inSide(ms.X) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
@@ -360,7 +360,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.toNvimMouse(l, "left", "drag", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
-	if ms.Button != tea.MouseNone || m.format.open {
+	if ms.Button != tea.MouseNone || m.format.open || m.bset != nil {
 		return m, nil
 	}
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f != focusEditor && m.focus == focusEditor && m.selected() {
@@ -379,9 +379,6 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	m.graphMotion(ms)
 	m.graphSideHover(ms.X, ms.Y)
 	m.sideHover(ms.X, ms.Y) // side.go
-	if b := m.shownBericht(); b != nil {
-		m.berichtHover(b, ms.X, ms.Y) // berichtside.go
-	}
 	m.mouseY = ms.Y
 	return m.treeHover(ms.X, ms.Y), nil // tree.go
 }

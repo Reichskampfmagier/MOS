@@ -2,7 +2,6 @@ package main
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"cmp"
 	"os"
 	"strings"
 	"time"
@@ -22,7 +21,7 @@ type focus int
 const (
 	focusTree focus = iota
 	focusEditor
-	focusSide // боковое меню таблицы (side.go) или журнала (berichtside.go)
+	focusSide // боковое меню таблицы (side.go) или журнала (berichtset.go)
 	nFocus
 )
 
@@ -89,6 +88,7 @@ type model struct {
 	press       pressPlace              // где её нажали (mouse.go)
 	format      formatMenu              // меню форматирования (format.go)
 	insert      *insertion              // специальная вставка (insert.go); nil — закрыта
+	bset        *berichtMenu            // настройки журнала (berichtset.go); nil — закрыты
 	headPics    *headPics               // картинки крупных заголовков у терминала (heads.go)
 	nearHeads   nvimHeadsMsg            // заголовки на экране и рядом
 	tables      map[string]*table       // базы данных во вкладках (table.go)
@@ -108,7 +108,7 @@ type model struct {
 	steps       int                     // номер последнего перехода
 	graph       *graph                  // граф базы (graph.go)
 	stamp       *stampEdit              // меняют время блока журнала (berichttime.go)
-	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtside.go)
+	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtset.go)
 	argNext     bool                    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
@@ -151,12 +151,6 @@ func (m model) layout() layout {
 	if !m.split || l.small {
 		if !l.small && isBericht(m.file) {
 			look := m.lookOf(m.file)
-			if !m.set.HideSide && m.shownBericht() != nil { // berichtside.go
-				l = l.withSide(cmp.Or(m.set.SideW, BerichtSideW), StampTextMin+look.lead(), m.focus == focusSide && !m.help)
-				if !l.over {
-					l = l.column()
-				}
-			}
 			l = l.stamped(look)
 		}
 		return l
@@ -221,9 +215,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
-	m.syncBericht()
 	m.syncGraphSide()
-	m = m.checkStamp().checkInsert()
+	m = m.checkStamp().checkInsert().checkBerichtMenu()
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
@@ -394,7 +387,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case nvimStampMsg:
 		return m.stampOpen(msg) // berichttime.go
 	case nvimPropsMsg:
-		return m.berichtProps(msg), nil // berichtside.go
+		return m.berichtProps(msg), nil // berichtset.go
 	case nvimInsertGoneMsg:
 		if m.insert != nil || msg.late { // insert.go
 			m.insert, m.err = nil, "not inserted: the file has changed"
@@ -515,6 +508,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.insert != nil && leavesCell(k) { // insert.go
 		m = m.closeInsert()
 	}
+	if m.bset != nil && leavesCell(k) { // berichtset.go
+		m.bset = nil
+	}
 	switch k {
 	case "ctrl+q":
 		return m, tea.Quit
@@ -547,6 +543,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.insert != nil {
 		return m.insertKey(msg, k) // insert.go
+	}
+	if m.bset != nil {
+		return m.berichtMenuKey(msg, k), nil // berichtset.go
 	}
 	if m.prefs.open {
 		return m.prefsKey(msg, k) // prefs.go
@@ -600,15 +599,15 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		}
 		return m.sideKey(t, k) // side.go
 	}
-	if b := m.shownBericht(); m.focus == focusSide && b != nil && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
-		return m.berichtKey(b, k) // berichtside.go
-	}
 	if m.focus == focusSide && m.graphOn() && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.graphSideKey(k) // graphside.go
 	}
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
+	}
+	if mm, ok := m.openBerichtMenu(msg, k); ok { // berichtset.go
+		return mm, nil
 	}
 	if mm, cmd, ok := m.noteKeyOn(msg, k); ok { // notetable.go
 		return mm, cmd
@@ -682,6 +681,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if m.insert != nil {
 		return m.insertHints(), true
 	}
+	if m.bset != nil {
+		return berichtMenuHints(), true
+	}
 	if m.stamp != nil {
 		return stampHints(), true
 	}
@@ -716,9 +718,6 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 		}
 		h = append(h, sh...)
 	}
-	if b := m.shownBericht(); m.focus == focusSide && b != nil {
-		h = append(h, m.berichtHints(b)...)
-	}
 	if m.focus == focusSide && m.graphOn() {
 		h = append(h, m.graphSideHints()...)
 	}
@@ -740,7 +739,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	}
 	if m.focus == focusEditor && m.write() && m.file != "" && !m.inConflict() {
 		if isBericht(m.file) {
-			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"})
+			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "new block"}, theme.KeyHint{Key: "←", Do: "time"}, theme.KeyHint{Key: "ctrl+s", Do: "bericht"})
 		}
 		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
 			theme.KeyHint{Key: "alt+↑↓", Do: "heading"}, theme.KeyHint{Key: "[[", Do: "link"}, theme.KeyHint{Key: "ctrl+p", Do: "insert"})

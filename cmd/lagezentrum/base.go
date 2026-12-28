@@ -304,7 +304,7 @@ func (m model) baseClosed() model {
 	m.open, m.ed, m.scr, m.file = false, nil, nil, ""
 	m.pos, m.asked, m.restarts, m.nvimDown = [2]int{}, [2]int{}, nil, false
 	m.pressed, m.argNext, m.menu = false, false, false
-	m.format, m.insert, m.nearHeads = formatMenu{}, nil, nil
+	m.format, m.insert, m.bset, m.nearHeads = formatMenu{}, nil, nil, nil
 	m.pairs, m.split = nil, false
 	m.tables, m.load, m.noteCache = nil, tableLoad{}, &noteCache{}
 	m.tableWatch.Close()

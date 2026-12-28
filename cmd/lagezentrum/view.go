@@ -39,7 +39,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.insert != nil || m.help || m.stamp != nil || m.noteOn() != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
+	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.insert != nil || m.bset != nil || m.help || m.stamp != nil || m.noteOn() != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
 		return nil
 	}
 	var c *tea.Cursor
@@ -124,11 +124,9 @@ func (m model) frame(st theme.Styles, l layout) string {
 		var name string
 		if t := m.shownTable(); t != nil {
 			name, _ = m.sideTitle(st, t, l.sideW) // siderow.go
-		} else if m.graphOn() {
+		} else {
 			name = title(st, m.graph.sideTitle(), m.focus == focusSide, l.sideW)
 			heads = m.graphSideHeads(l.h) // graphside.go
-		} else {
-			name = title(st, "bericht", m.focus == focusSide, l.sideW)
 		}
 		left := l.sideX - 1 - l.editX
 		if l.tree {
@@ -385,6 +383,10 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 	}
 	if m.insert != nil && !m.help {
 		rows = m.insertOverlay(st, l, rows) // insert.go
+	}
+	if m.bset != nil && !m.help {
+		box, x, y, _ := m.berichtBox(st, l)
+		rows = overlay(rows, box, x, y, l.editW) // berichtset.go
 	}
 	if m.menu {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)
