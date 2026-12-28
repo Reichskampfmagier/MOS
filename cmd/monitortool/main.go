@@ -2,7 +2,8 @@
 //
 //	monitortool -md — макет: выдуманные мониторы, sway ничего не получает.
 //
-// Число после -md выбирает набор мониторов (-md=2 или -md 2), Tab в макете
+// Число после -md выбирает набор мониторов (-md=2 или -md 2; без числа —
+// третий), Tab в макете
 // переключает набор на ходу, как будто подключили кабель. Настоящих
 // мониторов пока нет: без -md утилита только говорит об этом.
 package main
@@ -30,6 +31,9 @@ func main() {
 	}
 }
 
+// firstSet — набор без числа после -md: три монитора, есть что двигать.
+const firstSet = 2
+
 // parseArgs — какой набор показать первым (с нуля).
 func parseArgs(args []string) (int, error) {
 	if len(args) == 0 {
@@ -39,7 +43,7 @@ func parseArgs(args []string) (int, error) {
 	switch {
 	case eq && len(args) == 1:
 	case args[0] == "-md" && len(args) == 1:
-		return 0, nil
+		return firstSet, nil
 	case args[0] == "-md" && len(args) == 2:
 		v = args[1]
 	default:
