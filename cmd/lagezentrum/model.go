@@ -21,7 +21,7 @@ type focus int
 const (
 	focusTree focus = iota
 	focusEditor
-	focusSide // боковое меню таблицы (side.go) или журнала (berichtset.go)
+	focusSide // боковая панель: таблицы (side.go), графа (graphside.go), заметки (notepanel.go)
 	nFocus
 )
 
@@ -107,6 +107,7 @@ type model struct {
 	trails      map[int][]visit         // переходы по ссылкам, по номерам вкладок
 	steps       int                     // номер последнего перехода
 	graph       *graph                  // граф базы (graph.go)
+	panel       *notePanel              // боковая панель заметки (notepanel.go)
 	stamp       *stampEdit              // меняют время блока журнала (berichttime.go)
 	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtset.go)
 	argNext     bool                    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
@@ -120,7 +121,7 @@ func newModel(set settings, err error) model {
 	if set.Start != "" {
 		set.Write = set.Start == StartWrite
 	}
-	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables()}
+	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -147,6 +148,11 @@ func (m model) layout() layout {
 	}
 	if !l.small && !m.set.HideSide && m.graphOn() { // graphside.go
 		l = l.withSide(m.set.SideW, GraphRoom, m.focus == focusSide && !m.help)
+	}
+	if !l.small && !m.set.HidePanel && m.panelOn() {
+		if l = l.withSide(m.set.SideW, NoteRoom, m.focus == focusSide && !m.help); !l.over {
+			l = l.column()
+		}
 	}
 	if !m.split || l.small {
 		if !l.small && isBericht(m.file) {
@@ -221,6 +227,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
 	m.syncNotes() // notetableview.go
+	m.syncPanel()
 	m, graph := m.syncGraph()
 	cmds := []tea.Cmd{cmd, table, graph, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
 	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
@@ -445,11 +452,21 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	return m, nil
 }
 
+// gridLayout — раскладка, по которой размер сетки у Neovim: файла ещё нет — такая, какой
+// она станет с заметкой, иначе та открывалась бы в одну ширину и тут же менялась.
+func (m model) gridLayout() layout {
+	if m.file == "" && m.table() == "" && !m.graphOn() {
+		m.file = "note.md"
+	}
+	return m.layout()
+}
+
 // syncSize — место текста изменилось (окно, панели, граница): попросить
-// у Neovim сетку того же размера.
+// у Neovim сетку того же размера. Под таблицей и графом его не видно, а панель у них
+// другая: размер он сменит, когда вернётся текст.
 func (m model) syncSize() model {
-	l := m.layout()
-	if m.ed == nil || m.nvimDown || l.small || m.asked == [2]int{l.gridW, l.h} {
+	l := m.gridLayout()
+	if m.ed == nil || m.nvimDown || l.small || m.table() != "" || m.graphOn() || m.asked == [2]int{l.gridW, l.h} {
 		return m
 	}
 	if m.ed.resize(l.gridW, l.h) {
@@ -574,6 +591,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if t := m.shownTable(); m.focus == focusSide && t != nil {
 			return m.sideScreen(t, d < 0) // siderow.go
 		}
+		if m.focus == focusSide && m.panelOn() {
+			return m.nextScreen(d) // notepanel.go
+		}
 		if m.focus == focusTree && m.layout().tree {
 			return m.showArchive(d > 0) // archiveview.go
 		}
@@ -601,6 +621,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.focus == focusSide && m.graphOn() && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.graphSideKey(k) // graphside.go
+	}
+	if m.focus == focusSide && m.panelOn() && !m.help && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+		return m.panelKey(msg, k) // notepanel.go
 	}
 	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
@@ -720,6 +743,13 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	}
 	if m.focus == focusSide && m.graphOn() {
 		h = append(h, m.graphSideHints()...)
+	}
+	if m.focus == focusSide && m.panelOn() {
+		ph, own := m.panelHints()
+		if own {
+			return ph, true
+		}
+		h = append(h, ph...)
 	}
 	if m.focus == focusEditor && m.table() != "" {
 		th, own := m.tableHints()

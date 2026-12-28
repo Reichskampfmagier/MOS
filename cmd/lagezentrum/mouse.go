@@ -128,6 +128,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 		if m.graphOn() {
 			return m.graphSideClick(ms) // graphside.go
 		}
+		if m.panelOn() {
+			return m.panelClick(ms) // notepanel.go
+		}
 		return m.sideClick(ms)
 	}
 	if i, ok := m.treeAt(ms.X, ms.Y); ok {
@@ -293,6 +296,13 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.set.SideW = m.layout().dragSideW(ms.X, m.width)
 		return m, nil
 	}
+	if m.panel.drag {
+		if m.panel.drag = ms.Button == tea.MouseLeft; m.panel.drag {
+			m.panelDrag(ms.Y)
+			return m, nil
+		}
+		return m, m.save() // отпустили за окном
+	}
 	if t := m.shownTable(); t != nil && t.drag > 0 {
 		m.dragEdge(t, ms.X) // table.go
 		return m, nil
@@ -378,7 +388,8 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	m.graphMotion(ms)
 	m.graphSideHover(ms.X, ms.Y)
-	m.sideHover(ms.X, ms.Y) // side.go
+	m.sideHover(ms.X, ms.Y)  // side.go
+	m.panelHover(ms.X, ms.Y) // notepanel.go
 	m.mouseY = ms.Y
 	return m.treeHover(ms.X, ms.Y), nil // tree.go
 }
@@ -432,9 +443,9 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 		m.toNvimMouse(l, "left", "release", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
-	if !m.drag && !m.dragSide {
+	if !m.drag && !m.dragSide && !m.panel.drag {
 		return m, nil
 	}
-	m.drag, m.dragSide = false, false
+	m.drag, m.dragSide, m.panel.drag = false, false, false
 	return m, m.save()
 }

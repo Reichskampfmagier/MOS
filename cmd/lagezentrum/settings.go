@@ -25,7 +25,15 @@ type settings struct {
 	HideTree bool `json:"hideTree,omitempty"`  // дерево спрятано (меню Alt+V)
 	SideW    int  `json:"sideWidth,omitempty"` // то же — у бокового меню таблицы (side.go)
 	HideSide bool `json:"hideSide,omitempty"`
-	Write    bool `json:"write,omitempty"` // режим write; false — read (Ctrl+I, appmode.go)
+
+	// Боковая панель заметки (notepanel.go): спрятана ли, какие экраны выбраны и где
+	// линия между ними, в тысячных высоты; нулевые — первые экраны и пополам.
+	HidePanel bool   `json:"hidePanel,omitempty"`
+	Upper     string `json:"panelUpper,omitempty"`
+	Lower     string `json:"panelLower,omitempty"`
+	PanelLine int    `json:"panelLine,omitempty"`
+
+	Write bool `json:"write,omitempty"` // режим write; false — read (Ctrl+I, appmode.go)
 
 	// Сортировка дерева (Ctrl+S, sort.go): ключ ("" — по имени) и обратный
 	// ли порядок (Shift) — относительно порядка ключа по умолчанию.

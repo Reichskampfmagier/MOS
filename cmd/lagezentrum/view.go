@@ -118,12 +118,19 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 	}
 	var side []string
-	heads := []int{} // названия разделов панели графа — тоже в линиях рамки
+	heads := []int{} // названия разделов панели графа и низа панели заметки — тоже в линиях рамки
 	if l.open {      // боковое меню: рядом с таблицей или поверх её края (side.go)
 		side = m.sideRows(st, l)
-		var name string
+		name, foot := "", st.FrameLine(l.sideW)
 		if t := m.shownTable(); t != nil {
 			name, _ = m.sideTitle(st, t, l.sideW) // siderow.go
+		} else if m.panelOn() {
+			name = m.panelTitle(st, false, l.sideW) // notepanel.go
+			if p := m.panelPlace(l.h); p.one {
+				foot = m.panelTitle(st, true, l.sideW)
+			} else {
+				heads = []int{p.line}
+			}
 		} else {
 			name = title(st, m.graph.sideTitle(), m.focus == focusSide, l.sideW)
 			heads = m.graphSideHeads(l.h) // graphside.go
@@ -136,7 +143,7 @@ func (m model) frame(st theme.Styles, l layout) string {
 			return ansi.Truncate(s, left, "") + m.barJoint(st, j, m.dragSide) + line
 		}
 		top = cut(top, "┬", name)
-		bottom = cut(bottom, "┴", st.FrameLine(l.sideW))
+		bottom = cut(bottom, "┴", foot)
 		for i := range edit {
 			edit[i] = ansi.Truncate(edit[i], l.sideX-1-l.editX, "")
 		}

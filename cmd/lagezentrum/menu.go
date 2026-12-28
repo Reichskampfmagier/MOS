@@ -10,14 +10,15 @@ import (
 )
 
 // Меню Alt+V — какие панели видны, как меню V в map: ↑↓ — выбрать пункт,
-// Enter — переключить выбранный, стрелка пункта — сразу (← — дерево, → — боковое
-// меню таблицы, side.go). Меню после выбора не
-// закрывается: результат виден сразу; закрывает Esc или Backspace.
+// Enter — переключить выбранный, стрелка пункта — сразу (← — дерево, → — боковая
+// панель). Панель заметки (notepanel.go) и панель таблиц и графа прячутся отдельно: пункт
+// — о той, что у открытого файла. Меню после выбора не закрывается: результат виден сразу;
+// закрывает Esc или Backspace.
 
 // panelItem — пункт меню: стрелка, которая его переключает, и имя.
 type panelItem struct{ key, arrow, name string }
 
-var panelItems = []panelItem{{"left", "←", "files"}, {"right", "→", "table"}}
+var panelItems = []panelItem{{"left", "←", "files"}, {"right", "→", "panel"}}
 
 // menuKey — клавиша при открытом меню.
 func (m model) menuKey(k string) (model, tea.Cmd) {
@@ -45,6 +46,8 @@ func (m model) togglePanel(i int) (model, tea.Cmd) {
 	m.menuSel = i
 	if i == 0 {
 		m.set.HideTree = !m.set.HideTree
+	} else if m.panelOn() {
+		m.set.HidePanel = !m.set.HidePanel
 	} else {
 		m.set.HideSide = !m.set.HideSide
 	}
@@ -76,7 +79,10 @@ func (m model) menuBox(st theme.Styles) []string {
 		on, note := !m.set.HideTree, ""
 		switch {
 		case i == 1:
-			if on = !m.set.HideSide; on && !l.side {
+			if on = !m.set.HideSide; m.panelOn() {
+				on = !m.set.HidePanel
+			}
+			if on && !l.side {
 				note = "not here"
 			}
 		case on && !l.tree:

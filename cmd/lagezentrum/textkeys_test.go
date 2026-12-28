@@ -143,7 +143,7 @@ func TestNvimTextKeys(t *testing.T) {
 // Перенесённый абзац: стрелки, Home и End идут по строкам на экране.
 func TestNvimWrappedMoves(t *testing.T) {
 	word := "слово "
-	lv := newLive(t, strings.Repeat(word, 20)+"\nконец\n", 140, 12) // колонка 82 — по 13 слов
+	lv := newLive(t, strings.Repeat(word, 20)+"\nконец\n", 172, 12) // колонка 82 — по 13 слов
 	lv.pump("текст", screenHas("конец"))
 	lv.write()
 	for _, c := range []struct {

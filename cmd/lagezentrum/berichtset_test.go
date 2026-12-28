@@ -101,8 +101,7 @@ func TestBerichtMenuFile(t *testing.T) {
 	}
 }
 
-// Вид: время, дата и время, дата; линия и отступ; в меню отмечено то, что в файле. Панели
-// справа у журнала больше нет.
+// Вид: время, дата и время, дата; линия и отступ; в меню отмечено то, что в файле.
 func TestBerichtMenuView(t *testing.T) {
 	for _, c := range []struct{ head, first, sep string }{
 		{"", " 10:42 ", "──────"},
@@ -113,7 +112,7 @@ func TestBerichtMenuView(t *testing.T) {
 		lv := menuBericht(t, c.head+berichtText("10:42 один", "11:15 два"), 170, 20)
 		l, rows := lv.m.layout(), lv.frameRows()
 		left := ansi.Cut(rows[1], l.editX, l.textX)
-		if l.side || l.open || strings.TrimSpace(left) != strings.TrimSpace(c.first) || !strings.HasPrefix(ansi.Cut(rows[1], l.textX, l.textX+9), "один") {
+		if strings.TrimSpace(left) != strings.TrimSpace(c.first) || !strings.HasPrefix(ansi.Cut(rows[1], l.textX, l.textX+9), "один") {
 			t.Errorf("%q: %q", c.head, rows[1])
 		}
 		if got := ansi.Cut(rows[2], l.textX, l.textX+6); got != c.sep {

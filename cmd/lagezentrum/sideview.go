@@ -24,6 +24,9 @@ func (m model) sideRows(st theme.Styles, l layout) []string {
 	if m.graphOn() {
 		return m.graphSideRows(st, l) // graphside.go
 	}
+	if m.panelOn() {
+		return m.panelRows(st, l) // notepanel.go
+	}
 	t := m.shownTable()
 	if t == nil {
 		return fitRows(nil, l.sideW, l.h)

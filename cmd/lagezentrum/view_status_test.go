@@ -31,7 +31,7 @@ func framed(w int, tabs ...string) model {
 // Имя первой вкладки, текст, режим и действия начинаются в одном столбце; номер
 // вкладки — левее; процент кончается там же, где текст.
 func TestAxis(t *testing.T) {
-	for _, w := range []int{213, 160, 125} {
+	for _, w := range []int{213, 172, 125} {
 		m := framed(w, "Щука.md", "Выезды.md")
 		l := m.layout()
 		rows := strings.Split(m.render(), "\n")
@@ -56,6 +56,7 @@ func TestAxis(t *testing.T) {
 // Вкладки не влезают — ряд сдвигается влево, и ширина линии прежняя.
 func TestAxisCrowded(t *testing.T) {
 	m := framed(140, "Первая заметка.md", "Вторая заметка.md", "Третья заметка.md", "Четвёртая заметка.md", "Пятая заметка.md", "Шестая.md")
+	m.set.HidePanel = true
 	l := m.layout()
 	s, spans := m.tabsLine(m.st, l.editW)
 	if ansi.StringWidth(s) != l.editW || spans[len(spans)-1].i != 5 {

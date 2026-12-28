@@ -317,6 +317,7 @@ func (m model) erased(msg erasedMsg) (model, tea.Cmd) {
 func (m model) apply(set settings) (model, tea.Cmd) {
 	was := m.set
 	set.TreeW, set.SideW, set.HideTree, set.HideSide = was.TreeW, was.SideW, was.HideTree, was.HideSide
+	set.HidePanel, set.Upper, set.Lower, set.PanelLine = was.HidePanel, was.Upper, was.Lower, was.PanelLine
 	set.Write, set.Store, set.Folder = was.Write, was.Store, was.Folder
 	m.set = set
 	cmds := []tea.Cmd{m.save()}
