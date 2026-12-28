@@ -144,9 +144,9 @@ func (t *treeState) followOwn(moved func(string) string) bool {
 // shownArgs — что показывать над текстом — для Neovim (title.lua): место под строки
 // оставляет он, до первого кадра с файлом.
 func (m model) shownArgs() map[string]any {
-	roots := []string{m.base}
-	if real, err := realBase(m.base); err == nil && real != m.base {
-		roots = append(roots, real)
+	roots := []string{strings.TrimSuffix(m.base, "/")} // без «/» в конце: его ставит title.lua
+	if real, err := realBase(m.base); err == nil { // база в архиве — ссылка, имена у Neovim — настоящие
+		roots = append(roots, strings.TrimSuffix(real, "/"))
 	}
 	own := map[string]map[string]bool{} // копии: отправляет их другая горутина (nvim.go)
 	for p, x := range m.tree.own {

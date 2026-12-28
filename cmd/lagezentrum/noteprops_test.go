@@ -365,3 +365,24 @@ func TestPropsTab(t *testing.T) {
 		t.Fatalf("после новой даты: %+v, %q\n%s", f, lv.m.panel.props.cur, lv.head())
 	}
 }
+
+// База по ссылке, как в архиве arkancrypt: имена файлов у Neovim — настоящие, а своя
+// настройка файла работает.
+func TestPropsLinkedBase(t *testing.T) {
+	lv := newProps(t, propText)
+	link := filepath.Join(t.TempDir(), "mnt")
+	if err := os.Symlink(lv.m.base, link); err != nil {
+		t.Fatal(err)
+	}
+	lv.m.base = link
+	lv.press("'v")
+	lv.settle()
+	if c := lv.column(); c[5] != "автор: Марк" {
+		t.Fatalf("v:\n%s", strings.Join(c, "\n"))
+	}
+	lv.press("'v shift+v 'v")
+	lv.settle()
+	if c := lv.column(); c[6] != "первая" {
+		t.Fatalf("скрыто здесь:\n%s", strings.Join(c, "\n"))
+	}
+}
