@@ -140,6 +140,7 @@ func (m model) menuLine(st theme.Styles, it panelItem, on bool, note string, sel
 type winItem struct {
 	key, name string
 	on        bool
+	own       bool // своя настройка не как общая (fileset.go): оранжевый
 	plain     bool
 	head      bool // название раздела: не выбирается
 }
@@ -180,6 +181,9 @@ func winLine(st theme.Styles, it winItem, sel bool) string {
 		state = theme.Active
 	}
 	glyph := bg.Foreground(st.Color(state)).Render(theme.Glyph(state) + " ")
+	if it.own {
+		glyph = bg.Foreground(st.Color(theme.Paused)).Render(theme.Glyph(state) + " ")
+	}
 	if it.plain {
 		glyph = ""
 	}

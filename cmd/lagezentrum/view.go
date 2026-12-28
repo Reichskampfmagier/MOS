@@ -408,8 +408,8 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = m.insertOverlay(st, l, rows) // insert.go
 	}
 	if m.bset != nil && !m.help {
-		box, x, y, _ := m.berichtBox(st, l)
-		rows = overlay(rows, box, x, y, l.editW) // berichtset.go
+		box, x, y, _ := m.setBox(st, l)
+		rows = overlay(rows, box, x, y, l.editW) // fileset.go
 	}
 	if m.menu {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)

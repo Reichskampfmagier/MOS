@@ -90,11 +90,12 @@ type treeState struct {
 	click time.Time   // последний клик: двойной клик (DoubleClick)
 	crow  string      // по какой строке
 
-	tables map[string]savedTable      // какой вид у базы данных и что раскрыто в её меню (side.go)
-	boards map[string]boardView       // место и масштаб досок (board.go)
-	arrow  arrowLook                  // вид последней изменённой стрелки: такой будет новая
-	shown  map[string]bool            // какие свойства видны над текстом (noteprops.go)
-	own    map[string]map[string]bool // и у каких файлов иначе
+	tables  map[string]savedTable        // какой вид у базы данных и что раскрыто в её меню (side.go)
+	boards  map[string]boardView         // место и масштаб досок (board.go)
+	sets    map[string]string            // общие настройки файлов (fileset.go)
+	ownSets map[string]map[string]string // и свои у досок
+	shown   map[string]bool              // какие свойства видны над текстом (noteprops.go)
+	own     map[string]map[string]bool   // и у каких файлов иначе
 
 	keep int  // перечитывают из-за изменений снаружи: курсор был на этой строке (-1 — нет)
 	menu bool // меню сортировки (Ctrl+S, sort.go) открыто
@@ -127,9 +128,10 @@ type treeSaved struct {
 	Tabs   []savedTab `json:"tabs,omitempty"`
 	Tab    int        `json:"tab,omitempty"`
 
-	Tables map[string]savedTable `json:"tables,omitempty"` // базы данных, и закрытые (side.go)
-	Boards map[string]boardView  `json:"boards,omitempty"` // и доски (board.go)
-	Arrow  arrowLook             `json:"arrow,omitzero"`
+	Tables  map[string]savedTable        `json:"tables,omitempty"`          // базы данных, и закрытые (side.go)
+	Boards  map[string]boardView         `json:"boards,omitempty"`          // и доски (board.go)
+	Sets    map[string]string            `json:"fileSettings,omitempty"`    // настройки файлов (fileset.go): общие
+	OwnSets map[string]map[string]string `json:"ownFileSettings,omitempty"` // и свои
 
 	Shown []string                   `json:"props,omitempty"`    // свойства, видные над текстом (noteprops.go)
 	Own   map[string]map[string]bool `json:"ownProps,omitempty"` // и где у файла иначе
@@ -194,7 +196,7 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 // loadTree — состояние дерева из базы. Нет файла или он битый — всё
 // свёрнуто, курсор сверху.
 func loadTree(base string) treeState {
-	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1, tables: map[string]savedTable{}, boards: map[string]boardView{}, shown: map[string]bool{}, own: map[string]map[string]bool{}}
+	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1, tables: map[string]savedTable{}, boards: map[string]boardView{}, shown: map[string]bool{}, own: map[string]map[string]bool{}, sets: map[string]string{}, ownSets: map[string]map[string]string{}}
 	var s treeSaved
 	if data, err := os.ReadFile(filepath.Join(base, TreeFile)); err == nil && json.Unmarshal(data, &s) == nil {
 		for _, p := range s.Open {
@@ -210,7 +212,17 @@ func loadTree(base string) treeState {
 				t.tables[p] = x
 			}
 		}
-		t.arrow = s.Arrow
+		for prop, name := range s.Sets {
+			if goodSet(prop, name) {
+				t.sets[prop] = name
+			}
+		}
+		for p, x := range s.OwnSets {
+			maps.DeleteFunc(x, func(prop, name string) bool { return !goodSet(prop, name) })
+			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil && len(x) > 0 {
+				t.ownSets[p] = x
+			}
+		}
 		for p, x := range s.Boards {
 			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil {
 				t.boards[p] = x
@@ -249,7 +261,8 @@ func (m model) saveTree() tea.Cmd {
 	}
 	slices.Sort(s.Open)
 	s.Tables = maps.Clone(m.tree.tables)
-	s.Boards, s.Arrow = m.tree.savedBoards(), m.tree.arrow
+	s.Boards = m.tree.savedBoards()
+	s.Sets, s.OwnSets = maps.Clone(m.tree.sets), maps.Clone(m.tree.ownSets) // свои меняются целиком (putSet)
 	s.Shown = slices.Sorted(maps.Keys(m.tree.shown))
 	s.Own = map[string]map[string]bool{}
 	for p, x := range m.tree.own {

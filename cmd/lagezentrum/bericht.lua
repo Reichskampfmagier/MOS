@@ -15,23 +15,22 @@ end
 
 function _G.lagezentrum_now() return os.date('%Y-%m-%d %H:%M') end
 
--- Настройки журнала — в свойствах в начале файла (berichtset.go); первое значение
--- — по умолчанию, в файл оно не пишется. Свойства не видны, как и границы.
+-- Свои настройки журнала — в свойствах в начале файла (fileset.go); нет их — он идёт за
+-- общими, о которых знает Lagezentrum. Свойства не видны, как и границы.
 local PROPS = {time = {'time', 'date time', 'date'}, separator = {'line', 'gap'}}
 
 -- props — сколько строк занимают свойства в начале lines и что в них: 0 — их нет.
 local function props(lines)
-	local got = {time = PROPS.time[1], separator = PROPS.separator[1]}
-	if lines[1] ~= '---' then return 0, got end
+	if lines[1] ~= '---' then return 0, {} end
 	local found = {}
 	for i = 2, #lines do
 		local l = lines[i]
-		if l:match('^%-%-%-%s*$') or l:match('^%.%.%.%s*$') then return i, vim.tbl_extend('force', got, found) end
+		if l:match('^%-%-%-%s*$') or l:match('^%.%.%.%s*$') then return i, found end
 		local key, value = l:match('^(%w+)%s*:%s*(.-)%s*$')
 		value = value and (value:match('^"(.*)"$') or value:match("^'(.*)'$") or value)
 		if PROPS[key] and vim.tbl_contains(PROPS[key], value) then found[key] = value end
 	end
-	return 0, got
+	return 0, {}
 end
 
 -- marks — границы в буфере по порядку, {строка с 0, время}; at — время по строке;
@@ -243,10 +242,11 @@ local function hide(buf)
 	local last = b.at[b.head] and b.head or b.head - 1
 	if last >= 0 then api.nvim_buf_set_extmark(buf, ns, 0, 0, {end_row = last, conceal_lines = ''}) end
 	local name = api.nvim_buf_get_name(buf)
-	local sig = table.concat({name, b.set.time, b.set.separator}, '\n')
+	local time, sep = b.set.time or '', b.set.separator or ''
+	local sig = table.concat({name, time, sep}, '\n')
 	if sent[buf] ~= sig then
 		sent[buf] = sig
-		vim.rpcnotify(0, 'lagezentrum', 'props', name, b.set.time, b.set.separator)
+		vim.rpcnotify(0, 'lagezentrum', 'props', name, time, sep)
 	end
 end
 api.nvim_create_autocmd('BufWipeout', {callback = function(a) sent[a.buf] = nil end})
@@ -425,7 +425,7 @@ local function keep(f)
 	lagezentrum_settle()
 end
 
--- lagezentrum_prop — выбрать значение value настройки key. Чужие свойства файла
+-- lagezentrum_prop — своё значение value настройки key, пустое — убрать его. Чужие свойства файла
 -- остаются, а не осталось никаких — нет и пустых «---».
 function _G.lagezentrum_prop(key, value)
 	local buf = api.nvim_get_current_buf()
@@ -435,7 +435,7 @@ function _G.lagezentrum_prop(key, value)
 	for _, l in ipairs(b.head > 0 and api.nvim_buf_get_lines(buf, 1, b.head - 1, true) or {}) do
 		if l:match('^(%w+)%s*:') ~= key then table.insert(head, l) end
 	end
-	if value ~= PROPS[key][1] then table.insert(head, key .. ': ' .. value) end
+	if value ~= '' then table.insert(head, key .. ': ' .. value) end
 	if #head > 0 then
 		table.insert(head, 1, '---')
 		table.insert(head, '---')

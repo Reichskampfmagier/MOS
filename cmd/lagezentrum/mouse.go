@@ -69,7 +69,7 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		return m.insertClick(ms), nil // insert.go
 	}
 	if m.bset != nil {
-		return m.berichtClick(ms), nil // berichtset.go
+		return m.setClick(ms) // fileset.go
 	}
 	if m.stamp != nil {
 		mm, done := m.stampClick(ms) // berichttime.go
@@ -374,6 +374,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.stampHover(ms) // berichttime.go
 		return m, nil
 	}
+	if m.bset != nil {
+		return m, nil
+	}
 	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
 		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil
 	}
@@ -405,7 +408,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.toNvimMouse(l, "left", "drag", ms, ms.Y-1, ms.X-l.textX)
 		return m, nil
 	}
-	if ms.Button != tea.MouseNone || m.format.open || m.bset != nil {
+	if ms.Button != tea.MouseNone || m.format.open {
 		return m, nil
 	}
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f != focusEditor && m.focus == focusEditor && m.selected() {

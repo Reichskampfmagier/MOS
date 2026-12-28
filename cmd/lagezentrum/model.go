@@ -90,7 +90,7 @@ type model struct {
 	press       pressPlace              // где её нажали (mouse.go)
 	format      formatMenu              // меню форматирования (format.go)
 	insert      *insertion              // специальная вставка (insert.go); nil — закрыта
-	bset        *berichtMenu            // настройки журнала (berichtset.go); nil — закрыты
+	bset        *setMenu                // настройки файла (fileset.go); nil — закрыты
 	headPics    *headPics               // картинки крупных заголовков у терминала (heads.go)
 	nearHeads   nvimHeadsMsg            // заголовки на экране и рядом
 	tables      map[string]*table       // базы данных во вкладках (table.go)
@@ -116,7 +116,7 @@ type model struct {
 	nearPic     *nearGraph              // картинка локального графа (neargraph.go)
 	panel       *notePanel              // боковая панель заметки (notepanel.go)
 	stamp       *stampEdit              // меняют время блока журнала (berichttime.go)
-	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtset.go)
+	berichts    map[string]*berichtFile // свои настройки журналов (fileset.go)
 	argNext     bool                    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
@@ -230,7 +230,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, table := m.syncTable()
 	m, board := m.syncBoard()
 	m.syncGraphSide()
-	m = m.checkStamp().checkInsert().checkBerichtMenu()
+	m = m.checkStamp().checkInsert().checkSetMenu()
 	if !m.layout().small {
 		m.fixFocus() // таблица закрылась — её меню тоже
 	}
@@ -415,7 +415,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case nvimStampMsg:
 		return m.stampOpen(msg) // berichttime.go
 	case nvimPropsMsg:
-		return m.berichtProps(msg), nil // berichtset.go
+		return m.berichtProps(msg), nil // fileset.go
 	case nvimInsertGoneMsg:
 		if m.insert != nil || msg.late { // insert.go
 			m.insert, m.err = nil, "not inserted: the file has changed"
@@ -567,7 +567,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.insert != nil && leavesCell(k) { // insert.go
 		m = m.closeInsert()
 	}
-	if m.bset != nil && leavesCell(k) { // berichtset.go
+	if m.bset != nil && leavesCell(k) { // fileset.go
 		m.bset = nil
 	}
 	switch k {
@@ -610,7 +610,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		return m.insertKey(msg, k) // insert.go
 	}
 	if m.bset != nil {
-		return m.berichtMenuKey(msg, k), nil // berichtset.go
+		return m.setMenuKey(msg, k) // fileset.go
 	}
 	if m.prefs.open {
 		return m.prefsKey(msg, k) // prefs.go
@@ -682,7 +682,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
 	}
-	if mm, ok := m.openBerichtMenu(msg, k); ok { // berichtset.go
+	if mm, ok := m.openSetMenu(msg, k); ok { // fileset.go
 		return mm, nil
 	}
 	if mm, cmd, ok := m.noteKeyOn(msg, k); ok { // notetable.go
@@ -758,7 +758,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 		return m.insertHints(), true
 	}
 	if m.bset != nil {
-		return berichtMenuHints(), true
+		return m.setMenuHints(), true
 	}
 	if m.stamp != nil {
 		return stampHints(), true

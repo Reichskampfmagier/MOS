@@ -64,7 +64,7 @@ func (p noteProp) kind() database.Kind {
 	return database.Guess(p.value)
 }
 
-// ownProp — свойство журнала, у которого своё место: меню Ctrl+S (berichtset.go).
+// ownProp — свойство журнала, у которого своё место: меню Ctrl+S (fileset.go).
 func ownProp(file, name string) bool {
 	return isBericht(file) && (name == propTime || name == propSep)
 }

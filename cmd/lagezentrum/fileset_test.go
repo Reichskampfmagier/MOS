@@ -8,6 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"mos/internal/board"
 )
 
 // menuBericht — журнал с меню, база открыта, фокус в тексте.
@@ -74,7 +76,7 @@ func TestBerichtMenuFile(t *testing.T) {
 		{"оба", "", "n g", head},
 		{"обратно", head, "up enter up enter", ""},
 		{"чужое остаётся", "---\ntags: a\ntime: date\n---\n", "t", "---\ntags: a\n---\n"},
-		{"то же самое", head, "enter n g", head},
+		{"ещё раз своё — как у всех", head, "enter g", ""},
 		{"отмена", "", "n ctrl+z", ""},
 		{"отмена и повтор", "", "n ctrl+z ctrl+shift+z", "---\ntime: date time\n---\n"},
 		{"буква не из меню", "", "'я 'q", ""},
@@ -120,8 +122,9 @@ func TestBerichtMenuView(t *testing.T) {
 		}
 		lv.press("ctrl+s")
 		all := strings.Join(lv.frameRows(), "\n")
-		b := lv.m.berichtOf("ж.brht")
-		if !strings.Contains(all, "─ bericht ─") || !strings.Contains(all, "● "+b.time+" ") || !strings.Contains(all, "● "+b.sep+" ") || strings.Count(all, "●") != 2 {
+		when, _ := lv.m.setOf("ж.brht", propTime)
+		sep, _ := lv.m.setOf("ж.brht", propSep)
+		if !strings.Contains(all, "─ bericht ─") || !strings.Contains(all, "● "+when+" ") || !strings.Contains(all, "● "+sep+" ") || strings.Count(all, "●") != 2 {
 			t.Errorf("меню:\n%s", all)
 		}
 	}
@@ -153,7 +156,7 @@ func TestBerichtMenuMouse(t *testing.T) {
 	lv.press("ctrl+s")
 	lv.clickAt(at("separator"))
 	lv.clickAt(at("○ date time"))
-	lv.pump("выбрано", func(m model) bool { return m.berichtOf("ж.brht").time == stampDateTime })
+	lv.pump("выбрано", func(m model) bool { return m.ownSet("ж.brht", propTime) == stampDateTime })
 	if lv.m.bset == nil {
 		t.Fatal("меню закрылось")
 	}
@@ -253,7 +256,7 @@ func TestBerichtMenuSizes(t *testing.T) {
 	menu := lv.m.bset
 	for w := MinW; w < 200; w += 3 {
 		for _, format := range []string{stampTime, stampDateTime, stampDate} {
-			for _, open := range []*berichtMenu{nil, menu} {
+			for _, open := range []*setMenu{nil, menu} {
 				lv.m.width, lv.m.height, lv.m.bset = w, 14, open
 				lv.m.berichts["ж.brht"].time = format
 				l := lv.m.layout()
@@ -271,5 +274,81 @@ func TestBerichtMenuSizes(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Общая — у всех журналов, своя важнее; Shift снимает её; общая в файл не пишется.
+func TestSetsBericht(t *testing.T) {
+	text := berichtText("10:42 один", "11:15 два")
+	lv := menuBericht(t, text, 150, 20)
+	is := func(prop, here, all, file string) {
+		t.Helper()
+		lv.settle()
+		if h, a := lv.m.setOf("ж.brht", prop); h != here || a != all || lv.buf() != file+text {
+			t.Fatalf("%s: %q, у всех %q, в файле %q", prop, h, a, lv.buf())
+		}
+	}
+	lv.press("ctrl+s shift+d")
+	is(propTime, stampDate, stampDate, "")
+	if h, _ := lv.m.setOf("другой.brht", propTime); h != stampDate {
+		t.Fatal("у другого журнала", h)
+	}
+	if x := lv.m.lookOf("ж.brht"); x.w != 10 {
+		t.Fatalf("на экране %+v", x)
+	}
+	lv.press("t")
+	is(propTime, stampTime, stampDate, "---\ntime: time\n---\n")
+	if s := strings.Join(lv.frameRows(), "\n"); !strings.Contains(s, "t ● time") || !strings.Contains(s, "d ○ date") {
+		t.Fatal(s)
+	}
+	on, own := lv.m.setMark(setItem{"d", propTime, stampDate})
+	if on || !own {
+		t.Fatal("общая, от которой отошли, не отмечена")
+	}
+	lv.press("t") // ещё раз своё
+	is(propTime, stampDate, stampDate, "")
+	lv.press("n shift+n")
+	is(propTime, stampDateTime, stampDateTime, "")
+	lv.press("up shift+enter") // курсор был на n
+	is(propTime, stampTime, stampTime, "")
+	if len(lv.m.tree.sets) != 0 {
+		t.Fatal("прежнее значение записано зря:", lv.m.tree.sets)
+	}
+}
+
+// Доска: новые стрелки и карточки — как в настройках, готовые не меняются; настройки
+// переживают запуск и переезд, в файл не пишутся.
+func TestSetsBoard(t *testing.T) {
+	h := hand(t, twoCards)
+	h.m.saveTree()()
+	h.key("ctrl+s")
+	if h.m.bset == nil || !strings.Contains(ansi.Strip(h.m.render()), "─ board ─") {
+		t.Fatal("меню не открылось")
+	}
+	h.key("e", "shift+b", "m", "esc")
+	h.want("один|два")
+	h.drag(30, 1, 50, 1, 0)
+	h.double(20, 10)
+	h.typ("три")
+	h.key("esc")
+	d := h.file()
+	if a := d.Arrows[0]; a.Shape != board.Elbow || a.Ends != board.Both {
+		t.Fatalf("%+v", a)
+	}
+	if d.Cards[2].Align != board.TextCenter || d.Card("1").Align != "" {
+		t.Fatalf("%+v", d.Cards)
+	}
+	h.m.tree = loadTree(h.m.base)
+	h.m.tree.followSets(func(p string) string { return "Папка/" + p })
+	for p, want := range map[string][3]string{"Папка/Рыба.board": {"elbow", "both", "center"}, "Другая.board": {"curve", "both", "left"}} {
+		for i, prop := range []string{setShape, setEnds, setText} {
+			if got, _ := h.m.setOf(p, prop); got != want[i] {
+				t.Errorf("%s, %s: %s", p, prop, got)
+			}
+		}
+	}
+	h.m.set.Write = false
+	if h.key("ctrl+s"); h.m.bset != nil {
+		t.Fatal("меню в read")
 	}
 }

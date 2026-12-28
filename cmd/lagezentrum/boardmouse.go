@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"math"
 	"slices"
 	"time"
@@ -331,7 +330,7 @@ func (m model) boardDown(ms tea.Mouse) (_ model, _ tea.Cmd, ok bool) {
 			g := *group
 			x = &boardField{group: &g}
 		default:
-			c := b.newCard(p.at)
+			c := m.newCard(b, p.at)
 			x = &boardField{card: &c, made: true}
 		}
 		return m, m.boardOpen(b, x), true
@@ -342,8 +341,7 @@ func (m model) boardDown(ms tea.Mouse) (_ model, _ tea.Cmd, ok bool) {
 		p.what, p.ids = pressBox, slices.Clone(b.sel)
 	case h.part == partEdge:
 		p.what = pressPull
-		look := m.newLook()
-		p.pull = &boardPull{made: true, at: p.at, arrow: board.Arrow{ID: d.NextID(), From: h.id, FromSide: h.side, Shape: look.Shape, Ends: look.Ends}}
+		p.pull = &boardPull{made: true, at: p.at, arrow: m.newArrow(b, h.id, h.side)}
 	case h.part == partTo || h.part == partFrom:
 		p.what = pressPull
 		p.pull = &boardPull{back: h.part == partFrom, at: p.at, arrow: *arrow}
@@ -365,12 +363,6 @@ func (m model) boardDown(ms tea.Mouse) (_ model, _ tea.Cmd, ok bool) {
 	b.press = p
 	b.touch()
 	return m, nil, true
-}
-
-// newLook — вид новой стрелки: как у последней изменённой. Ни одной не меняли — кривая с
-// одним концом.
-func (m model) newLook() arrowLook {
-	return arrowLook{cmp.Or(m.tree.arrow.Shape, board.Curve), cmp.Or(m.tree.arrow.Ends, board.One)}
 }
 
 // ——— Двигают ———
@@ -689,7 +681,7 @@ func (m model) pulled(b *boardTab, p boardPress) (model, tea.Cmd) {
 	if !pull.made || !ok || r.Grow(3, 1).Has(pull.at) { // конец готовой стрелки бросили мимо или никуда не увели
 		return m, nil
 	}
-	c := board.Card{ID: b.data.NextID(), W: board.CardNew, X: pull.at.X, Y: pull.at.Y - 1}
+	c := board.Card{ID: b.data.NextID(), W: board.CardNew, X: pull.at.X, Y: pull.at.Y - 1, Align: m.newAlign()}
 	switch pull.arrow.FromSide { // под мышью — край, которым она соединена
 	case board.Left:
 		c.X -= c.W

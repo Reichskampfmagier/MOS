@@ -319,7 +319,7 @@ func TestBoardArrows(t *testing.T) {
 	if len(d.Cards) != 3 || len(d.Arrows) != 2 {
 		t.Fatalf("%d карточек, %d стрелок", len(d.Cards), len(d.Arrows))
 	}
-	if x := d.Arrows[1]; x.To != d.Cards[2].ID || x.From != "1" || x.FromSide != board.Left || x.Shape != board.Straight || x.Ends != board.Both {
+	if x := d.Arrows[1]; x.To != d.Cards[2].ID || x.From != "1" || x.FromSide != board.Left || x.Shape != board.Curve || x.Ends != board.One { // как в настройках, а не как у прошлой
 		t.Fatalf("новая стрелка %+v", x)
 	}
 	h.key("ctrl+z")
@@ -515,7 +515,7 @@ func TestBoardFieldEdges(t *testing.T) {
 	h.up(20, 1, 0)
 }
 
-// Группе без имени название дают из меню; в read меню закрывается. Вид стрелки помнит база.
+// Группе без имени название дают из меню; в read меню закрывается.
 func TestBoardMenus(t *testing.T) {
 	h := hand(t, twoCards)
 	h.click(10, 1, 0)
@@ -527,11 +527,10 @@ func TestBoardMenus(t *testing.T) {
 		t.Fatalf("группы %+v", g)
 	}
 	h = hand(t, strings.Replace(twoCards, `"arrows":[]`, `"arrows":[{"id":"9","from":"1","to":"2"}]`, 1))
-	h.m.saveTree()()
 	h.b().pick(h.b().data.Arrows[0].ID)
 	h.key("f", "e")
-	if a := loadTree(h.m.base).arrow; a.Shape != board.Elbow || a.Ends != board.One {
-		t.Fatalf("база помнит %+v", a)
+	if a := h.file().Arrows[0]; a.Shape != board.Elbow {
+		t.Fatalf("%+v", a)
 	}
 	h.key("ctrl+i")
 	if h.b().menu != nil {

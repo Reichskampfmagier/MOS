@@ -32,6 +32,9 @@ func (m model) boardKey(msg tea.KeyPressMsg, k string) (_ model, _ tea.Cmd, ok b
 	if m.help {
 		return m, nil, false
 	}
+	if m, ok := m.openSetMenu(msg, k); ok {
+		return m, nil, true // fileset.go
+	}
 	if b.menu != nil {
 		m, cmd := m.boardMenuKey(b, k)
 		return m, cmd, true
@@ -221,7 +224,7 @@ func (m model) boardPaste(p boardPasteMsg) (model, tea.Cmd) {
 		m.err = "text is too long"
 		return m, nil
 	}
-	c := b.newCard(p.at)
+	c := m.newCard(b, p.at)
 	c.Text = text
 	cmd := m.boardEdit(b, func(d *board.Board) { d.AddCard(c) })
 	b.pick(c.ID)
@@ -229,8 +232,23 @@ func (m model) boardPaste(p boardPasteMsg) (model, tea.Cmd) {
 }
 
 // newCard — новая карточка с серединой верхней строки в точке at.
-func (b *boardTab) newCard(at board.Vec) board.Card {
-	return board.Card{ID: b.data.NextID(), X: snap(at.X-board.CardNew/2, GridX), Y: snap(at.Y-1, GridY), W: board.CardNew}
+func (m model) newCard(b *boardTab, at board.Vec) board.Card {
+	return board.Card{ID: b.data.NextID(), X: snap(at.X-board.CardNew/2, GridX), Y: snap(at.Y-1, GridY), W: board.CardNew, Align: m.newAlign()}
+}
+
+// newAlign — как стоит текст новой карточки (fileset.go).
+func (m model) newAlign() board.Align {
+	if to, _ := m.setOf(m.board(), setText); to != string(board.TextLeft) {
+		return board.Align(to)
+	}
+	return ""
+}
+
+// newArrow — новая стрелка от края side карточки или группы from.
+func (m model) newArrow(b *boardTab, from string, side board.Side) board.Arrow {
+	shape, _ := m.setOf(m.board(), setShape)
+	ends, _ := m.setOf(m.board(), setEnds)
+	return board.Arrow{ID: b.data.NextID(), From: from, FromSide: side, Shape: board.Shape(shape), Ends: board.Ends(ends)}
 }
 
 // ——— Меню ———
@@ -349,12 +367,6 @@ func (b *boardTab) lookItems() (out []boardItem) {
 	return out
 }
 
-// arrowLook — форма и концы стрелки.
-type arrowLook struct {
-	Shape board.Shape `json:"shape,omitempty"`
-	Ends  board.Ends  `json:"ends,omitempty"`
-}
-
 func alignOf(c *board.Card) board.Align {
 	if c.Align == board.TextCenter {
 		return board.TextCenter
@@ -432,18 +444,7 @@ func (m model) boardChoose(b *boardTab, it boardItem) (model, tea.Cmd) {
 	if b.menu.align {
 		ids = b.boxes()
 	}
-	cmd, look := m.boardEdit(b, func(d *board.Board) { it.do(d, ids) }), m.tree.arrow
-	if !b.menu.align {
-		for _, id := range ids {
-			if a := b.data.Arrow(id); a != nil {
-				m.tree.arrow = arrowLook{shapeOf(a), endsOf(a)} // такой будет новая
-			}
-		}
-	}
-	if look != m.tree.arrow {
-		cmd = tea.Batch(cmd, m.saveTree())
-	}
-	return m, cmd
+	return m, m.boardEdit(b, func(d *board.Board) { it.do(d, ids) })
 }
 
 // ——— Окно ———
@@ -465,7 +466,7 @@ func (m model) boardHints() []theme.KeyHint {
 	case !m.write():
 		return []theme.KeyHint{{Key: "+/−", Do: "zoom"}, {Key: "ctrl+click", Do: "open link"}}
 	case len(b.sel) == 0:
-		return []theme.KeyHint{{Key: "double click", Do: "new card"}, {Key: "ctrl+drag", Do: "select"}, {Key: "g", Do: "group"}, {Key: "+/−", Do: "zoom"}, {Key: "ctrl+v", Do: "paste"}, {Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+click", Do: "open link"}}
+		return []theme.KeyHint{{Key: "double click", Do: "new card"}, {Key: "ctrl+drag", Do: "select"}, {Key: "g", Do: "group"}, {Key: "+/−", Do: "zoom"}, {Key: "ctrl+v", Do: "paste"}, {Key: "ctrl+s", Do: "new cards"}, {Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+click", Do: "open link"}}
 	}
 	h := []theme.KeyHint{}
 	if len(b.lookItems()) > 0 {
