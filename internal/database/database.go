@@ -534,7 +534,7 @@ func (db Database) Loose(notes []Note) ([]string, map[string]Kind) {
 				kinds[name] = "" // пока не ясно
 			}
 		case !seen || k == "":
-			kinds[name] = guess(v)
+			kinds[name] = Guess(v)
 		case !k.Fits(v) || k != Multi && len(v) > 1:
 			if kinds[name] = Text; len(v) > 1 {
 				kinds[name] = Multi
@@ -564,8 +564,8 @@ func (db Database) Loose(notes []Note) ([]string, map[string]Kind) {
 	return out, kinds
 }
 
-// guess — вид, похожий на значение v.
-func guess(v Value) Kind {
+// Guess — вид, похожий на значение v.
+func Guess(v Value) Kind {
 	if len(v) > 1 {
 		return Multi
 	}

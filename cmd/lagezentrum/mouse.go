@@ -94,6 +94,13 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		m, saved = mm, cmd // щёлкнули мимо: набранное сохранено
 	}
+	if m.panel.field != nil {
+		mm, cmd, done := m.propFieldClick(ms) // propedit.go
+		if done {
+			return mm, cmd
+		}
+		m, saved = mm, cmd
+	}
 	if t := m.sideInput(); t != nil {
 		if mm, cmd, done := m.sideInputClick(t, ms); done { // side.go
 			return mm, cmd
@@ -241,6 +248,10 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.panel.field != nil {
+		m.propFieldWheel(ms) // propedit.go
+		return m, nil
+	}
 	if m.stamp != nil {
 		m.stampWheel(ms) // berichttime.go
 		return m, nil
@@ -337,6 +348,10 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if t := m.editing(); t != nil {
 		m.dateHover(t, ms) // datefield.go
 		return m, nil      // набирают в ячейке: фокус за мышью не уходит
+	}
+	if m.panel.field != nil {
+		m.propFieldHover(ms) // propedit.go
+		return m, nil
 	}
 	if m.insert != nil {
 		m.insertHover(ms) // insert.go

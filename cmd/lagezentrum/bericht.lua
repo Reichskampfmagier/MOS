@@ -446,10 +446,30 @@ function _G.lagezentrum_prop(key, value)
 	step()
 end
 
--- lagezentrum_undo_props — отмена cmd, если она меняет только настройки, оставляет
+-- lagezentrum_props — свойства файла name (заметки или журнала): вместо old (без ---) —
+-- строки new, вместе с ---. Там уже другое — ничего не меняется (propedit.go).
+function _G.lagezentrum_props(name, old, new)
+	local buf = api.nvim_get_current_buf()
+	local lines = api.nvim_buf_get_lines(buf, 0, -1, true)
+	local n = props(lines)
+	if fn.fnamemodify(api.nvim_buf_get_name(buf), ':t') ~= name or not vim.bo[buf].modifiable
+		or table.concat(lines, '\n', 2, math.max(n - 1, 1)) ~= old then
+		vim.rpcnotify(0, 'lagezentrum', 'staleprops')
+		lagezentrum_tell(buf) -- title.lua
+		return
+	end
+	step()
+	keep(function() api.nvim_buf_set_lines(buf, 0, n, true, new) end)
+	hide(buf)
+	step()
+	lagezentrum_tell(buf)
+end
+
+-- lagezentrum_undo_props — отмена cmd, если она меняет только свойства, оставляет
 -- курсор на месте; ответ — так ли это было. old — строки до неё.
 function _G.lagezentrum_undo_props(old, cmd)
-	if not is(api.nvim_get_current_buf()) then return false end
+	local buf = api.nvim_get_current_buf()
+	if vim.bo[buf].filetype ~= 'markdown' or fn.line('.') <= (props(old)) then return false end
 	local view = fn.winsaveview()
 	vim.cmd('silent ' .. cmd)
 	local new = api.nvim_buf_get_lines(0, 0, -1, true)

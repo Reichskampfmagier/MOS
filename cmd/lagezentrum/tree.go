@@ -90,7 +90,9 @@ type treeState struct {
 	click time.Time   // последний клик: двойной клик (DoubleClick)
 	crow  string      // по какой строке
 
-	tables map[string]savedTable // какой вид у базы данных и что раскрыто в её меню (side.go)
+	tables map[string]savedTable      // какой вид у базы данных и что раскрыто в её меню (side.go)
+	shown  map[string]bool            // какие свойства видны над текстом (noteprops.go)
+	own    map[string]map[string]bool // и у каких файлов иначе
 
 	keep int  // перечитывают из-за изменений снаружи: курсор был на этой строке (-1 — нет)
 	menu bool // меню сортировки (Ctrl+S, sort.go) открыто
@@ -124,6 +126,9 @@ type treeSaved struct {
 	Tab    int        `json:"tab,omitempty"`
 
 	Tables map[string]savedTable `json:"tables,omitempty"` // базы данных, и закрытые (side.go)
+
+	Shown []string                   `json:"props,omitempty"`    // свойства, видные над текстом (noteprops.go)
+	Own   map[string]map[string]bool `json:"ownProps,omitempty"` // и где у файла иначе
 }
 
 type savedTab struct {
@@ -185,7 +190,7 @@ func loadTabs(base string) (tabs []string, nums []int, pairs map[string]half, ta
 // loadTree — состояние дерева из базы. Нет файла или он битый — всё
 // свёрнуто, курсор сверху.
 func loadTree(base string) treeState {
-	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1, tables: map[string]savedTable{}}
+	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1, tables: map[string]savedTable{}, shown: map[string]bool{}, own: map[string]map[string]bool{}}
 	var s treeSaved
 	if data, err := os.ReadFile(filepath.Join(base, TreeFile)); err == nil && json.Unmarshal(data, &s) == nil {
 		for _, p := range s.Open {
@@ -199,6 +204,14 @@ func loadTree(base string) treeState {
 		for p, x := range s.Tables {
 			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil {
 				t.tables[p] = x
+			}
+		}
+		for _, n := range s.Shown {
+			t.shown[n] = true
+		}
+		for p, x := range s.Own {
+			if _, err := os.Lstat(filepath.Join(base, p)); clean(p) && err == nil && len(x) > 0 {
+				t.own[p] = x
 			}
 		}
 	}
@@ -226,6 +239,11 @@ func (m model) saveTree() tea.Cmd {
 	}
 	slices.Sort(s.Open)
 	s.Tables = maps.Clone(m.tree.tables)
+	s.Shown = slices.Sorted(maps.Keys(m.tree.shown))
+	s.Own = map[string]map[string]bool{}
+	for p, x := range m.tree.own {
+		s.Own[p] = maps.Clone(x)
+	}
 	for i, f := range m.tabs {
 		if f == "" {
 			continue // пустая вкладка живёт, пока выбрана

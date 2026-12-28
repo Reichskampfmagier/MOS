@@ -36,6 +36,9 @@ type nvimStampMsg struct {
 // nvimStaleMsg — время не поставлено: блока на том месте уже нет.
 type nvimStaleMsg struct{}
 
+// nvimStalePropsMsg — то же со свойствами файла (propedit.go).
+type nvimStalePropsMsg struct{}
+
 // stampPasteMsg — буфер обмена прочитан для поля in.
 type stampPasteMsg struct {
 	in   *stampEdit

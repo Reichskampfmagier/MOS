@@ -8,8 +8,10 @@
 -- открывает их, курсор ушёл — они снова спрятаны. Свойства журнала прячет bericht.lua.
 local api, fn = vim.api, vim.fn
 local ns = api.nvim_create_namespace('lagezentrum_title')
-local on = ... -- показывать ли название (тесты смотрят на один текст)
-local BLANK, FACTS, RULE, PROPS, NAME = 0, 1, 2, 3, 16 -- NAME + номер строки названия
+local on, shown = ... -- показывать ли название (тесты смотрят на один текст); какие свойства (noteprops.go)
+if type(shown) ~= 'table' then shown = {roots = {}, all = {}, own = {}} end
+local BLANK, FACTS, RULE, PROPS, NAME = 0, 1, 2, 3, 16 -- PROPS + номер строки блока свойств, NAME + названия
+local PROPW, GAP = 24, 4 -- столбец блока свойств и место между ними (PropW, FactGap)
 local NAMES = 16 -- больше строк под название нет
 local HEAD = 300 -- длиннее свойства не ищем
 local big = 0 -- во сколько раз название крупнее текста; 0 — картинок нет
@@ -22,8 +24,42 @@ local function is(buf) return on and vim.bo[buf].filetype == 'markdown' and vim.
 local function journal(buf) return api.nvim_buf_get_name(buf):lower():match('%.brht$') ~= nil end
 local function named(buf) return (fn.fnamemodify(api.nvim_buf_get_name(buf), ':t'):gsub('%.[mM][dD]$', ''):gsub('%.[bB][rR][hH][tT]$', '')) end
 
+-- shows — сколько свойств из строк list видно над текстом файла name: имена и значения
+-- здесь читаются приблизительно, сами значения рисует Lagezentrum.
+local function shows(name, list, brht)
+	local own = {}
+	for _, root in ipairs(shown.roots) do
+		if name:sub(1, #root + 1) == root .. '/' then own = shown.own[name:sub(#root + 2)] or own end
+	end
+	local n, now, full = 0, nil, false
+	local function done()
+		if now and full and not (brht and (now == 'time' or now == 'separator')) then
+			local here = own[now]
+			if here == nil then here = shown.all[now] end
+			if here then n = n + 1 end
+		end
+	end
+	for _, l in ipairs(list) do
+		local key, value = l:match('^"(.-)"%s*:(.*)$')
+		if key then key = key:gsub('\\(.)', '%1') else key, value = l:match("^'(.-)'%s*:(.*)$") end
+		if not key then
+			key, value = l:match('^([^%s#%-"\'].-)%s*:(%s.*)$')
+			if not key then key, value = l:match('^([^%s#%-"\'].-)%s*:()$'), '' end
+		end
+		if key then
+			done()
+			now, value = key, vim.trim(value)
+			full = value ~= '' and value ~= '""' and value ~= "''" and value ~= '[]' and value ~= '~' and value:lower() ~= 'null' and value:sub(1, 1) ~= '#'
+		elseif l:match('%S') and not l:match('^#') then
+			full = full or l:match('^%s*%-?%s*[^%s%-]') ~= nil
+		end
+	end
+	done()
+	return n
+end
+
 -- head — что в начале буфера: hide — сколько строк там прятать, props — свойства
--- текстом (без ---), full — есть ли в них хоть одно значение, gap — за ними пустая
+-- текстом (без ---), shows — сколько из них видно над текстом, gap — за ними пустая
 -- строка.
 local cache = {}
 local function head(buf)
@@ -31,7 +67,7 @@ local function head(buf)
 	local c = cache[buf]
 	if c and c.tick == tick and c.name == name then return c end
 	local lines = api.nvim_buf_get_lines(buf, 0, HEAD, false)
-	c = {tick = tick, name = name, hide = 0, props = '', full = false}
+	c = {tick = tick, name = name, hide = 0, props = '', shows = 0}
 	local from = 0
 	if (lines[1] or ''):match('^%-%-%-%s*$') then
 		for i = 2, #lines do
@@ -42,15 +78,12 @@ local function head(buf)
 		end
 		local list = {unpack(lines, 2, from - 1)}
 		c.props = table.concat(list, '\n')
-		for _, l in ipairs(list) do
-			if l:match(':%s*[^%s#]') or l:match('^%s*%-%s+%S') then c.full = true end
-		end
+		c.shows = shows(name, list, journal(buf))
 	end
 	if journal(buf) then
 		c.hide = lagezentrum_block_top(buf)
-		c.full = c.full and not c.props:gsub('[^\n]+', function(l) return (l:match('^time%s*:') or l:match('^separator%s*:')) and '' or nil end):match('^%s*$')
 	else
-		if plain[buf] == c.props then from = 0 else plain[buf] = nil end
+		if plain[buf] == c.props then from, c.shows = 0, 0 else plain[buf] = nil end
 		c.hide = from
 		for i = from + 1, #lines do
 			if lines[i]:match('%S') then
@@ -81,7 +114,13 @@ local function plan(win, buf)
 	local out = {BLANK}
 	for i = 0, n - 1 do table.insert(out, NAME + i) end
 	local gap = opened[buf] or not h.gap -- у текста есть своя пустая строка
-	for _, more in ipairs({{BLANK, FACTS, RULE}, h.full and {PROPS} or {}}) do
+	local block = {}
+	if h.shows > 0 then
+		local per = math.max(math.floor((w + GAP) / (PROPW + GAP)), 1)
+		for i = 1, math.min(math.ceil(h.shows / per), NAME - PROPS) do block[i] = PROPS + i - 1 end
+		table.insert(block, RULE)
+	end
+	for _, more in ipairs({{BLANK, FACTS, RULE}, block}) do
 		if #out + #more + 1 > room then break end
 		vim.list_extend(out, more)
 	end
@@ -194,6 +233,20 @@ function _G.lagezentrum_title(scale)
 	for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
 		if place(win) then show(win) end
 	end
+end
+
+-- lagezentrum_shown — какие свойства видны над текстом, стало другим.
+function _G.lagezentrum_shown(what)
+	shown, cache = what, {}
+	for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+		if place(win) then show(win) end
+	end
+end
+
+-- lagezentrum_tell — сказать Lagezentrum о свойствах буфера ещё раз.
+function _G.lagezentrum_tell(buf)
+	told[buf] = nil
+	update()
 end
 
 -- lagezentrum_plain — свойства файла path не разобрать: показать их текстом.

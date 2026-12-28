@@ -340,6 +340,9 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 			m.tree.tables[to] = x
 		}
 	}
+	if m.tree.followOwn(moved) {
+		m.tellShown() // noteprops.go
+	}
 	for _, t := range m.tables {
 		if t.follow(moves); t.ready && t.err == "" && len(moves) > 0 {
 			t.build()

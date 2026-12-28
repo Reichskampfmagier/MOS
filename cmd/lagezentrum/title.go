@@ -3,7 +3,6 @@ package main
 import (
 	_ "embed"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -24,12 +23,13 @@ import (
 //
 //	Папка / Папка          changed today 18:02    words 139    out 4    in 3
 //	────────────────────────────────────────────────────────────────────────
-//	свойство значение      свойство значение
+//	свойство: значение      свойство: значение
+//	────────────────────────────────────────────────────────────────────────
 //
 // Это не строки файла: место под них оставляет Neovim (title.lua), он же говорит, что
 // в какой строке (метка sp, как у заголовков, heads.go), и листает их вместе с
 // текстом. Свойства в начале файла и заголовок, который повторяет имя, при этом не
-// видны.
+// видны. Какие из свойств показаны над текстом — noteprops.go.
 
 //go:embed title.lua
 var titleLua string
@@ -43,7 +43,7 @@ const (
 	titleBlank = 0
 	titleFacts = 1
 	titleRule  = 2
-	titleProps = 3
+	titleProps = 3  // + номер строки блока свойств
 	titleName  = 16 // + номер строки названия
 	titleCodes = 32
 )
@@ -68,8 +68,10 @@ func noteName(p string) string {
 // noteFacts — что известно о файле.
 type noteFacts struct {
 	raw   string // свойства, как в файле
-	props []fact
-	words int // -1 — ещё не сосчитаны
+	props []noteProp
+	known bool // они пришли
+	bad   bool // их не разобрать
+	words int  // -1 — ещё не сосчитаны
 	links *noteWeb
 
 	outline []outlineItem // outline.go; nil — ещё не сосчитано
@@ -100,29 +102,13 @@ func (m model) factsOf(p string) *noteFacts {
 // titleProps — свойства пришли. Не разобрать — пусть их видно текстом.
 func (m model) titleProps(msg nvimTitleMsg) (model, tea.Cmd) {
 	p := m.relFile(msg.path)
-	f := m.factsOf(p)
-	f.raw, f.props = msg.props, nil
-	if msg.props != "" {
-		props := database.ReadProps("---\n" + msg.props + "\n---\n")
-		if props.Err() != nil {
-			if !isBericht(p) {
-				m.ed.lua("lagezentrum_plain(...)", msg.path, msg.props)
-			}
-			return m, nil
+	if !m.setProps(p, msg.props) { // noteprops.go
+		if !isBericht(p) {
+			m.ed.lua("lagezentrum_plain(...)", msg.path, msg.props)
 		}
-		for _, n := range props.Names() {
-			v, ok := props.Get(n)
-			if !ok { // вложенное и тому подобное: видно, что оно есть (целиком — по ↑)
-				f.props = append(f.props, fact{safeName(n), "…"})
-				continue
-			}
-			if v.Empty() || isBericht(p) && (n == propTime || n == propSep) {
-				continue
-			}
-			f.props = append(f.props, fact{safeName(n), safeName(factValue(v))})
-		}
+		return m, nil
 	}
-	if f.links == nil {
+	if m.factsOf(p).links == nil {
 		return m, m.readWeb(p) // noteweb.go
 	}
 	return m, nil
@@ -168,6 +154,7 @@ func (m model) drawTitle(st theme.Styles, l layout, p string, rows []string) {
 	s := m.scr.part(l)
 	var chars []headChar
 	var lines [][2]int
+	var props []string
 	big := false
 	for r := range rows {
 		code, ok := s.titleRow(r)
@@ -202,8 +189,13 @@ func (m model) drawTitle(st theme.Styles, l layout, p string, rows []string) {
 			text = m.factLine(st, p, l.textW)
 		case code == titleRule:
 			text = lipgloss.NewStyle().Foreground(st.Rule).Render(strings.Repeat("─", l.textW))
-		case code == titleProps:
-			text = propLine(st, m.factsOf(p).props, l.textW)
+		case code >= titleProps:
+			if props == nil {
+				props = propBlock(st, m.shownFacts(p), l.textW)
+			}
+			if i := code - titleProps; i < len(props) {
+				text = props[i]
+			}
 		}
 		rows[r] = pad(text, l.textW)
 	}
@@ -276,18 +268,9 @@ func facts(st theme.Styles, list []fact, gap int) string {
 	return b.String()
 }
 
-// propLine — свойства строкой шириной w: сколько влезло, последнее — у правого края,
+// propLine — свойства, которые влезают в строку шириной w: последнее — у правого края,
 // если до него недалеко.
 func propLine(st theme.Styles, list []fact, w int) string {
-	for i, f := range list { // одно длинное не прячет остальные
-		if n := w * 3 / 5; ansi.StringWidth(f.value) > n {
-			list = append([]fact(nil), list...)
-			list[i].value = ansi.Truncate(f.value, n, "…")
-		}
-	}
-	for len(list) > 1 && factsW(list, FactGap-1) > w {
-		list = list[:len(list)-1]
-	}
 	free := w - factsW(list, 0)
 	if n := len(list) - 1; n < 2 || free/n > 2*FactGap {
 		return ansi.Truncate(facts(st, list, FactGap), w, "…")
@@ -302,15 +285,6 @@ func propLine(st theme.Styles, list []fact, w int) string {
 		b.WriteString(facts(st, list[i:i+1], 0))
 	}
 	return b.String()
-}
-
-// noteChanged — когда файл p меняли.
-func noteChanged(base, p string) time.Time {
-	st, err := os.Lstat(filepath.Join(base, p))
-	if err != nil {
-		return time.Time{}
-	}
-	return st.ModTime()
 }
 
 var markRe = regexp.MustCompile("\\*\\*|__|==|~~|`|\\*")

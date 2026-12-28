@@ -230,7 +230,7 @@ end
 function _G.lagezentrum_undo(cmd)
 	if cmd == 'undo' and lagezentrum_unborn() then return end
 	local old = lines()
-	local done, only = lagezentrum_undo_props(old, cmd) -- настройки журнала (bericht.lua)
+	local done, only = lagezentrum_undo_props(old, cmd) -- свойства (bericht.lua)
 	if only then return end
 	if not done then vim.cmd('silent ' .. cmd) end
 	local new = lines()

@@ -400,7 +400,7 @@ func TestTablePick(t *testing.T) {
 		t.Fatal("статус не должен был отмениться")
 	}
 	m = tkeys(t, on(t, m, "Аэлита", "статус"), "enter 'хочу")
-	if n := len(m.shownTable().field.items(m.shownTable())); n != 1 {
+	if n := len(m.shownTable().field.items(m.shownTable().valueOf(m.shownTable().field))); n != 1 {
 		t.Fatal("лишний вариант: ", n)
 	}
 }

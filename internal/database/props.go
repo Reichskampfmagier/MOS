@@ -34,6 +34,7 @@ type prop struct {
 	name     string
 	value    Value
 	opaque   bool   // значение не понято
+	list     bool   // записано списком, пусть и из одного
 	comment  string // « # …» после значения
 	from, to int    // строки блока [from, to)
 }
@@ -50,6 +51,12 @@ func (p Props) Get(name string) (v Value, ok bool) {
 		return p.list[i].value, true
 	}
 	return nil, false
+}
+
+// IsList — значение name записано списком.
+func (p Props) IsList(name string) bool {
+	i := p.index(name)
+	return i >= 0 && !p.list[i].opaque && p.list[i].list
 }
 
 // With — те же свойства, но у name — значение v: каким станет SetProp, пока он
@@ -225,6 +232,7 @@ func (x *prop) read(rest string, more []string) {
 		return
 	}
 	x.value, x.comment = value, strings.TrimRight(rest[n:], " \t")
+	x.list = strings.HasPrefix(rest, "[")
 	if len(more) == 0 {
 		return
 	}
@@ -233,7 +241,7 @@ func (x *prop) read(rest string, more []string) {
 		return
 	}
 	indent := -1
-	x.value = Value{}
+	x.value, x.list = Value{}, true
 	for _, l := range more {
 		l = strings.TrimRight(l, " \t\r\n")
 		s := strings.TrimLeft(l, " ")

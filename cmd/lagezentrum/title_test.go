@@ -54,17 +54,18 @@ func TestTitle(t *testing.T) {
 	}
 	lv := titled(t, "Щука осенью.md", b.String(), 100, 22)
 	lv.pump("текст", screenHas("первый"))
+	lv.showProps("сезон", "вода", "пусто")
 	lv.pump("слова", func(m model) bool { return m.factsOf("Щука осенью.md").words == 123 })
 	lv.settle()
 	line := strings.Repeat("─", lv.m.layout().textW)
 	changed := "changed: –    words: 123    out: –    in: –"
-	top := []string{"", "Щука осенью", "", spaces(lv.m.layout().textW-ansi.StringWidth(changed)) + changed, line, "сезон окт – ноя    вода 4 – 12 °C", "", "первый абзац", "", "Где"}
+	top := []string{"", "Щука осенью", "", spaces(lv.m.layout().textW-ansi.StringWidth(changed)) + changed, line, "сезон: окт – ноя    вода: 4 – 12 °C", line, "", "первый абзац", "", "Где"}
 	lv.starts("открыли", top...)
 	lv.press("up")
 	lv.press("up")
 	lv.settle()
 	lv.starts("read: ↑", top...)
-	if lv.m.pos[0] != 8 || lv.m.cursor() == nil || lv.m.cursor().Y != 7 {
+	if lv.m.pos[0] != 8 || lv.m.cursor() == nil || lv.m.cursor().Y != 8 {
 		t.Fatalf("read: курсор %v", lv.m.pos)
 	}
 
@@ -165,16 +166,16 @@ func TestTitleOdd(t *testing.T) {
 func TestTitleBericht(t *testing.T) {
 	lv := titled(t, "день.brht", "---\ntime: date time\nместо: дом\n---\n###### 2026-12-26 10:42\nпервое\n###### 2026-12-26 11:00\nвторое\n", 130, 24)
 	lv.pump("текст", screenHas("второе"))
-	lv.settle()
+	lv.showProps("место", "time")
 	c := lv.column()
-	if c[1] != "день" || !strings.HasPrefix(c[5], "место дом") || strings.Contains(strings.Join(c, "\n"), "date time") || c[7] != "первое" {
+	if c[1] != "день" || !strings.HasPrefix(c[5], "место: дом") || strings.Contains(strings.Join(c, "\n"), "date time") || c[8] != "первое" {
 		t.Fatalf("журнал:\n%s", strings.Join(c, "\n"))
 	}
 	rows := lv.frameRows()
-	if !strings.Contains(rows[8], "10:42") || strings.Contains(strings.Join(rows[:8], "\n"), "10:42") {
+	if !strings.Contains(rows[9], "10:42") || strings.Contains(strings.Join(rows[:9], "\n"), "10:42") {
 		t.Fatalf("время не у первой строки:\n%s", strings.Join(rows, "\n"))
 	}
-	if lv.m.cursor() == nil || lv.m.cursor().Y != 8 {
+	if lv.m.cursor() == nil || lv.m.cursor().Y != 9 {
 		t.Fatalf("курсор: %+v", lv.m.cursor())
 	}
 }
@@ -228,11 +229,18 @@ func TestFactsNarrow(t *testing.T) {
 		} else {
 			last = n
 		}
-		if s := ansi.Strip(propLine(m.st, list, w)); ansi.StringWidth(s) > w || w > 20 && !strings.HasPrefix(s, "сезон") {
-			t.Fatalf("%d: %q", w, s)
+		rows := propBlock(m.st, list, w)
+		for _, r := range rows {
+			if ansi.StringWidth(r) > w {
+				t.Fatalf("%d: %q", w, ansi.Strip(r))
+			}
+		}
+		if all := ansi.Strip(strings.Join(rows, " ")); w > 24 && (!strings.HasPrefix(all, "сезон окт – ноя") || !strings.Contains(all, "глубина 3 – 6 м")) {
+			t.Fatalf("%d: %q", w, all)
 		}
 	}
-	if s := ansi.Strip(propLine(m.st, list, 82)); !strings.HasSuffix(s, "14 – 20 см") || ansi.StringWidth(s) != 82 {
+	list[1].value += ", потом куда холоднее"
+	if s := ansi.Strip(propBlock(m.st, list[1:], 82)[0]); !strings.HasSuffix(s, "14 – 20 см") || ansi.StringWidth(s) != 82 {
 		t.Fatalf("не до края: %q", s)
 	}
 }

@@ -159,7 +159,7 @@ func (m model) animated() bool {
 		if m.prefs.open {
 			return m.move != nil || m.prefs.word != nil || m.prefs.path != nil
 		}
-		return m.tree.field != nil || m.editing() != nil || m.sideInput() != nil || m.stamp != nil || m.insert != nil || m.notes.field != nil // поле имени в дереве (treeops.go), ячейка (tablefield.go), время блока (berichttime.go), вставка (insert.go)
+		return m.tree.field != nil || m.editing() != nil || m.sideInput() != nil || m.panel.field != nil || m.stamp != nil || m.insert != nil || m.notes.field != nil // поле имени в дереве (treeops.go), ячейка (tablefield.go), свойство (propedit.go), время блока (berichttime.go), вставка (insert.go)
 	}
 	f := m.setup
 	return !m.locked && f.shown && (f.step == stepPath || f.opening())

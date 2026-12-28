@@ -380,23 +380,6 @@ func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd)
 		m.err = ""
 		t.closeCell()
 		return m, nil
-	case "home":
-		f.pos, f.picked = 0, time.Now()
-		return m, nil
-	case "end":
-		f.pos, f.picked = len(f.text), time.Now()
-		return m, nil
-	case "delete":
-		if f.pos < len(f.text) {
-			f.text = slices.Delete(f.text, f.pos, f.pos+1)
-			f.typed(t)
-		}
-		return m, nil
-	case "up", "down":
-		if n := len(f.items(t)); f.pick && n > 0 {
-			f.sel = (f.sel + n + map[string]int{"up": -1, "down": 1}[k]) % n
-		}
-		return m, nil
 	case "ctrl+c":
 		return m, copyText(string(f.text))
 	case "ctrl+v":
@@ -410,25 +393,62 @@ func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd)
 	case "tab", "shift+tab":
 		return m.tabCell(t, map[string]int{"tab": 1, "shift+tab": -1}[k])
 	}
-	text, pos, ok := theme.EditCaret(msg, f.text, f.pos, CellMax)
-	if ok {
-		changed := string(text) != string(f.text) || len(text) != len(f.text)
-		f.text, f.pos, f.picked = text, pos, time.Now()
-		if changed || k == "backspace" || msg.Text != "" {
-			m.err = ""
-			f.typed(t)
-		}
+	if f.edit(msg, k, t.valueOf(f)) {
+		m.err = ""
 	}
 	return m, nil
 }
 
+// edit — клавиша в самом поле: каретка, набор, строка списка; v — что сейчас стоит.
+// Ответ — набранное менялось.
+func (f *cellField) edit(msg tea.KeyPressMsg, k string, v database.Value) bool {
+	switch k {
+	case "home":
+		f.pos, f.picked = 0, time.Now()
+		return false
+	case "end":
+		f.pos, f.picked = len(f.text), time.Now()
+		return false
+	case "delete":
+		if f.pos < len(f.text) {
+			f.text = slices.Delete(f.text, f.pos, f.pos+1)
+			f.typed(v)
+		}
+		return false
+	case "up", "down":
+		if n := len(f.items(v)); f.pick && n > 0 {
+			f.sel = (f.sel + n + map[string]int{"up": -1, "down": 1}[k]) % n
+		}
+		return false
+	}
+	text, pos, ok := theme.EditCaret(msg, f.text, f.pos, CellMax)
+	if !ok {
+		return false
+	}
+	changed := string(text) != string(f.text) || len(text) != len(f.text)
+	f.text, f.pos, f.picked = text, pos, time.Now()
+	if changed || k == "backspace" || msg.Text != "" {
+		f.typed(v)
+		return true
+	}
+	return false
+}
+
+// insert — вставить text у каретки, одной строкой.
+func (f *cellField) insert(text string, v database.Value) {
+	in := []rune(strings.Join(strings.Fields(text), " "))
+	f.text = slices.Insert(f.text, f.pos, in[:min(len(in), max(CellMax-len(f.text), 0))]...)
+	f.pos = min(f.pos+len(in), len(f.text))
+	f.typed(v)
+}
+
 // typed — набранное изменилось: в списке выбран первый подходящий.
-func (f *cellField) typed(t *table) {
+func (f *cellField) typed(v database.Value) {
 	f.picked = time.Now()
 	if f.pick {
 		f.sel = 0
 		if len(f.text) == 0 {
-			f.sel = f.start(t.valueOf(f))
+			f.sel = f.start(v)
 		}
 	}
 }
@@ -524,11 +544,8 @@ func (m model) tablePaste(p tablePasteMsg) (model, tea.Cmd) {
 			m.err = ""
 			f.date.set(v)
 		} else if p.field && f.key == p.key && f.name == p.name {
-			in := []rune(strings.Join(strings.Fields(text), " "))
-			f.text = slices.Insert(f.text, f.pos, in[:min(len(in), max(CellMax-len(f.text), 0))]...)
-			f.pos = min(f.pos+len(in), len(f.text))
 			m.err = ""
-			f.typed(t)
+			f.insert(text, t.valueOf(f))
 		}
 		return m, nil
 	}
@@ -589,12 +606,12 @@ func (f *cellField) start(v database.Value) int {
 	return 0
 }
 
-// items — строки списка: подходящие набранному; ничто с ним не совпало — ещё и
+// items — строки списка, когда в ячейке v: подходящие набранному; ничто с ним не совпало — ещё и
 // «+ набранное»; у choice со значением — «none», чтобы его убрать.
-func (f *cellField) items(t *table) []pickRow {
+func (f *cellField) items(v database.Value) []pickRow {
 	fold := func(s string) string { return strings.ReplaceAll(strings.ToLower(s), "ё", "е") }
 	typed := strings.TrimSpace(string(f.text))
-	v, exact := t.valueOf(f), false
+	exact := false
 	var out []pickRow
 	for _, s := range f.all {
 		if strings.Contains(fold(s), fold(typed)) {
@@ -614,7 +631,7 @@ func (f *cellField) items(t *table) []pickRow {
 // pickItem — Enter в списке.
 func (m model) pickItem(t *table) (model, tea.Cmd) {
 	f := t.field
-	list := f.items(t)
+	list := f.items(t.valueOf(f))
 	if f.ask != "" && f.sel >= len(list) {
 		return m, nil
 	}
@@ -667,12 +684,15 @@ const (
 // pickBox — список окном: где его левый верхний угол в таблице и какая строка в
 // нём первая. Снизу не влезает — над ячейкой.
 func (m model) pickBox(st theme.Styles, t *table, l layout) (box []string, x, y, first int) {
-	f := t.field
-	list := f.items(t)
+	cx, cy, _ := t.cellPlace(l)
+	return t.field.pickBox(st, t.field.items(t.valueOf(t.field)), l, cx, cy)
+}
+
+// pickBox — то же у поля в столбце cx, строке cy места l; list — строки списка.
+func (f *cellField) pickBox(st theme.Styles, list []pickRow, l layout, cx, cy int) (box []string, x, y, first int) {
 	if len(list) == 0 {
 		return nil, 0, 0, 0
 	}
-	cx, cy, _ := t.cellPlace(l)
 	below, above := l.h-cy-1, cy
 	h := min(len(list), PickH, max(below, above)-2)
 	if h < 1 {

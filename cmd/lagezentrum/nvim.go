@@ -70,6 +70,7 @@ type editor struct {
 
 	big     bool // Neovim оставляет место под крупные заголовки (heads.go)
 	title   bool // и под название с фактами (title.go)
+	shown   any  // какие свойства видны над текстом (noteprops.go)
 	once    sync.Once
 	running atomic.Bool   // очередь запросов работает (Neovim запущен)
 	done    chan struct{} // очередь закрыта, Neovim завершён
@@ -134,7 +135,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			func() error { return v.ExecLua(berichtLua, nil) },
 			func() error { return v.ExecLua(formatLua, nil) },
 			func() error { return v.ExecLua(linksLua, nil) },
-			func() error { return v.ExecLua(titleLua, nil, e.title) },
+			func() error { return v.ExecLua(titleLua, nil, e.title, e.shown) },
 			func() error { return v.ExecLua(noteTableLua, nil) },
 			func() error { return v.ExecLua(topcutLua, nil) },
 			func() error { return v.ExecLua(splitLua, nil) },
@@ -253,6 +254,9 @@ func (e *editor) notify(args ...any) {
 	}
 	if len(args) == 1 && args[0] == "stale" {
 		e.send(nvimStaleMsg{})
+	}
+	if len(args) == 1 && args[0] == "staleprops" {
+		e.send(nvimStalePropsMsg{})
 	}
 	if len(args) == 2 && args[0] == "split" {
 		b, _ := args[1].(bool)

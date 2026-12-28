@@ -16,6 +16,7 @@ import (
 // noteWeb — связи заметки. Прочитанное не меняется: новое приходит целиком.
 type noteWeb struct {
 	changed time.Time // когда меняли её файл
+	created time.Time // и когда он появился
 	out, in int
 }
 
@@ -32,7 +33,9 @@ func (m model) readWeb(p string) tea.Cmd {
 	}
 	base, files := m.base, m.files
 	return func() tea.Msg {
-		web := &noteWeb{changed: noteChanged(base, p)}
+		var e entry
+		statEntry(filepath.Join(base, p), &e)
+		web := &noteWeb{changed: e.mtime, created: e.btime}
 		mine, _ := os.ReadFile(filepath.Join(base, p)) // не прочёлся — ссылок нет
 		out := map[string]bool{}
 		for _, n := range linksOf(p, string(mine)) {
@@ -71,4 +74,13 @@ func (m model) readWebs() tea.Cmd {
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// noteChanged — когда файл p меняли.
+func noteChanged(base, p string) time.Time {
+	st, err := os.Lstat(filepath.Join(base, p))
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
 }

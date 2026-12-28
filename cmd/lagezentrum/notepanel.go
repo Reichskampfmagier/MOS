@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -43,6 +44,9 @@ type notePanel struct {
 	drag    bool // линию между половинами тянут
 	path    string
 	outline sideState
+	props   sideState
+	field   *propField // открытое поле (propedit.go)
+	click   time.Time  // последний щелчок по свойству: второй сразу за ним — правка
 }
 
 // panelPlace — где половины: первая строка каждой (с 0) и сколько их; 0 — не видна.
@@ -160,6 +164,11 @@ func (m model) syncPanel() {
 	if _, h, ok := m.screenPlace(screenOutline); ok {
 		m.syncOutline(h)
 	}
+	if _, h, ok := m.screenPlace(screenProps); ok {
+		m.syncProps(h)
+	} else {
+		m.panel.field = nil
+	}
 }
 
 // ——— Клавиши ———
@@ -167,6 +176,9 @@ func (m model) syncPanel() {
 // panelKey — клавиша в панели.
 func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	name, _, h := m.panelNow()
+	if name == screenProps && m.panel.props.ask {
+		return m.propsKey(k, h)
+	}
 	switch k {
 	case "esc", "backspace":
 		m.err, m.focus = "", focusEditor
@@ -178,6 +190,9 @@ func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 		if name == screenOutline {
 			return m.outlineKey(k, h)
 		}
+		if name == screenProps {
+			return m.propsKey(k, h)
+		}
 	}
 	return m, nil
 }
@@ -185,6 +200,10 @@ func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 func (m model) panelHints() (h []theme.KeyHint, own bool) {
 	if name, _, _ := m.panelNow(); name == screenOutline && len(m.outlineRows()) > 0 {
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "enter", Do: "go to"})
+	} else if name == screenProps {
+		if h, own = m.propsHints(); own {
+			return h, true
+		}
 	}
 	if !m.panelMerged() {
 		h = append(h, theme.KeyHint{Key: "tab", Do: "other half"})
@@ -223,7 +242,11 @@ func (m model) panelClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.panelEnter(ms.Y)
-	if name, i := m.panelRowAt(ms.X, ms.Y); name == screenOutline {
+	name, i := m.panelRowAt(ms.X, ms.Y)
+	if name == screenProps {
+		return m.propClick(ms, i)
+	}
+	if name == screenOutline {
 		if rows := m.outlineRows(); i < len(rows) {
 			m.panel.outline.moveTo(rows, i)
 			return m.outlineGo(rows[i])
@@ -256,6 +279,9 @@ func (p *notePanel) list(name string) *sideState {
 	if name == screenOutline {
 		return &p.outline
 	}
+	if name == screenProps {
+		return &p.props
+	}
 	return nil
 }
 
@@ -263,6 +289,9 @@ func (p *notePanel) list(name string) *sideState {
 func (m model) listRows(name string) []sideRow {
 	if name == screenOutline {
 		return m.outlineRows()
+	}
+	if name == screenProps {
+		return m.propRows()
 	}
 	return nil
 }
@@ -331,6 +360,9 @@ func (m model) panelRows(st theme.Styles, l layout) []string {
 			out = append(out, fitRows(m.screenRows(st, m.panelScreen(k == 1), l.sideW, p.h[k]), l.sideW, p.h[k])...)
 		}
 	}
+	if m.panel.field != nil {
+		return m.propOverlay(st, out)
+	}
 	return out
 }
 
@@ -338,6 +370,9 @@ func (m model) panelRows(st theme.Styles, l layout) []string {
 func (m model) screenRows(st theme.Styles, name string, w, h int) []string {
 	if name == screenOutline {
 		return m.outlineView(st, w, h)
+	}
+	if name == screenProps {
+		return m.propsView(st, w, h)
 	}
 	return nil
 }

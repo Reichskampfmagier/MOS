@@ -213,6 +213,7 @@ func (m model) startEditor() tea.Cmd {
 			file = filepath.Join(m.base, m.file)
 		}
 	}
+	m.ed.shown = m.shownArgs() // noteprops.go
 	cmd := m.ed.start(m.cwd, m.base, file, w, h)
 	m.demoMarks() // после открытия файла
 	if i := m.curTab(); i >= 0 && m.pairs[m.tabs[i]].file != "" {

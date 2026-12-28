@@ -70,6 +70,9 @@ func (m model) paste(text string) (model, tea.Cmd) {
 	if m.stamp != nil {
 		return m.stampPaste(stampPasteMsg{m.stamp, text}), nil // berichttime.go
 	}
+	if m.panel.field != nil {
+		return m.propPaste(propPasteMsg{m.panel.field, text}), nil // propedit.go
+	}
 	if t := m.sideInput(); t != nil {
 		return m.sidePaste(sidePasteMsg{in: t.side.input, text: text}) // side.go
 	}

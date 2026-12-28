@@ -108,6 +108,7 @@ type model struct {
 	trails      map[int][]visit         // переходы по ссылкам, по номерам вкладок
 	steps       int                     // номер последнего перехода
 	graph       *graph                  // граф базы (graph.go)
+	book        *propBook               // свойства других заметок (propedit.go)
 	panel       *notePanel              // боковая панель заметки (notepanel.go)
 	stamp       *stampEdit              // меняют время блока журнала (berichttime.go)
 	berichts    map[string]*berichtFile // настройки журналов и их меню (berichtset.go)
@@ -122,7 +123,7 @@ func newModel(set settings, err error) model {
 	if set.Start != "" {
 		set.Write = set.Start == StartWrite
 	}
-	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}}
+	m := model{st: st, set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics(), noteCache: &noteCache{}, jobs: &jobs{}, born: map[string]birth{}, berichts: map[string]*berichtFile{}, facts: map[string]*noteFacts{}, graph: newGraph(), notes: newNoteTables(), panel: &notePanel{}, book: &propBook{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -441,6 +442,12 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.notePaste(msg), nil // notetableedit.go
 	case noteTypeMsg:
 		return m.noteType(msg), nil
+	case nvimStalePropsMsg:
+		m.err = "not saved: the file has changed"
+	case propPasteMsg:
+		return m.propPaste(msg), nil // propedit.go
+	case propBookMsg:
+		return m.bookCame(msg), nil
 	case nvimOutlineMsg:
 		return m.outlineCame(msg), nil // outline.go
 	case nvimWordsMsg:
@@ -519,6 +526,14 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		mm, cmd := mm.key(msg)
 		return mm, tea.Batch(saved, cmd)
 	}
+	if m.panel.field != nil && !m.help && leavesCell(k) { // и со значением свойства (propedit.go)
+		mm, saved, ok := m.saveProp()
+		if !ok && k != "ctrl+q" {
+			return mm, nil
+		}
+		mm, cmd := mm.key(msg)
+		return mm, tea.Batch(saved, cmd)
+	}
 	if m.stamp != nil && !m.help && leavesCell(k) { // то же со временем блока (berichttime.go)
 		m, _ = m.stampSave()
 	}
@@ -557,6 +572,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if t := m.sideInput(); t != nil && !m.help { // в меню таблицы что-то вводят (side.go)
 		return m.sideInputKey(t, msg, k)
+	}
+	if m.panel.field != nil && !m.help {
+		return m.propFieldKey(msg, k) // propedit.go
 	}
 	if m.stamp != nil && !m.help {
 		return m.stampKey(msg, k)
