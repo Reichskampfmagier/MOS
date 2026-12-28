@@ -75,7 +75,7 @@ func (m model) webRead(msg webMsg) model {
 func (m model) readWebs() tea.Cmd {
 	var cmds []tea.Cmd
 	for k := range 1 + btoi(m.split) {
-		p := m.file
+		p := m.doc()
 		if m.split {
 			p = m.halfFile(k)
 		}

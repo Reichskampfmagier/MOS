@@ -156,6 +156,9 @@ func (m model) leftClick(ms tea.Mouse) (model, tea.Cmd) {
 	if mm, cmd, ok := m.boardDown(ms); ok { // boardmouse.go
 		return mm, cmd
 	}
+	if l := m.layout(); m.board() != "" && l.two && m.focus == focusEditor { // с доски — в заметку рядом
+		m = m.toHalf(l.half(ms.X) == 1)
+	}
 	if name, ok := m.viewAt(ms.X, ms.Y); ok { // viewtabs.go
 		return m.showView(m.shownTable(), name)
 	}

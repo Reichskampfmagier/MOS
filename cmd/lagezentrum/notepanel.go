@@ -9,7 +9,7 @@ import (
 	"mos/internal/theme"
 )
 
-// Боковая панель заметки, журнала и суперфайла: справа от текста, из двух частей.
+// Боковая панель заметки, журнала, суперфайла и доски: справа от текста, из двух частей.
 //
 //	┬─ graph  properties ─┐
 //	│ локальный граф      │  верх: graph, properties
@@ -62,24 +62,25 @@ type panelPlace struct {
 // panelFile — у файла p бывает эта панель.
 func panelFile(p string) bool {
 	t, ok := typeOf(p)
-	return ok && (t.kind == kindNote || t.kind == kindText || t.kind == kindSuper)
+	return ok && (t.kind == kindNote || t.kind == kindText || t.kind == kindSuper || t.kind == kindBoard)
 }
 
 // panelOwn — открыт файл с этой панелью: Alt+V прячет её, а не панель таблиц.
 func (m model) panelOwn() bool {
-	return m.open && m.table() == "" && !m.graphOn() && panelFile(m.file)
+	return m.open && m.table() == "" && !m.graphOn() && panelFile(m.doc())
 }
 
 // panelOn — она на месте. В двойной вкладке её нет; вкладка снова обычная — панель такая
 // же, какой была.
 func (m model) panelOn() bool { return m.panelOwn() && !m.split && m.pair().file == "" }
 
-// panelNames — экраны части. В архиве графа нет: на его файлы никто не ссылается.
+// panelNames — экраны части. В архиве графа нет: на его файлы никто не ссылается. У доски
+// нет оглавления.
 func (m model) panelNames(low bool) []string {
 	switch {
-	case low:
+	case low && m.board() == "":
 		return []string{screenOutline, screenProps}
-	case m.archived():
+	case low, m.archived():
 		return []string{screenProps}
 	}
 	return []string{screenGraph, screenProps}
@@ -173,8 +174,8 @@ func (m model) syncPanel() {
 	if !m.panelOn() {
 		return
 	}
-	if p := m.panel; p.path != m.file {
-		*p = notePanel{path: m.file, low: p.low}
+	if p := m.panel; p.path != m.doc() {
+		*p = notePanel{path: m.doc(), low: p.low}
 	}
 	if _, _, ok := m.screenPlace(screenGraph); ok {
 		m.syncNearAt()

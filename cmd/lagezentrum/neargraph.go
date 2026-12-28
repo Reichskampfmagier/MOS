@@ -192,12 +192,12 @@ func (m model) wantNear() (nearFrame, bool) {
 		return nearFrame{}, false
 	}
 	_, h, ok := m.screenPlace(screenGraph)
-	web := m.factsOf(m.file).links
+	web := m.factsOf(m.doc()).links
 	if !ok || web == nil {
 		return nearFrame{}, false
 	}
 	st := m.painted().st // под окном настроек граф тускнеет вместе со всем
-	f := nearFrame{cols: min(l.sideW, theme.PlaceholderMax), rows: min(h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, path: m.file, web: web, look: lookFor(&st)}
+	f := nearFrame{cols: min(l.sideW, theme.PlaceholderMax), rows: min(h, theme.PlaceholderMax), cw: m.cw, ch: m.ch, path: m.doc(), web: web, look: lookFor(&st)}
 	if len(web.near) == 0 || f.places().more > 0 {
 		f.rows-- // под графом — слово
 	}
@@ -468,7 +468,7 @@ func (m model) nearOpen(p string, new bool) (model, tea.Cmd) {
 		m.err = safeName(path.Base(p)) + ": can't open"
 		return m, nil
 	}
-	return m.goTo(visit{from: m.file, to: p}, "", new) // links.go
+	return m.goTo(visit{from: m.doc(), to: p}, "", new) // links.go
 }
 
 // nearUnder — сосед под мышью; "" — его там нет. y — от верха экрана графа.

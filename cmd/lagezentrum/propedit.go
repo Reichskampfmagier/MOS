@@ -18,6 +18,8 @@ import (
 // ячейке таблицы (cellField): вид — по значению. «+ add» спрашивает имя, потом вид — у
 // свойства, которое есть в других заметках, он известен — и значение.
 //
+// Свойства доски пишет она сама (boardfile.go): Neovim её не открывает.
+//
 // Новое начало файла собирает database, а ставит его Neovim (bericht.lua): отмена общая с
 // текстом, курсор и то, что видно, остаются на месте. В файле тем временем могло стать
 // иначе — тогда он ничего не меняет и говорит об этом.
@@ -152,7 +154,7 @@ func (m *model) openProp(f *propField) tea.Cmd {
 // fieldValue — что стоит в свойстве открытого поля.
 func (m model) fieldValue() database.Value {
 	if i := m.propAt(m.panel.field.name); i >= 0 {
-		return m.factsOf(m.file).props[i].value
+		return m.factsOf(m.doc()).props[i].value
 	}
 	return nil
 }
@@ -163,7 +165,7 @@ func (m model) editProp(name string) (model, tea.Cmd) {
 	if i < 0 || !m.write() {
 		return m, nil
 	}
-	x := m.factsOf(m.file).props[i]
+	x := m.factsOf(m.doc()).props[i]
 	if x.opaque {
 		m.err = errPropComplex.Error()
 		return m, nil
@@ -202,7 +204,7 @@ func (m model) openValue(f *propField, v database.Value) (model, tea.Cmd) {
 
 // addProp — «+ add»: имя нового.
 func (m model) addProp() (model, tea.Cmd) {
-	if f := m.factsOf(m.file); !m.write() || !f.known || f.bad {
+	if f := m.factsOf(m.doc()); !m.write() || !f.known || f.bad {
 		return m, nil
 	}
 	return m, tea.Batch(m.openProp(&propField{step: propName}), m.readBook())
@@ -221,7 +223,10 @@ func (m model) renameProp(name string) (model, tea.Cmd) {
 // writeProps — начало файла станет таким, как его вернёт change; ok — false: не вышло,
 // внизу — почему.
 func (m *model) writeProps(change func(text string) (string, error)) bool {
-	f := m.factsOf(m.file)
+	if m.board() != "" {
+		return m.boardProps(change) // boardfile.go
+	}
+	f := m.factsOf(m.doc())
 	if m.ed == nil || m.nvimDown || !m.write() {
 		return false
 	}
@@ -234,20 +239,25 @@ func (m *model) writeProps(change func(text string) (string, error)) bool {
 		m.err = err.Error()
 		return false
 	}
-	raw := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(out, "---\n"), "---\n"), "\n---\n")
+	raw := rawProps(out)
 	lines := []string{}
 	if strings.TrimSpace(raw) != "" { // не осталось ничего — нет и пустых ---
 		lines = strings.Split("---\n"+raw+"\n---", "\n")
 	} else {
 		raw = ""
 	}
-	if !m.ed.lua("lagezentrum_props(...)", filepath.Base(m.file), f.raw, lines) {
+	if !m.ed.lua("lagezentrum_props(...)", filepath.Base(m.doc()), f.raw, lines) {
 		m.err = "nvim: " + errLost.Error()
 		return false
 	}
 	m.err = ""
-	m.setProps(m.file, raw) // Neovim скажет то же; следующая правка может быть раньше
+	m.setProps(m.doc(), raw) // Neovim скажет то же; следующая правка может быть раньше
 	return true
+}
+
+// rawProps — свойства из начала файла head — без ---.
+func rawProps(head string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(head, "---\n"), "---\n"), "\n---\n")
 }
 
 func (m *model) setProp(name string, kind database.Kind, v database.Value) bool {
@@ -310,7 +320,7 @@ func (m model) saveProp() (_ model, _ tea.Cmd, ok bool) {
 
 // checkPropName — name не занято; у журнала заняты и его настройки.
 func (m model) checkPropName(name string) error {
-	if m.propAt(name) >= 0 || ownProp(m.file, name) {
+	if m.propAt(name) >= 0 || ownProp(m.doc(), name) {
 		return errPropTaken
 	}
 	return nil
@@ -323,14 +333,14 @@ func (m model) saveNewName(name string) (model, tea.Cmd, bool) {
 		m.err = err.Error()
 		return m, nil, false
 	}
-	here, _ := m.propShown(m.file, from)
+	here, _ := m.propShown(m.doc(), from)
 	if !m.writeProps(func(text string) (string, error) { return database.RenameProp(text, from, name) }) {
 		return m, nil, false
 	}
 	m.panel.field = nil
 	m.panel.props.cur = propKey + name
-	m.setOwn(m.file, from, m.tree.shown[from])
-	m.setOwn(m.file, name, here)
+	m.setOwn(m.doc(), from, m.tree.shown[from])
+	m.setOwn(m.doc(), name, here)
 	m.tellShown()
 	return m, m.saveTree(), true
 }
@@ -502,7 +512,7 @@ func (m model) tabProp(d int) (model, tea.Cmd) {
 	if !ok {
 		return m, cmd
 	}
-	props := m.factsOf(m.file).props
+	props := m.factsOf(m.doc()).props
 	i := m.propAt(strings.TrimPrefix(m.panel.props.cur, propKey))
 	for i += d; i >= 0 && i < len(props); i += d {
 		if props[i].opaque || props[i].kind() == database.Check { // у галочки поля нет
@@ -558,6 +568,10 @@ func (m model) propsKey(k string, h int) (model, tea.Cmd) {
 	}
 	switch k {
 	case "ctrl+z", "ctrl+shift+z":
+		if b := m.shownBoard(); b != nil {
+			m.err = ""
+			return m, m.boardAct(b, boardOp{back: k == "ctrl+z", again: k != "ctrl+z"})
+		}
 		if m.write() && m.ed != nil {
 			m.err = ""
 			m.ed.input(map[string]string{"ctrl+z": "<C-z>", "ctrl+shift+z": "<C-S-Z>"}[k])
@@ -583,12 +597,15 @@ func (m model) propsKey(k string, h int) (model, tea.Cmd) {
 			if !m.write() {
 				break
 			}
-			if m.factsOf(m.file).props[r.item].opaque {
+			if m.factsOf(m.doc()).props[r.item].opaque {
 				m.err = errPropComplex.Error()
 				break
 			}
 			m.err, s.ask = "", true
 		case "v", "shift+v":
+			if m.board() != "" {
+				break
+			}
 			return m.toggleProp(r.name, k == "shift+v")
 		}
 	}
@@ -601,11 +618,11 @@ func (m model) openPropLink(name string) (model, tea.Cmd) {
 	if i < 0 || m.files == nil || m.ed == nil || m.nvimDown {
 		return m, nil
 	}
-	target := valueLink(m.factsOf(m.file).props[i].value)
+	target := valueLink(m.factsOf(m.doc()).props[i].value)
 	if target == "" {
 		return m, nil
 	}
-	return m.followFrom(m.file, m.file, target, true) // links.go
+	return m.followFrom(m.doc(), m.doc(), target, true) // links.go
 }
 
 func (m model) propsHints() (h []theme.KeyHint, own bool) {
@@ -627,11 +644,13 @@ func (m model) propsHints() (h []theme.KeyHint, own bool) {
 	case rowAdd:
 		h = append(h, theme.KeyHint{Key: "enter/f", Do: "add"})
 	case rowView:
-		x := m.factsOf(m.file).props[r.item]
+		x := m.factsOf(m.doc()).props[r.item]
 		if m.write() && !x.opaque {
 			h = append(h, theme.KeyHint{Key: "enter/f", Do: "edit"})
 		}
-		h = append(h, theme.KeyHint{Key: "v", Do: "show here"}, theme.KeyHint{Key: "shift+v", Do: "show everywhere"})
+		if r.dots {
+			h = append(h, theme.KeyHint{Key: "v", Do: "show here"}, theme.KeyHint{Key: "shift+v", Do: "show everywhere"})
+		}
 		if valueLink(x.value) != "" {
 			h = append(h, theme.KeyHint{Key: "ctrl+enter", Do: "open"})
 		}
@@ -771,7 +790,7 @@ func (m model) propClick(ms tea.Mouse, i int) (model, tea.Cmd) {
 	case r.kind == rowAdd:
 		return m.addProp()
 	case r.kind != rowView:
-	case x < 3:
+	case x < 3 && r.dots:
 		m.panel.click = time.Time{}
 		return m.toggleProp(r.name, false)
 	case ms.Mod.Contains(tea.ModCtrl):

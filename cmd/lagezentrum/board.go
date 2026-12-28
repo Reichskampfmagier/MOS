@@ -60,6 +60,7 @@ type boardTab struct {
 	edits   int // сколько было правок
 	pending int // сколько ещё не на диске
 	log     boardLog
+	later   []tea.Cmd // то, что начали там, откуда команду не вернуть: отдаёт syncBoard
 }
 
 // boardView — что на экране: точка поля в середине окна и масштаб; 1 — обычный: знак
@@ -313,6 +314,7 @@ func (m model) syncBoard() (model, tea.Cmd) {
 		if q != p {
 			b.drop()
 		}
+		cmds, b.later = append(cmds, b.later...), nil
 	}
 	if p == "" {
 		m.boardOn = ""

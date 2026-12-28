@@ -56,9 +56,9 @@ local function open(path)
 end
 
 -- lagezentrum_show — показать вкладку: файл first, а рядом second (double — вкладка
--- двойная; '' — пустой буфер: там доска, её рисует Lagezentrum); right — курсор во втором. Окна переключаются по
--- очереди, и о каждом Neovim сообщает (init.lua) — такие сообщения идут с
--- номером -2, их Lagezentrum пропускает; настоящее — последнее.
+-- двойная; '' — пустой буфер: там доска, её рисует Lagezentrum); right — курсор во
+-- втором. Окна переключаются по очереди, и о каждом Neovim сообщает (init.lua) — такие
+-- сообщения идут с номером -2, их Lagezentrum пропускает; настоящее — последнее.
 function _G.lagezentrum_show(first, second, right, double)
 	local req = vim.g.lagezentrum_req
 	vim.g.lagezentrum_req = -2

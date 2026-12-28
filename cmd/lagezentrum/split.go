@@ -209,7 +209,7 @@ func (m model) hoverTo(x int, entered bool) model {
 		return m
 	}
 	m.hoverHalf = k
-	if m.selected() {
+	if b := m.shownBoard(); m.selected() || b != nil && b.field != nil { // набирают в карточке: увести может только щелчок
 		return m
 	}
 	return m.toHalf(k == 1)

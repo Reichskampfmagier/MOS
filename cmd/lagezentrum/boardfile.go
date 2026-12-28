@@ -61,6 +61,7 @@ func (m model) boardRead(msg boardReadMsg) (model, tea.Cmd) {
 	if !m.open || msg.base != m.base || path == "" {
 		return m, nil
 	}
+	var facts tea.Cmd
 	switch {
 	case path != msg.path: // пока читали, файл переехал
 		b.again = true
@@ -71,22 +72,25 @@ func (m model) boardRead(msg boardReadMsg) (model, tea.Cmd) {
 		b.ready, b.err, b.text = true, safeName(msg.err.Error()), msg.text
 		b.touch()
 	default:
-		b.take(msg.text, msg.head, msg.data)
+		if changed := b.take(msg.text, msg.head, msg.data); changed || !m.factsOf(path).known {
+			facts = m.boardFacts(path, b)
+		}
 	}
 	if b.again {
-		return m, m.readBoard(path)
+		return m, tea.Batch(facts, m.readBoard(path))
 	}
-	return m, nil
+	return m, facts
 }
 
-// take — на доске теперь это.
-func (b *boardTab) take(text, head string, data *board.Board) {
+// take — на доске теперь это; ответ — стало иначе.
+func (b *boardTab) take(text, head string, data *board.Board) bool {
 	if b.ready && b.err == "" && b.text == text {
-		return
+		return false
 	}
 	b.ready, b.err, b.text, b.head, b.data = true, "", text, head, data
 	b.touch()
 	b.prune()
+	return true
 }
 
 // cardLink — ссылка [[имя]] в тексте карточки: знаки [from, to) вместе со скобками.
@@ -158,6 +162,46 @@ func (m model) boardAct(b *boardTab, o boardOp) tea.Cmd {
 // экране, и над свежим файлом.
 func (m model) boardEdit(b *boardTab, change func(*board.Board)) tea.Cmd {
 	return m.boardAct(b, boardOp{change: change})
+}
+
+// boardProps — правка свойств открытой доски; ok — false: не вышло, внизу — почему.
+func (m *model) boardProps(change func(text string) (string, error)) (ok bool) {
+	b := m.shownBoard()
+	if b == nil || !b.ready || b.err != "" || !m.write() {
+		return false
+	}
+	head := func(text string) (string, error) {
+		out, err := change(text)
+		if err != nil {
+			return "", err
+		}
+		if raw := rawProps(out); strings.TrimSpace(raw) != "" { // не осталось ничего — нет и пустых ---
+			return "---\n" + raw + "\n---\n", nil
+		}
+		return "", nil
+	}
+	now, err := head(b.head)
+	if err != nil {
+		m.err = err.Error()
+		return false
+	}
+	m.err, b.head = "", now
+	m.setProps(m.board(), rawProps(now))
+	b.later = append(b.later, m.boardAct(b, boardOp{head: func(text string) (string, error) {
+		n := propsEnd(text)
+		now, err := head(text[:n])
+		return now + text[n:], err
+	}}))
+	return true
+}
+
+// boardFacts — свойства и связи доски p — для боковой панели.
+func (m model) boardFacts(p string, b *boardTab) tea.Cmd {
+	m.setProps(p, rawProps(b.head))
+	if m.factsOf(p).links != nil { // дальше их перечитывает readWebs, когда файл ляжет на диск
+		return nil
+	}
+	return m.readWeb(p) // noteweb.go
 }
 
 // boardPath — файл доски b; "" — её уже закрыли.
@@ -249,5 +293,5 @@ func (m model) boardDone(msg boardDoneMsg) (model, tea.Cmd) {
 		return m, m.readBoard(path)
 	}
 	b.take(msg.text, msg.head, msg.data)
-	return m, nil
+	return m, m.boardFacts(path, b)
 }

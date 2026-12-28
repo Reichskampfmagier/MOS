@@ -33,6 +33,8 @@ import (
 // общей. Обе лежат в служебной папке базы (treeSaved), в файл не пишутся: V и Shift+V
 // работают и в read.
 //
+// У доски текста нет, и показывать над ним нечего: кружков у её свойств не бывает.
+//
 // Правка — propedit.go.
 
 // noteProp — дополнительное свойство файла.
@@ -115,14 +117,14 @@ func (m model) setOwn(p, name string, on bool) {
 // toggleProp — V: показать или скрыть свойство name в этом файле, с all (Shift+V) — во
 // всех; своя настройка файла при этом снимается.
 func (m model) toggleProp(name string, all bool) (model, tea.Cmd) {
-	here, common := m.propShown(m.file, name)
+	here, common := m.propShown(m.doc(), name)
 	if all {
 		if delete(m.tree.shown, name); !common {
 			m.tree.shown[name] = true
 		}
-		m.setOwn(m.file, name, !common)
+		m.setOwn(m.doc(), name, !common)
 	} else {
-		m.setOwn(m.file, name, !here)
+		m.setOwn(m.doc(), name, !here)
 	}
 	m.err = ""
 	m.tellShown()
@@ -231,16 +233,20 @@ func (m model) basicProps(p string) []fact {
 			created = factTime(w.created, time.Now())
 		}
 	}
-	return []fact{{"folder", dir}, {"changed", changed}, {"created", created}, {"words", count(f.words)}, {"out", count(out)}, {"in", count(in)}}
+	list := []fact{{"folder", dir}, {"changed", changed}, {"created", created}, {"words", count(f.words)}, {"out", count(out)}, {"in", count(in)}}
+	if isBoard(p) {
+		list = slices.Delete(list, 3, 4)
+	}
+	return list
 }
 
 // propRows — строки экрана.
 func (m model) propRows() []sideRow {
 	var rows []sideRow
-	for _, x := range m.basicProps(m.file) {
+	for _, x := range m.basicProps(m.doc()) {
 		rows = append(rows, sideRow{kind: rowOption, key: basicKey + x.name, text: x.name, value: x.value, dim: true})
 	}
-	f := m.factsOf(m.file)
+	f := m.factsOf(m.doc())
 	add := m.write() && f.known && !f.bad
 	if len(f.props) > 0 || add || f.bad {
 		rows = append(rows, sideRow{kind: rowLine, key: propsHead})
@@ -249,7 +255,7 @@ func (m model) propRows() []sideRow {
 		return append(rows, sideRow{kind: rowOption, key: "bad", text: "not valid: fix in the text", dim: true})
 	}
 	for i, x := range f.props {
-		rows = append(rows, sideRow{kind: rowView, key: propKey + x.name, name: x.name, item: i, dots: true, text: safeName(x.name), value: x.text(), dim: x.opaque})
+		rows = append(rows, sideRow{kind: rowView, key: propKey + x.name, name: x.name, item: i, dots: m.board() == "", text: safeName(x.name), value: x.text(), dim: x.opaque})
 	}
 	if add {
 		r := sideRow{kind: rowAdd, key: propAdd, text: "+ add"}
@@ -280,14 +286,14 @@ func propValueX(rows []sideRow, w int) int { return 3 + propNameW(rows, w) + 2 }
 func (m model) syncProps(h int) {
 	s := &m.panel.props
 	if f := m.panel.field; f != nil {
-		if !m.write() || m.factsOf(m.file).bad || !f.adds() && m.propAt(f.at) < 0 {
+		if !m.write() || m.factsOf(m.doc()).bad || !f.adds() && m.propAt(f.at) < 0 {
 			m.panel.field = nil
 		} else if s.cur = propAdd; !f.adds() {
 			s.cur = propKey + f.at
 		}
 	}
 	rows := m.propRows()
-	if !m.factsOf(m.file).known {
+	if !m.factsOf(m.doc()).known {
 		s.top = 0
 		return
 	}
@@ -304,7 +310,7 @@ func (m model) syncProps(h int) {
 
 // propAt — номер свойства name у открытого файла; -1 — такого нет.
 func (m model) propAt(name string) int {
-	return slices.IndexFunc(m.factsOf(m.file).props, func(x noteProp) bool { return x.name == name })
+	return slices.IndexFunc(m.factsOf(m.doc()).props, func(x noteProp) bool { return x.name == name })
 }
 
 // ——— Вид ———
@@ -361,7 +367,7 @@ func (m model) propRow(st theme.Styles, r sideRow, w, nw int, cursor bool) strin
 
 // propDot — кружок свойства: цвет и глиф. Своя настройка отличается от общей — оранжевый.
 func (m model) propDot(name string) (theme.State, string) {
-	here, all := m.propShown(m.file, name)
+	here, all := m.propShown(m.doc(), name)
 	state := theme.Inactive
 	if here {
 		state = theme.Active

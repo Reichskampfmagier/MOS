@@ -157,7 +157,7 @@ func (m model) layout() layout {
 		l = l.withSide(m.set.SideW, GraphRoom, m.focus == focusSide && !m.help)
 	}
 	if !l.small && !m.set.HidePanel && m.panelOn() {
-		if l = l.withSide(m.set.SideW, NoteRoom, m.focus == focusSide && !m.help); !l.over {
+		if l = l.withSide(m.set.SideW, map[bool]int{false: NoteRoom, true: BoardRoom}[m.board() != ""], m.focus == focusSide && !m.help); !l.over {
 			l = l.column()
 		}
 	}

@@ -148,11 +148,18 @@ func partLinks(s string, off int) []linkSpan {
 			i++
 		}
 	}
+	return spansOf(s, off, slices.DeleteFunc(found, func(f []int) bool {
+		return slices.ContainsFunc(code, func(c [2]int) bool { return f[0] >= c[0] && f[0] < c[1] })
+	}))
+}
+
+// nameLinks — ссылки карточки s: кода в ней не бывает, она показана буквально.
+func nameLinks(s string) []linkSpan { return spansOf(s, 0, wikiRe.FindAllStringIndex(s, -1)) }
+
+// spansOf — где в ссылках found текста s имена.
+func spansOf(s string, off int, found [][]int) []linkSpan {
 	var out []linkSpan
 	for _, f := range found {
-		if slices.ContainsFunc(code, func(c [2]int) bool { return f[0] >= c[0] && f[0] < c[1] }) {
-			continue
-		}
 		name := s[f[0]+2 : f[1]-2]
 		if i := strings.IndexByte(name, '|'); i >= 0 {
 			name = strings.TrimSuffix(name[:i], `\`) // в таблице черта — «\|»
@@ -167,7 +174,7 @@ func partLinks(s string, off int) []linkSpan {
 }
 
 // linksOf — имена во всех ссылках файла p с текстом text, каждое — раз: в тексте
-// заметки, в свойствах, у базы данных — в значениях.
+// заметки, в карточках доски, в свойствах, у базы данных — в значениях.
 func linksOf(p, text string) []string {
 	if !strings.Contains(text, "[[") {
 		return nil
@@ -192,6 +199,11 @@ func linksOf(p, text string) []string {
 	}
 	if hasText(p) {
 		add(wikiLinks(text))
+	}
+	if isBoard(p) {
+		if _, b, err := parseBoard(text); err == nil {
+			b.Relink(func(s string) string { add(nameLinks(s)); return s })
+		}
 	}
 	return names
 }
@@ -394,6 +406,16 @@ func relink(p, text string, to map[string]string) (string, error) {
 			return text, err
 		}
 		return db.Format()
+	}
+	if isBoard(p) {
+		// карточек не разобрать — исправятся хотя бы свойства: чужое содержимое цело
+		if head, b, err := parseBoard(text); err == nil && b.Relink(func(s string) string { return renamed(s, nameLinks(s), to) }) {
+			body, err := b.Format()
+			if err != nil {
+				return text, err
+			}
+			text = head + body
+		}
 	}
 	if hasText(p) {
 		text = renamed(text, wikiLinks(text), to)

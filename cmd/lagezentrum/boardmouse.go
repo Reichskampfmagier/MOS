@@ -304,6 +304,9 @@ func (m model) boardDown(ms tea.Mouse) (_ model, _ tea.Cmd, ok bool) {
 		return m, nil, false
 	}
 	m.err = ""
+	if m.board() == "" { // курсор — в другой половине двойной вкладки
+		m = m.toHalf(!m.rightHalf())
+	}
 	b, edit, ctrl := m.boardUnder(), m.write(), ms.Mod&tea.ModCtrl != 0
 	p := boardPress{on: true, x: ms.X, y: ms.Y, at: f.from(at), hit: b.hit(f, at, edit, m.boardPic.art)}
 	last := b.click
