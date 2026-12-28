@@ -297,7 +297,7 @@ func (m model) syncProps(h int) {
 		s.top = 0
 		return
 	}
-	if s.cur == "" || m.focus != focusSide && strings.HasPrefix(s.cur, basicKey) { // курсор — на первом, что можно менять
+	if s.cur == "" || !m.propsOn() && strings.HasPrefix(s.cur, basicKey) { // курсор — на первом, что можно менять
 		if i := slices.IndexFunc(rows, func(r sideRow) bool { return r.kind == rowView || r.kind == rowAdd }); i >= 0 {
 			s.moveTo(rows, i)
 		}
@@ -315,11 +315,12 @@ func (m model) propAt(name string) int {
 
 // ——— Вид ———
 
-// propsView — экран: h строк по w знаков.
-func (m model) propsView(st theme.Styles, w, h int) []string {
+// propsView — экран: h строк по w знаков; win — в окне (propwin.go): пока оно открыто,
+// курсор только там.
+func (m model) propsView(st theme.Styles, w, h int, win bool) []string {
 	rows, s := m.propRows(), &m.panel.props
 	cur := -1
-	if name, _, _ := m.panelNow(); m.focus == focusSide && name == screenProps && m.panel.field == nil {
+	if m.propsOn() && win == m.panel.win && m.panel.field == nil {
 		cur = s.index(rows)
 	}
 	var out []string

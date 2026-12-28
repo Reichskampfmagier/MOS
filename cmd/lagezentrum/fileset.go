@@ -3,9 +3,12 @@ package main
 import (
 	"cmp"
 	"maps"
+	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"mos/internal/board"
 	"mos/internal/theme"
@@ -24,6 +27,8 @@ import (
 //	│   g ○ gap         │
 //	│   l ● line        │
 //	└───────────────────┘
+//
+// То же — на экране settings боковой панели.
 //
 // Каждая настройка — общая, на все файлы этого типа, и своя у файла: она важнее. Enter или
 // буква — своя, с Shift — общая. Как у показа свойств (noteprops.go), своя, которая
@@ -276,9 +281,7 @@ func (m model) setMenuKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	case "down":
 		m.bset.sel = (m.bset.sel + 1) % n
 	case "ctrl+z", "ctrl+shift+z":
-		if m.board() == "" {
-			m.ed.input(map[string]string{"ctrl+z": "<C-z>", "ctrl+shift+z": "<C-S-Z>"}[k])
-		}
+		return m.undoSet(k), nil
 	default:
 		if i, all, ok := setKey(items, m.bset.sel, k); ok && !msg.IsRepeat { // держат: туда и обратно — не то
 			m.bset.sel = i
@@ -288,12 +291,18 @@ func (m model) setMenuKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 	return m, nil
 }
 
+// undoSet — отменить или вернуть: у журнала история общая с текстом, у доски настройки —
+// не в файле.
+func (m model) undoSet(k string) model {
+	if m.board() == "" && m.canSet() {
+		m.ed.input(map[string]string{"ctrl+z": "<C-z>", "ctrl+shift+z": "<C-S-Z>"}[k])
+	}
+	return m
+}
+
 // setKey — какой вариант выбирает клавиша k, когда курсор на sel, и у всех ли файлов.
 func setKey(items []setItem, sel int, k string) (i int, all, ok bool) {
-	key := k
-	if len(k) > len("shift+") && k[:len("shift+")] == "shift+" {
-		key, all = k[len("shift+"):], true
-	}
+	key, all := strings.CutPrefix(k, "shift+")
 	if key == "enter" || key == "f" {
 		return sel, all, true
 	}
@@ -305,12 +314,20 @@ func setKey(items []setItem, sel int, k string) (i int, all, ok bool) {
 	return 0, false, false
 }
 
+var setHints = []theme.KeyHint{{Key: "enter/f", Do: "set here"}, {Key: "shift+enter", Do: "set everywhere"}}
+
 func (m model) setMenuHints() []theme.KeyHint {
-	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter/f", Do: "set here"}, {Key: "shift+enter", Do: "set everywhere"}}
+	h := append([]theme.KeyHint{{Key: "↑↓", Do: "move"}}, setHints...)
 	if m.board() == "" {
 		h = append(h, theme.KeyHint{Key: "ctrl+z", Do: "undo"})
 	}
 	return append(h, theme.KeyHint{Key: "esc", Do: "close"})
+}
+
+// setLine — вариант it в меню и на экране settings.
+func (m model) setLine(it setItem) winItem {
+	on, own := m.setMark(it)
+	return winItem{key: it.key, name: it.name, on: on, own: own}
 }
 
 // setBox — меню, его место от угла редактора и какой пункт в каждой его строке
@@ -326,8 +343,7 @@ func (m model) setBox(st theme.Styles, l layout) (box []string, x, y int, picks 
 		if i == m.bset.sel {
 			sel = len(items)
 		}
-		on, own := m.setMark(it)
-		items, picks = append(items, winItem{key: it.key, name: it.name, on: on, own: own}), append(picks, i)
+		items, picks = append(items, m.setLine(it)), append(picks, i)
 	}
 	name := "bericht"
 	if m.board() != "" {
@@ -359,6 +375,86 @@ func (m model) setClick(ms tea.Mouse) (model, tea.Cmd) {
 		return m.pickSet(setsOf(m.doc())[m.bset.sel], false)
 	}
 	return m, nil
+}
+
+// ——— Экран settings боковой панели (notepanel.go) ———
+
+// setRows — те же настройки списком: названия разделов — как линии, курсор на них не
+// встаёт.
+func (m model) setRows() []sideRow {
+	var rows []sideRow
+	prop := ""
+	for i, it := range setsOf(m.doc()) {
+		if it.prop != prop {
+			prop = it.prop
+			rows = append(rows, sideRow{kind: rowLine, key: prop, text: prop})
+		}
+		rows = append(rows, sideRow{kind: rowOption, key: it.prop + ":" + it.name, item: i})
+	}
+	return rows
+}
+
+func (m model) syncSets(h int) {
+	s := &m.panel.sets
+	if s.fit(m.setRows(), h, false); s.at == 1 { // над первой — название её раздела
+		s.top = 0
+	}
+}
+
+func (m model) setsKey(msg tea.KeyPressMsg, k string, h int) (model, tea.Cmd) {
+	s, rows, items := &m.panel.sets, m.setRows(), setsOf(m.doc())
+	i := s.index(rows)
+	if s.walk(rows, i, k, max(h-1, 1)) {
+		return m, nil
+	}
+	if k == "ctrl+z" || k == "ctrl+shift+z" {
+		return m.undoSet(k), nil
+	}
+	if n, all, ok := setKey(items, rows[i].item, k); ok && !msg.IsRepeat && m.canSet() {
+		s.moveTo(rows, slices.IndexFunc(rows, func(r sideRow) bool { return r.kind == rowOption && r.item == n }))
+		return m.pickSet(items[n], all)
+	}
+	return m, nil
+}
+
+// setsClick — щелчок по строке i экрана.
+func (m model) setsClick(i int) (model, tea.Cmd) {
+	rows := m.setRows()
+	if i >= len(rows) || rows[i].kind != rowOption {
+		return m, nil
+	}
+	m.panel.sets.moveTo(rows, i)
+	return m.pickSet(setsOf(m.doc())[rows[i].item], false)
+}
+
+func (m model) setsHints() []theme.KeyHint {
+	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}}
+	if m.canSet() {
+		h = append(h, setHints...)
+	}
+	return h
+}
+
+// setsView — экран: h строк по w знаков.
+func (m model) setsView(st theme.Styles, w, h int) []string {
+	rows, items, s := m.setRows(), setsOf(m.doc()), &m.panel.sets
+	cur := -1
+	if name, _, _ := m.panelNow(); m.focus == focusSide && name == screenSets {
+		cur = s.index(rows)
+	}
+	var out []string
+	for i := s.top; i < len(rows) && len(out) < h; i++ {
+		line := winItem{name: rows[i].text, head: true}
+		if rows[i].kind == rowOption {
+			line = m.setLine(items[rows[i].item])
+		}
+		row := ansi.Truncate(winLine(st, line, i == cur), w, "…")
+		if i == cur {
+			row += lipgloss.NewStyle().Background(st.Tint[theme.Inactive]).Render(spaces(w - lipgloss.Width(row)))
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // ——— Вид времени ———

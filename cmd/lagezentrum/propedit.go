@@ -666,10 +666,14 @@ func (m model) propsHints() (h []theme.KeyHint, own bool) {
 
 // ——— Поле на экране ———
 
-// propPlace — где поле, от угла панели места l: столбец, строка и ширина.
+// propPlace — где поле: столбец — от края места l, строка — от верха окна Lagezentrum под
+// рамкой; и ширина.
 func (m model) propPlace(l layout) (x, y, w int) {
 	rows, s := m.propRows(), &m.panel.props
 	top, _, _ := m.screenPlace(screenProps)
+	if m.panel.win {
+		top = m.winPlace().y
+	}
 	x, y = 2, top+s.index(rows)-s.top
 	if f := m.panel.field; f.step == propValue {
 		x = propValueX(rows, l.editW)
@@ -679,28 +683,35 @@ func (m model) propPlace(l layout) (x, y, w int) {
 	return x, y, max(l.editW-x, 1)
 }
 
-// propLayout — место поля: вся панель, список и календарь ложатся и на другую часть.
+// propLayout — место поля: вся панель, список и календарь ложатся и на другую часть. У
+// окна свойств — его столбцы во всю высоту.
 func (m model) propLayout() layout {
 	l := m.layout()
+	if m.panel.win {
+		p := m.winPlace()
+		l.editX, l.editW = l.editX+p.x, p.w
+		return l
+	}
 	l.editX, l.editW = l.sideX, l.sideW
 	return l
 }
 
-// propOverlay — поле со списком или календарём поверх строк панели.
-func (m model) propOverlay(st theme.Styles, rows []string) []string {
+// propOverlay — поле со списком или календарём поверх строк rows шириной wide; его место
+// начинается в них со столбца dx.
+func (m model) propOverlay(st theme.Styles, rows []string, dx, wide int) []string {
 	f, l := m.panel.field, m.propLayout()
 	x, y, w := m.propPlace(l)
 	if f.step != propPick || len(f.text) > 0 {
-		rows = overlay(rows, []string{f.line(st, m.now, w)}, x, y, l.editW)
+		rows = overlay(rows, []string{f.line(st, m.now, w)}, dx+x, y, wide)
 	}
 	if f.date != nil {
 		if cx, cy, ok := m.propCal(l); ok {
-			rows = overlay(rows, f.date.calendar(st), cx, cy, l.editW)
+			rows = overlay(rows, f.date.calendar(st), dx+cx, cy, wide)
 		}
 	}
 	if f.pick {
 		if box, x, y, _ := f.pickBox(st, f.items(m.fieldValue()), l, x, y); box != nil {
-			rows = overlay(rows, box, x, y, l.editW)
+			rows = overlay(rows, box, dx+x, y, wide)
 		}
 	}
 	return rows
@@ -785,7 +796,7 @@ func (m model) propClick(ms tea.Mouse, i int) (model, tea.Cmd) {
 	again := s.cur == r.key && time.Since(m.panel.click) <= DoubleClick
 	s.moveTo(rows, i)
 	s.ask, m.panel.click = false, time.Now()
-	x := ms.X - m.layout().sideX
+	x := ms.X - m.propLayout().editX
 	switch {
 	case r.kind == rowAdd:
 		return m.addProp()

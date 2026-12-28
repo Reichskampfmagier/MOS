@@ -371,12 +371,13 @@ func (s *sideState) index(rows []sideRow) int {
 }
 
 // moveTo — курсор на строку i (в пределах); на линию он не встаёт — идёт дальше
-// туда же. Линия всегда между строками.
+// туда же. За линией всегда есть строка; первой бывает только название раздела
+// (fileset.go).
 func (s *sideState) moveTo(rows []sideRow, i int) {
 	if len(rows) > 0 {
 		i = max(min(i, len(rows)-1), 0)
 		if rows[i].kind == rowLine {
-			if i > s.at {
+			if i > s.at || i == 0 {
 				i++
 			} else {
 				i--

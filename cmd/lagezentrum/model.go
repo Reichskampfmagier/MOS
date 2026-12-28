@@ -570,6 +570,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.bset != nil && leavesCell(k) { // fileset.go
 		m.bset = nil
 	}
+	if m.panel.win && !m.help && leavesCell(k) { // propwin.go
+		m.panel.closeWin()
+	}
 	switch k {
 	case "ctrl+q":
 		return m, tea.Quit
@@ -612,6 +615,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.bset != nil {
 		return m.setMenuKey(msg, k) // fileset.go
 	}
+	if m.panel.win {
+		return m.winKey(msg, k) // propwin.go
+	}
 	if m.prefs.open {
 		return m.prefsKey(msg, k) // prefs.go
 	}
@@ -629,6 +635,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.format.open {
 		return m.formatMenuKey(k)
+	}
+	if m, ok := m.openWin(msg, k); ok {
+		return m, nil // propwin.go
 	}
 	if tabsKey(k) && m.tree.field == nil && !m.tree.create && !m.tree.menu {
 		m.tree.confirm = ""
@@ -760,6 +769,9 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if m.bset != nil {
 		return m.setMenuHints(), true
 	}
+	if m.panel.win {
+		return m.winHints(), true
+	}
 	if m.stamp != nil {
 		return stampHints(), true
 	}
@@ -850,6 +862,9 @@ func (m model) hints() []theme.KeyHint {
 	}
 	if !m.graphOn() {
 		h = append(h, theme.KeyHint{Key: "ctrl+y", Do: "graph"})
+	}
+	if m.panelOwn() && !m.inConflict() {
+		h = append(h, theme.KeyHint{Key: "ctrl+o", Do: "properties"})
 	}
 	if len(m.tabs) > 1 {
 		h = append(h, theme.KeyHint{Key: "ctrl+1…9", Do: "tab"})

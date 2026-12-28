@@ -39,7 +39,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.insert != nil || m.bset != nil || m.help || m.stamp != nil || m.noteOn() != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
+	if l.small || m.prefs.open || m.focus != focusEditor || m.menu || m.format.open || m.insert != nil || m.bset != nil || m.panel.win || m.help || m.stamp != nil || m.noteOn() != nil || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
 		return nil
 	}
 	var c *tea.Cursor
@@ -102,6 +102,12 @@ func (m model) frame(st theme.Styles, l layout) string {
 		top = lineJoint(st, top, "┬", l.sep-1)
 		if _, ok := m.scr.cmdActive(); !ok {
 			bottom = lineJoint(st, bottom, "┴", l.sep-1)
+		}
+	}
+	edge := -1 // строка, где в границу справа упирается окно свойств
+	if m.panel.win && !m.help {
+		if m.scr == nil || !m.scr.cmdLineOn() {
+			bottom, edge = m.winJoints(st, l, bottom) // propwin.go
 		}
 	}
 	rules := []int{} // линии над заголовком таблицы и под ним входят в рамку, а линии столбцов — в них и в нижнюю
@@ -171,10 +177,17 @@ func (m model) frame(st theme.Styles, l layout) string {
 			if slices.Contains(heads, i) {
 				left, right = m.barJoint(st, "├", m.dragSide), "┤"
 			}
+			if i == edge {
+				left = edgeJoint(st, left)
+			}
 			b.WriteString(edit[i] + left + side[i] + joint(st, right) + "\n")
 			continue
 		}
-		b.WriteString(edit[i] + bar(i, joint(st, "│"), "┤", false) + "\n")
+		right := bar(i, joint(st, "│"), "┤", false)
+		if i == edge {
+			right = edgeJoint(st, right)
+		}
+		b.WriteString(edit[i] + right + "\n")
 	}
 	b.WriteString(joint(st, "└") + bottom + joint(st, "┘"))
 	return b.String()
@@ -410,6 +423,9 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 	if m.bset != nil && !m.help {
 		box, x, y, _ := m.setBox(st, l)
 		rows = overlay(rows, box, x, y, l.editW) // fileset.go
+	}
+	if m.panel.win && !m.help {
+		rows = m.winOverlay(st, l, rows) // propwin.go
 	}
 	if m.menu {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)

@@ -101,6 +101,10 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		m, saved = mm, cmd
 	}
+	if m.panel.win {
+		m, cmd := m.winClick(ms) // propwin.go
+		return m, tea.Batch(saved, cmd)
+	}
 	if t := m.sideInput(); t != nil {
 		if mm, cmd, done := m.sideInputClick(t, ms); done { // side.go
 			return mm, cmd
@@ -265,6 +269,10 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 		m.propFieldWheel(ms) // propedit.go
 		return m, nil
 	}
+	if m.panel.win {
+		m.winWheel(ms) // propwin.go
+		return m, nil
+	}
 	if m.stamp != nil {
 		m.stampWheel(ms) // berichttime.go
 		return m, nil
@@ -364,6 +372,10 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.panel.field != nil {
 		m.propFieldHover(ms) // propedit.go
+		return m, nil
+	}
+	if m.panel.win {
+		m.winHover(ms) // propwin.go
 		return m, nil
 	}
 	if m.insert != nil {

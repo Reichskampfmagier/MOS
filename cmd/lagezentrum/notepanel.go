@@ -12,12 +12,14 @@ import (
 // Боковая панель заметки, журнала, суперфайла и доски: справа от текста, из двух частей.
 //
 //	┬─ graph  properties ─┐
-//	│ локальный граф      │  верх: graph, properties
+//	│ локальный граф      │  верх: graph, properties, settings
 //	├─ outline  properties┤
-//	│ оглавление          │  низ: outline, properties
+//	│ оглавление          │  низ: outline, properties, settings
 //	┴─────────────────────┘
 //
-// Экраны частей переключаются отдельно. Свойства и там и там — одна панель на всю
+// settings есть только у файлов со своими настройками: у журнала и доски (fileset.go).
+//
+// Экраны частей переключаются отдельно. Одно и то же и там и там — одна панель на всю
 // высоту: названия верха остаются в верхней линии, низа — в нижней. В слишком низком
 // окне видна одна часть, и названия стоят так же.
 //
@@ -29,6 +31,7 @@ const (
 	screenGraph   = "graph"
 	screenOutline = "outline"
 	screenProps   = "properties"
+	screenSets    = "settings"
 )
 
 const (
@@ -41,12 +44,14 @@ const (
 // notePanel — панель: где курсор и что на её экранах. Одна на все файлы: открыли
 // другой — списки сначала.
 type notePanel struct {
+	win     bool // открыто окно свойств (propwin.go)
 	low     bool // курсор — в нижней части; у объединённой — где он был до неё
 	drag    bool // линию между частями тянут
 	path    string
 	near    string // выбранный сосед на графе (neargraph.go)
 	outline sideState
 	props   sideState
+	sets    sideState  // fileset.go
 	field   *propField // открытое поле (propedit.go)
 	click   time.Time  // последний щелчок по свойству: второй сразу за ним — правка
 }
@@ -77,13 +82,18 @@ func (m model) panelOn() bool { return m.panelOwn() && !m.split && m.pair().file
 // panelNames — экраны части. В архиве графа нет: на его файлы никто не ссылается. У доски
 // нет оглавления.
 func (m model) panelNames(low bool) []string {
+	var names []string
 	switch {
 	case low && m.board() == "":
-		return []string{screenOutline, screenProps}
-	case low, m.archived():
-		return []string{screenProps}
+		names = append(names, screenOutline)
+	case !low && !m.archived():
+		names = append(names, screenGraph)
 	}
-	return []string{screenGraph, screenProps}
+	names = append(names, screenProps)
+	if len(setsOf(m.doc())) > 0 {
+		names = append(names, screenSets)
+	}
+	return names
 }
 
 // panelScreen — выбранный экран части; выбранного нет — первый.
@@ -98,7 +108,7 @@ func (m model) panelScreen(low bool) string {
 	return names[0]
 }
 
-// panelMerged — свойства и там и там.
+// panelMerged — и там и там одно: свойства или настройки.
 func (m model) panelMerged() bool { return m.panelScreen(false) == m.panelScreen(true) }
 
 // panelPlace — части панели высотой h.
@@ -171,6 +181,11 @@ func (m model) nextScreen(d int) (model, tea.Cmd) {
 
 // syncPanel — открыт другой файл: списки — сначала; курсоры — на своих строках и видны.
 func (m model) syncPanel() {
+	m.syncWin()
+	if m.panel.win {
+		m.syncProps(m.winPlace().h)
+		return
+	}
 	if !m.panelOn() {
 		return
 	}
@@ -182,6 +197,9 @@ func (m model) syncPanel() {
 	}
 	if _, h, ok := m.screenPlace(screenOutline); ok {
 		m.syncOutline(h)
+	}
+	if _, h, ok := m.screenPlace(screenSets); ok {
+		m.syncSets(h)
 	}
 	if _, h, ok := m.screenPlace(screenProps); ok {
 		m.syncProps(h)
@@ -212,6 +230,9 @@ func (m model) panelKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 		if name == screenOutline {
 			return m.outlineKey(k, h)
 		}
+		if name == screenSets {
+			return m.setsKey(msg, k, h)
+		}
 		if name == screenProps {
 			return m.propsKey(k, h)
 		}
@@ -225,6 +246,8 @@ func (m model) panelHints() (h []theme.KeyHint, own bool) {
 		h = append(h, nearHints()...)
 	} else if name == screenOutline && len(m.outlineRows()) > 0 {
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "enter", Do: "go to"})
+	} else if name == screenSets {
+		h = append(h, m.setsHints()...)
 	} else if name == screenProps {
 		if h, own = m.propsHints(); own {
 			return h, true
@@ -271,6 +294,9 @@ func (m model) panelClick(ms tea.Mouse) (model, tea.Cmd) {
 	if name == screenProps {
 		return m.propClick(ms, i)
 	}
+	if name == screenSets {
+		return m.setsClick(i)
+	}
 	if name == screenGraph {
 		return m.nearOpen(m.nearUnder(ms.X, i), ms.Mod.Contains(tea.ModCtrl))
 	}
@@ -316,6 +342,9 @@ func (p *notePanel) list(name string) *sideState {
 	if name == screenProps {
 		return &p.props
 	}
+	if name == screenSets {
+		return &p.sets
+	}
 	return nil
 }
 
@@ -327,17 +356,25 @@ func (m model) listRows(name string) []sideRow {
 	if name == screenProps {
 		return m.propRows()
 	}
+	if name == screenSets {
+		return m.setRows()
+	}
 	return nil
 }
 
 // panelWheel — колесо листает список под мышью; курсор остаётся в видимом.
 func (m model) panelWheel(ms tea.Mouse) {
 	name, _ := m.panelRowAt(ms.X, ms.Y)
+	_, h, _ := m.screenPlace(name)
+	m.listWheel(ms, name, h)
+}
+
+// listWheel — то же у списка name высотой h.
+func (m model) listWheel(ms tea.Mouse, name string, h int) {
 	s := m.panel.list(name)
 	if s == nil || s.ask || ms.Button != tea.MouseWheelUp && ms.Button != tea.MouseWheelDown {
 		return
 	}
-	_, h, _ := m.screenPlace(name)
 	rows := m.listRows(name)
 	s.top = max(min(s.top+3-6*btoi(ms.Button == tea.MouseWheelUp), len(rows)-h), 0)
 	s.moveTo(rows, max(min(s.index(rows), s.top+h-1), s.top))
@@ -400,8 +437,8 @@ func (m model) panelRows(st theme.Styles, l layout) []string {
 			out = append(out, fitRows(m.screenRows(st, m.panelScreen(k == 1), l.sideW, p.h[k]), l.sideW, p.h[k])...)
 		}
 	}
-	if m.panel.field != nil {
-		return m.propOverlay(st, out)
+	if m.panel.field != nil && !m.panel.win {
+		return m.propOverlay(st, out, 0, l.sideW)
 	}
 	return out
 }
@@ -413,6 +450,8 @@ func (m model) screenRows(st theme.Styles, name string, w, h int) []string {
 		return m.nearRows(st, w, h)
 	case screenOutline:
 		return m.outlineView(st, w, h)
+	case screenSets:
+		return m.setsView(st, w, h)
 	}
-	return m.propsView(st, w, h)
+	return m.propsView(st, w, h, false)
 }

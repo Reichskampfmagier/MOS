@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -350,5 +351,75 @@ func TestSetsBoard(t *testing.T) {
 	h.m.set.Write = false
 	if h.key("ctrl+s"); h.m.bset != nil {
 		t.Fatal("меню в read")
+	}
+}
+
+// Экран settings: есть у журнала и доски в обеих частях, у заметки его нет; клавиши и
+// щелчок — как в меню.
+func TestSetsScreen(t *testing.T) {
+	if m := paneled(190, 40); len(m.panelNames(false)) != 2 || len(m.panelNames(true)) != 2 {
+		t.Fatal("настройки у заметки")
+	}
+	h := hand(t, twoCards)
+	h.m.width, h.m.set.HideBoard, h.m.focus = 200, false, focusSide
+	h.m.set.Upper, h.m.set.Lower = screenProps, screenSets
+	h.m.panel.low = true
+	h.send(nil)
+	h.key("up", "up") // выше первой строки — только название раздела
+	if on, _ := h.m.setMark(setsOf("Рыба.board")[0]); !on || h.m.panel.sets.at != 1 {
+		t.Fatalf("курсор %+v", h.m.panel.sets)
+	}
+	h.key("down", "enter", "shift+b")
+	if s, all := h.m.setOf("Рыба.board", setShape); s != "straight" || all != "curve" {
+		t.Fatal(s, all)
+	}
+	if s, all := h.m.setOf("Рыба.board", setEnds); s != "both" || all != "both" {
+		t.Fatal(s, all)
+	}
+	l := h.m.layout()
+	for y, r := range strings.Split(ansi.Strip(h.m.render()), "\n") {
+		if side := ansi.Cut(r, l.sideX, l.sideX+l.sideW); strings.Contains(side, "m ○ center") {
+			h.send(tea.MouseClickMsg{X: l.sideX + 6, Y: y, Button: tea.MouseLeft})
+			break
+		}
+	}
+	if s, _ := h.m.setOf("Рыба.board", setText); s != "center" {
+		t.Fatal("щелчок:", s)
+	}
+	h.m.set.Upper = screenSets
+	if !h.m.panelMerged() {
+		t.Fatal("не объединились")
+	}
+	h.m.set.Write = false
+	h.key("shift+c")
+	if s, _ := h.m.setOf("Рыба.board", setShape); s != "straight" || len(h.m.setsHints()) != 1 {
+		t.Fatal("сменилось в read:", s)
+	}
+	h.m.height = 9 // низко: листается
+	h.key("end")
+	if s := h.m.panel.sets; s.top == 0 {
+		t.Fatalf("%+v", s)
+	}
+	h.key("home")
+	if s := h.m.panel.sets; s.top != 0 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Журнал: из панели пишется в файл, отмена — общая с текстом.
+func TestSetsScreenBericht(t *testing.T) {
+	text := berichtText("10:42 один")
+	lv := menuBericht(t, text, 190, 40)
+	lv.m.set.HideBericht, lv.m.set.Lower = false, screenSets
+	lv.m.focus, lv.m.panel.low = focusSide, true
+	lv.press("g")
+	lv.settle()
+	if got := lv.buf(); got != "---\nseparator: gap\n---\n"+text || lv.m.focus != focusSide {
+		t.Fatalf("%q", got)
+	}
+	lv.press("ctrl+z")
+	lv.settle()
+	if s, _ := lv.m.setOf("ж.brht", propSep); lv.buf() != text || s != sepLine {
+		t.Fatalf("%q, %s", lv.buf(), s)
 	}
 }
