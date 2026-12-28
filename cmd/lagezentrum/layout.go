@@ -33,7 +33,7 @@ const (
 	MinH = 8
 
 	// Боковое меню таблицы (side.go).
-	SideWDef = 50
+	SideWDef = 47
 	SideWMin = 18
 	// Таблице рядом с меню осталось бы меньше — меню ложится поверх неё.
 	SideTableMin = 40

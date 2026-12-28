@@ -41,7 +41,7 @@ func TestPanelHalves(t *testing.T) {
 		t.Fatalf("место: %+v", l)
 	}
 	p := m.panelPlace(l.h)
-	if p.one || p.h[0] != 17 || p.h[1] != 9 { // квадрату нужно 25 строк, но низу — треть
+	if p.one || p.h[0] != 17 || p.h[1] != 9 { // квадрату нужно 24 строки, но низу — треть
 		t.Fatalf("части: %+v", p)
 	}
 	look := panelLook(m)
@@ -175,7 +175,7 @@ func TestPanelArchive(t *testing.T) {
 // линию не двигали.
 func TestPanelSquare(t *testing.T) {
 	m := paneled(190, 60)
-	for _, c := range []struct{ side, cw, ch, h int }{{0, 0, 0, 25}, {0, 10, 20, 25}, {0, 9, 21, 21}, {60, 10, 20, 30}, {200, 10, 20, 37}} {
+	for _, c := range []struct{ side, cw, ch, h int }{{0, 0, 0, 24}, {0, 10, 20, 24}, {0, 9, 21, 20}, {60, 10, 20, 30}, {200, 10, 20, 37}} {
 		m.set.SideW, m.cw, m.ch = c.side, c.cw, c.ch
 		if p := m.panelPlace(m.layout().h); p.h[0] != c.h {
 			t.Errorf("%+v: %+v", c, p)
