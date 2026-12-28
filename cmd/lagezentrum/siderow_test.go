@@ -329,6 +329,7 @@ func TestCardNvim(t *testing.T) {
 	lv.pump("таблица", func(m model) bool { t := m.shownTable(); return t != nil && t.ready && t.pending == 0 && !m.load.busy })
 	lv.m.shownTable().side.row = true
 	on(t, lv.m, "Дюна", "автор")
+	lv.update(nil) // курсор сдвинут мимо клавиш: файл строки читается со следующим сообщением
 	lv.pump("файл строки", func(m model) bool {
 		return m.shownTable().card.read != nil && len(m.backs.in["Книги/Дюна.md"]) == 1
 	})

@@ -77,7 +77,10 @@ func TestInsert(t *testing.T) {
 func TestInsertNowhere(t *testing.T) {
 	insertClock(t)
 	lv := newLive(t, "один\nдва\n", 100, 24)
-	lv.pump("текст", func(m model) bool { return m.scr != nil && m.scr.mode == "normal" && m.pos[0] > 0 })
+	lv.pump("текст", func(m model) bool {
+		return m.scr != nil && m.scr.mode == "normal" && m.pos[0] > 0 && screenHas("два")(m)
+	})
+	lv.settle()
 	lv.press("down ctrl+p")
 	lv.pump("курсор ниже", func(m model) bool { return m.pos[0] == 2 })
 	if lv.m.insert != nil {
