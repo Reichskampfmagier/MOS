@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +34,7 @@ func parsed(t *testing.T, js string) []swayOutput {
 
 func TestFromSway(t *testing.T) {
 	s := fromSway(parsed(t, someOutputs))
-	if len(s.Mons) != 2 || s.Mons[0].Name != "DELL U2720Q" || !s.Mons[1].Builtin || s.Mons[1].Name != "Built-in display" {
+	if len(s.Mons) != 2 || s.Mons[0].Name != "DELL U2720Q" || !s.Mons[1].Builtin || s.Mons[1].Name != "Built-in monitor" {
 		t.Fatalf("%+v", s.Mons)
 	}
 	if m := s.Mons[0].Modes; len(m) != 2 || !slices.Equal(m[0].Rates, []int{60000, 59940}) {
@@ -58,7 +59,7 @@ func TestNoNegative(t *testing.T) {
 	bad := live.clone()
 	bad.Conf[0].Pos.Y = -300
 	for _, set := range []monitorSet{s, live, bad} {
-		if c := strings.Join(set.outputCmds(), "\n"); strings.Contains(c, "position -") || strings.Contains(c, " -") {
+		if c := strings.Join(set.outputCmds(), "\n"); !strings.Contains(c, "position 2560 0") && set.Conf[0].Pos.Y == 0 || strings.Contains(c, "position -") || strings.Contains(c, " -") {
 			t.Errorf("negative: %s", c)
 		}
 	}
@@ -228,6 +229,63 @@ func TestParsers(t *testing.T) {
 	}
 }
 
+// Монитор выключили — у остальных столы прежние, включили — свои обратно.
+func TestBlocksStay(t *testing.T) {
+	d, s := desks{true, 5}, pick(0, 1, 2)
+	s.deal(d)
+	st, _ := parseStore(nil)
+	st.put(s)
+	off := s.clone()
+	off.Conf[0].On = false
+	off.refit(s.places())
+	if got := off.share(d); got[1] != 1 || got[2] != 2 || len(got) != 2 {
+		t.Fatalf("off: %v", got)
+	}
+	off.Conf[0].On = true
+	off.refit(off.places())
+	if got := off.share(d); got[0] != 0 {
+		t.Fatalf("on again: %v", got)
+	}
+	if two, _ := st.want(pick(1, 2)); two.share(d)[0] != 1 || two.share(d)[1] != 2 {
+		t.Fatalf("unplugged: %v", two.share(d))
+	}
+}
+
+// Enter не подтверждает то, чего sway ещё не принял.
+func TestKeepWaits(t *testing.T) {
+	m := newLiveModel(mockSets()[0], desks{Size: 5}, newBackend(nil))
+	m.be.jobs = make(chan func(), 64) // никто не выполняет
+	was := m.cur().Conf[0]
+	press(&m, "enter", "down", "enter")
+	m.keep.since = time.Now().Add(-5 * time.Second)
+	press(&m, "enter")
+	if m.keep == nil {
+		t.Fatal("kept before sway answered")
+	}
+	next, _ := m.Update(doneMsg{errors.New("other")})
+	if m = next.(model); m.keep == nil {
+		t.Fatal("another error cancelled the question")
+	}
+	next, _ = m.Update(triedMsg{errors.New("refused")})
+	if m = next.(model); m.keep != nil || m.cur().Conf[0] != was || !m.isErr {
+		t.Fatal("a refused mode stays")
+	}
+}
+
+func TestRawBright(t *testing.T) {
+	for _, top := range []int{7, 15, 100, 24000} {
+		for now := 2; now < min(top, 200); now++ {
+			p := (now*100 + top/2) / top
+			if up := rawBright(min(p+BrightStep, 100), now, top); up <= now && p < 100 {
+				t.Errorf("top %d: %d stuck going up", top, now)
+			}
+			if down := rawBright(max(p-BrightStep, 0), now, top); down >= now && p > 0 {
+				t.Errorf("top %d: %d stuck going down", top, now)
+			}
+		}
+	}
+}
+
 // Настоящий sway без экрана, с двумя виртуальными мониторами:
 // MOS_SWAY_TEST=1 go test -run RealSway ./cmd/monitortool
 func TestRealSway(t *testing.T) {
@@ -300,12 +358,12 @@ func TestRealSway(t *testing.T) {
 		t.Fatal("nothing to move")
 	}
 	s.setPlaces(mv.step(right).now)
-	must(try(live, s, desks{Size: 5}))
+	must(try(live, s))
 	if got := set(); !s.sameAs(got) {
 		t.Fatalf("sway has %+v\nwant %+v", got.Conf, s.Conf)
 	}
 	// На «keep?» не ответили: возвращается сохранённое.
-	must(restore(false, false))
+	must(revert())
 	if got := set(); !live.sameAs(got) {
 		t.Fatalf("not back: %+v", got.Conf)
 	}
@@ -345,6 +403,16 @@ func TestRealSway(t *testing.T) {
 	must(rescue())
 	if got := set(); got.on() != 2 || got.Conf[0].Scale != 1 {
 		t.Fatalf("rescue: %+v", got.Conf)
+	}
+	res := set() // после аварийной клавиши трогают и мониторы, и столы, но не оставляют
+	big := res.clone()
+	big.Conf[0].Scale = 2
+	big.refit(res.places())
+	must(try(res, big))
+	must(undo(res))
+	must(saveDesks(res, desks{true, 10}))
+	if got := set(); got.Conf[0].Scale != 1 {
+		t.Fatalf("workspaces changed the monitors: %+v", got.Conf)
 	}
 	if st, _ := loadStore(); st.Sets[s.key()].Monitors[s.Mons[0].ID].Scale != 1.5 {
 		t.Fatal("rescue changed the saved set")

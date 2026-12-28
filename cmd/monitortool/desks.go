@@ -65,8 +65,9 @@ func keysText(size, b int) string {
 	return out
 }
 
-// share — какой блок у каждого включённого монитора: выбранный раньше, а
-// у остальных — первый свободный, слева направо по схеме.
+// share — какой блок у каждого включённого монитора: свой прежний, а у
+// остальных — первый свободный, слева направо по схеме. Блок выключенного
+// монитора достаётся другому, только если больше нет.
 func (s monitorSet) share(d desks) map[int]int {
 	size := d.sizeFor(s.on())
 	out, taken := map[int]int{}, map[int]bool{}
@@ -76,18 +77,40 @@ func (s monitorSet) share(d desks) map[int]int {
 			out[i], taken[b] = b, true
 		}
 	}
+	off := map[int]bool{}
+	for i, m := range s.Mons {
+		if b, ok := s.Blocks[blockKey{m.ID, size}]; ok && !s.Conf[i].On {
+			off[b] = true
+		}
+	}
 	for _, i := range order {
 		if _, ok := out[i]; ok {
 			continue
 		}
+		free := -1
 		for b := range blocks(size) {
-			if !taken[b] {
-				out[i], taken[b] = b, true
-				break
+			if !taken[b] && (free < 0 || off[free] && !off[b]) {
+				free = b
 			}
 		}
+		out[i], taken[free] = free, true
 	}
 	return out
+}
+
+// deal запоминает розданные блоки: монитор выключат или отключат — у
+// остальных столы останутся прежними, а он потом получит свои обратно.
+func (s *monitorSet) deal(d desks) (changed bool) {
+	if !d.Fixed {
+		return false
+	}
+	next := maps.Clone(s.Blocks)
+	for i, b := range s.share(d) {
+		next[blockKey{s.Mons[i].ID, d.sizeFor(s.on())}] = b
+	}
+	changed = !maps.Equal(next, s.Blocks)
+	s.Blocks = next
+	return changed
 }
 
 // give отдаёт блок b монитору i; был занят — мониторы меняются блоками.

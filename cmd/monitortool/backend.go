@@ -25,6 +25,8 @@ type backend struct {
 type (
 	// doneMsg — команда выполнена.
 	doneMsg struct{ err error }
+	// triedMsg — опасное изменение применилось или нет.
+	triedMsg struct{ err error }
 	// liveMsg — что в sway сейчас.
 	liveMsg struct {
 		set monitorSet
@@ -59,6 +61,13 @@ func (b *backend) do(f func() error) tea.Cmd {
 	return func() tea.Msg { return doneMsg{<-res} }
 }
 
+// try — то же для опасного изменения: его ответ ждёт вопрос «keep?».
+func (b *backend) try(was, now monitorSet) tea.Cmd {
+	res := make(chan error, 1)
+	b.jobs <- func() { res <- try(was, now) }
+	return func() tea.Msg { return triedMsg{<-res} }
+}
+
 // read — прочитать sway, после всего, что уже в очереди.
 func (b *backend) read() tea.Cmd {
 	res := make(chan liveMsg, 1)
@@ -79,6 +88,16 @@ func (b *backend) wait() tea.Cmd {
 			return nil
 		}
 		return eventMsg{}
+	}
+}
+
+// forgetBright забывает мониторы, которых больше нет: подключат снова —
+// яркость прочитается заново.
+func (b *backend) forgetBright(mons []monitor) {
+	for id := range b.dims {
+		if !slices.ContainsFunc(mons, func(m monitor) bool { return m.ID == id }) {
+			delete(b.dims, id)
+		}
 	}
 }
 
@@ -159,7 +178,7 @@ func apply(s monitorSet) error {
 		}
 		live := fromSway(outs)
 		switch {
-		case live.key() != s.key():
+		case !live.sameMons(s):
 			return errors.New("monitors changed")
 		case s.tookBy(live):
 			return nil
@@ -181,10 +200,11 @@ func (s monitorSet) tookBy(live monitorSet) bool {
 	return true
 }
 
-// try — опасное изменение: прежнее запоминается, заводится таймер возврата,
-// и только потом sway получает новое. Не вышло — всё как было.
-func try(was, now monitorSet, d desks) error {
-	if err := save(was, d); err != nil {
+// try — опасное изменение: прежнее запоминается отдельно от сохранённого,
+// заводится таймер возврата, и только потом sway получает новое. Не вышло —
+// всё как было.
+func try(was, now monitorSet) error {
+	if err := updateStore(func(st *store) { st.Revert = &revertTo{was.key(), was.saved()} }); err != nil {
 		return err
 	}
 	if err := arm(); err != nil {
@@ -197,12 +217,13 @@ func try(was, now monitorSet, d desks) error {
 	return nil
 }
 
+// undo возвращает прежнее. Не встало — пусть попробует ещё и таймер.
 func undo(was monitorSet) error {
-	err := swaymsg(was.outputCmds()...)
-	if err == nil {
-		disarm() // не вернулось — пусть попробует таймер
+	if err := apply(was); err != nil {
+		return err
 	}
-	return err
+	disarm()
+	return nil
 }
 
 // put — неопасное изменение: сразу в sway и в сохранённое.

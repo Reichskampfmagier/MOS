@@ -3,7 +3,8 @@
 //	monitortool                — окно: блок прямо под командой в терминале;
 //	monitortool --watch        — служба mos-monitors: возвращает настройки,
 //	                             когда мониторы подключают и отключают;
-//	monitortool --restore      — вернуть сохранённое (таймер вопроса «keep?»);
+//	monitortool --restore      — вернуть сохранённое;
+//	monitortool --revert       — на «keep?» не ответили (таймер systemd);
 //	monitortool --lid on|off   — крышку закрыли или открыли (правило sway);
 //	monitortool --rescue       — win+alt+m: все мониторы в рекомендованном
 //	                             режиме, сохранённое остаётся;
@@ -28,7 +29,7 @@ import (
 	"mos/internal/theme"
 )
 
-const usage = "usage: monitortool [-md [N] | --watch | --restore | --lid on|off | --rescue | --brighter | --darker]"
+const usage = "usage: monitortool [-md [N] | --watch | --restore | --revert | --lid on|off | --rescue | --brighter | --darker]"
 
 func main() {
 	args := os.Args[1:]
@@ -39,6 +40,8 @@ func main() {
 		check(watch())
 	case "--restore":
 		check(restore(lidClosed(), false))
+	case "--revert":
+		check(revert())
 	case "--lid on", "--lid off":
 		check(restore(args[1] == "on", false))
 	case "--rescue":

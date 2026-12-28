@@ -37,7 +37,7 @@ func TestArgs(t *testing.T) {
 }
 
 func TestBestScale(t *testing.T) {
-	want := map[string]float64{"Dell U2720Q": 1.5, "LG 24MP88": 1, "ASUS VG27AQ": 1, "Built-in display": 2}
+	want := map[string]float64{"Dell U2720Q": 1.5, "LG 24MP88": 1, "ASUS VG27AQ": 1, "Built-in monitor": 2}
 	for _, s := range mockSets() {
 		for _, mon := range s.Mons {
 			if got := mon.bestScale(); got != want[mon.Name] {
@@ -59,7 +59,7 @@ func TestAlwaysJoined(t *testing.T) {
 			for n := range 400 {
 				k := keys[r.IntN(len(keys))]
 				if m.keep != nil {
-					m.keep.since = time.Now().Add(-2 * KeepGuard)
+					m.keep.ready = time.Now().Add(-2 * KeepGuard)
 				}
 				press(&m, k)
 				if m.quit {
@@ -128,7 +128,7 @@ func TestKeep(t *testing.T) {
 	if m.keep == nil {
 		t.Fatal("a double enter confirmed")
 	}
-	m.keep.since = time.Now().Add(-2 * KeepGuard)
+	m.keep.ready = time.Now().Add(-2 * KeepGuard)
 	m.key("enter", true)
 	if m.keep == nil {
 		t.Fatal("a held enter confirmed")
@@ -143,7 +143,7 @@ func TestKeep(t *testing.T) {
 		t.Fatal("silence did not bring the old mode back")
 	}
 	press(&m, "enter", "down", "enter")
-	m.keep.since = time.Now().Add(-2 * KeepGuard)
+	m.keep.ready = time.Now().Add(-2 * KeepGuard)
 	press(&m, "enter")
 	if m.keep != nil || m.cur().Conf[0].W != 2560 {
 		t.Fatal("enter did not keep")

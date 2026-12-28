@@ -29,6 +29,13 @@ type store struct {
 	Last     string              `json:"last"`     // какой набор был последним
 	Fixed    bool                `json:"fixed"`    // столы закреплены за мониторами
 	Block    int                 `json:"block"`
+	Revert   *revertTo           `json:"revert,omitempty"` // куда вернуться, если на «keep?» не ответят
+}
+
+// revertTo — как стоял набор до опасного изменения.
+type revertTo struct {
+	Key string   `json:"key"`
+	Set savedSet `json:"set"`
 }
 
 type savedSet struct {
@@ -116,12 +123,30 @@ func (s monitorSet) key() string {
 
 // put запоминает набор и последние настройки его мониторов.
 func (st *store) put(s monitorSet) {
-	saved := savedSet{Monitors: map[string]config{}}
 	for i, m := range s.Mons {
-		saved.Monitors[m.ID] = s.Conf[i]
 		if s.Conf[i].On {
 			st.Monitors[m.ID] = s.Conf[i]
 		}
+	}
+	st.Sets[s.key()], st.Last = s.saved(), s.key()
+}
+
+// putBlocks запоминает только раздачу столов: мониторы могут стоять не так,
+// как сохранено (после win+alt+m).
+func (st *store) putBlocks(s monitorSet) {
+	old, known := st.Sets[s.key()]
+	if !known {
+		st.put(s)
+		return
+	}
+	old.Blocks = s.saved().Blocks
+	st.Sets[s.key()] = old
+}
+
+func (s monitorSet) saved() savedSet {
+	saved := savedSet{Monitors: map[string]config{}}
+	for i, m := range s.Mons {
+		saved.Monitors[m.ID] = s.Conf[i]
 	}
 	for k, b := range s.Blocks {
 		saved.Blocks = append(saved.Blocks, savedBlock{k.ID, k.Size, b})
@@ -132,7 +157,7 @@ func (st *store) put(s monitorSet) {
 		}
 		return strings.Compare(a.Monitor, b.Monitor)
 	})
-	st.Sets[s.key()], st.Last = saved, s.key()
+	return saved
 }
 
 // fit — сохранённые настройки, пригодные для этого монитора: режима, которого
@@ -165,11 +190,6 @@ func (st store) want(live monitorSet) (s monitorSet, added bool) {
 	saved, known := st.Sets[live.key()]
 	switch {
 	case known:
-		for _, b := range saved.Blocks {
-			if slices.Contains(blockSizes, b.Size) && b.Block >= 0 && b.Block < blocks(b.Size) {
-				s.Blocks[blockKey{b.Monitor, b.Size}] = b.Block
-			}
-		}
 	case len(st.Sets) == 0:
 		// Первый запуск: всё остаётся, как настроено в sway.
 		saved.Monitors = map[string]config{}
@@ -178,6 +198,12 @@ func (st store) want(live monitorSet) (s monitorSet, added bool) {
 		}
 	default:
 		saved = st.Sets[st.Last] // кто остался — остаётся на месте
+	}
+	for _, b := range saved.Blocks {
+		here := slices.ContainsFunc(s.Mons, func(m monitor) bool { return m.ID == b.Monitor })
+		if here && slices.Contains(blockSizes, b.Size) && b.Block >= 0 && b.Block < blocks(b.Size) {
+			s.Blocks[blockKey{b.Monitor, b.Size}] = b.Block
+		}
 	}
 	for i, m := range s.Mons {
 		c, ok := saved.Monitors[m.ID]

@@ -21,7 +21,7 @@ type monitor struct {
 	Name    string
 	Output  string // разъём: DP-1
 	WidthMM int    // ширина экрана, для масштаба по плотности
-	Builtin bool   // экран ноутбука
+	Builtin bool   // встроен в ноутбук
 	Modes   []mode // первое разрешение и первая его частота — рекомендованные
 	Fixed   bool   // режим один, менять его нельзя (виртуальный монитор)
 
@@ -179,6 +179,9 @@ func rotText(deg int) string {
 }
 
 func (c config) rotText() string {
+	if c.Flip && c.Rot == 0 {
+		return "flipped"
+	}
 	if c.Flip {
 		return "flip " + rotText(c.Rot)
 	}
@@ -197,7 +200,7 @@ func newSet(name string, mons ...monitor) monitorSet {
 
 // mockSets — выдуманные наборы макета (-md).
 func mockSets() []monitorSet {
-	laptop := monitor{ID: "BOE 0x0A9D", Name: "Built-in display", Output: "eDP-1", WidthMM: 302, HasBright: true, HasVRR: true, Modes: []mode{
+	laptop := monitor{ID: "BOE 0x0A9D", Name: "Built-in monitor", Output: "eDP-1", WidthMM: 302, HasBright: true, HasVRR: true, Modes: []mode{
 		{2880, 1800, []int{120000, 60000}},
 		{1920, 1200, []int{120000, 60000}},
 		{1440, 900, []int{60000}},

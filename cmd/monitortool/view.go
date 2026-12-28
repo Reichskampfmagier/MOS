@@ -17,7 +17,7 @@ import (
 // Окно — строчное, без рамки, как layouttool и mnt: сверху схема, под
 // линией — таблица мониторов или меню рабочих столов.
 const (
-	BlockW  = 80 // ширина окна, если терминал шире
+	WindowW = 80 // ширина окна, если терминал шире
 	NarrowW = 68 // уже — настройки столбиком под монитором
 	SchemaW = 64 // самая широкая схема
 	SchemaH = 8  // и самая высокая
@@ -31,14 +31,14 @@ var columns = [nCols]struct {
 	w    int
 }{{"resolution", 12}, {"refresh", 11}, {"scale", 7}, {"rotation", 10}, {"bright", 8}}
 
-func (m model) blockW() int {
+func (m model) windowW() int {
 	if m.width > 0 {
-		return min(m.width, BlockW)
+		return min(m.width, WindowW)
 	}
-	return BlockW
+	return WindowW
 }
 
-func (m model) narrow() bool { return m.blockW() < NarrowW }
+func (m model) narrow() bool { return m.windowW() < NarrowW }
 
 // schemaH — высота схемы: в низком терминале ниже, в совсем низком её нет.
 func (m model) schemaH() int {
@@ -70,7 +70,7 @@ func pad(s string, n int) string {
 
 func (m model) render() string {
 	m.st = m.st.Pulse(m.now)
-	st, w, s := m.st, m.blockW(), m.cur()
+	st, w, s := m.st, m.windowW(), m.cur()
 	var out []string
 	add := func(l string) { out = append(out, ansi.Truncate(l, w, "…")) }
 	indent := strings.Repeat(" ", labelIn)
@@ -81,7 +81,7 @@ func (m model) render() string {
 		if m.move != nil {
 			p = m.move.now
 		}
-		if m.desks {
+		if m.deskMenu {
 			sel = -1
 			if m.drow >= deskMons {
 				sel = p.order()[m.drow-deskMons]
@@ -98,7 +98,7 @@ func (m model) render() string {
 	// Линия с подписью; справа — какой набор макета показан.
 	title := "monitors"
 	switch {
-	case m.desks:
+	case m.deskMenu:
 		title = "workspaces"
 	case m.move != nil:
 		title = "move " + s.Mons[m.row].Name
@@ -123,7 +123,7 @@ func (m model) render() string {
 		for _, r := range st.HintGrid(hints, w-labelIn) {
 			body = append(body, indent+r)
 		}
-	case m.desks:
+	case m.deskMenu:
 		body, at = m.deskLines(w)
 	default:
 		body, at = m.tableLines(w)
@@ -227,9 +227,9 @@ func (m *model) monRow(i int, mon monitor, nameW, w int, cur bool) string {
 	r := lead + glyph + text.Render(fmt.Sprintf(" %d ", i+1)+pad(mon.Name, nameW))
 	if c.On {
 		for col, v := range m.cells(i) {
-			cell := pad(v, columns[col].w)
+			cell, v := pad(v, columns[col].w), ansi.Truncate(v, columns[col].w-1, "…")
 			if cur && col == m.col && m.adv < 0 && m.move == nil && m.keep == nil {
-				r += st.List.Cursor.Render(v) + bg.Render(cell[len(v):])
+				r += st.List.Cursor.Render(v) + bg.Render(strings.Repeat(" ", columns[col].w-lipgloss.Width(v)))
 			} else {
 				r += dim.Render(cell)
 			}
@@ -408,9 +408,9 @@ func (m *model) hints() []theme.KeyHint {
 		return h("↑↓", "select", "enter", "choose", "esc", "cancel")
 	case m.move != nil:
 		return h("←↑↓→", "side", "shift+←↑↓→", "align", "enter", "apply", "esc", "cancel")
-	case m.desks && m.drow >= deskMons:
+	case m.deskMenu && m.drow >= deskMons:
 		return h("↑↓", "select", "enter", "block", "esc", "back", "q", "quit")
-	case m.desks:
+	case m.deskMenu:
 		return h("←→", "change", "↑↓", "select", "esc", "back", "q", "quit")
 	case m.adv >= 0:
 		return h("↑↓", "select", "←→", "off/on", "esc", "back")

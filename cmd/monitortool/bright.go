@@ -90,13 +90,29 @@ func (d panelDimmer) set(percent int) error {
 	if err != nil {
 		return err
 	}
+	now, err := d.num("brightness")
+	if err != nil {
+		return err
+	}
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	return conn.Object("org.freedesktop.login1", "/org/freedesktop/login1/session/auto").
-		Call("org.freedesktop.login1.Session.SetBrightness", 0, "backlight", filepath.Base(d.dir), uint32(max(percent*top/100, 1))).Err
+		Call("org.freedesktop.login1.Session.SetBrightness", 0, "backlight", filepath.Base(d.dir), uint32(rawBright(percent, now, top))).Err
+}
+
+// rawBright — сколько поставить подсветке. У грубой (15 ступеней) шаг в 5 %
+// меньше ступени: тогда — на одну ступень в нужную сторону.
+func rawBright(percent, now, top int) int {
+	v := (percent*top + 50) / 100
+	if was := (now*100 + top/2) / top; v == now && percent > was {
+		v++
+	} else if v == now && percent < was {
+		v--
+	}
+	return min(max(v, 1), top)
 }
 
 // i2cBus — номер шины i2c у разъёма: по ней идёт DDC/CI.
@@ -154,7 +170,7 @@ func (d *ddcDimmer) set(percent int) error {
 			return err
 		}
 	}
-	if _, err := ddcutil("--bus", d.bus, "--noverify", "setvcp", "10", strconv.Itoa(percent*d.top/100)); err != nil {
+	if _, err := ddcutil("--bus", d.bus, "--noverify", "setvcp", "10", strconv.Itoa((percent*d.top+50)/100)); err != nil {
 		return errors.New("the monitor did not take the brightness")
 	}
 	return nil

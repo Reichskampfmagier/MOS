@@ -118,7 +118,7 @@ func watchOutputs() (<-chan struct{}, func(), error) {
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
 	}
-	ch := make(chan struct{}, 1)
+	ch, ready := make(chan struct{}, 1), make(chan struct{})
 	go func() {
 		defer close(ch)
 		dec := json.NewDecoder(out)
@@ -131,6 +131,7 @@ func watchOutputs() (<-chan struct{}, func(), error) {
 				return
 			}
 			if ev.Change == "" { // первый ответ — {"success": true}
+				close(ready)
 				continue
 			}
 			select {
@@ -139,6 +140,10 @@ func watchOutputs() (<-chan struct{}, func(), error) {
 			}
 		}
 	}()
+	select {
+	case <-ready: // с этого мига ни одно событие не пропадёт
+	case <-time.After(2 * time.Second):
+	}
 	return ch, func() { cmd.Process.Kill() }, nil
 }
 
@@ -234,7 +239,7 @@ func monitorName(o swayOutput, builtin bool) string {
 	model := strings.TrimSpace(theme.Safe(o.Model))
 	switch {
 	case builtin:
-		return "Built-in display"
+		return "Built-in monitor"
 	case model == "" || model == "Unknown":
 		return o.Name
 	case strings.HasPrefix(model, "0x"): // вместо модели — её номер
@@ -332,6 +337,8 @@ func outputCmd(mon monitor, c config) string {
 // outputCmds — команды для всего набора: сначала включённые, чтобы sway ни
 // на миг не остался без мониторов.
 func (s monitorSet) outputCmds() []string {
+	s = s.clone()
+	s.setPlaces(s.places()) // левый верхний угол — в нуле
 	var on, off []string
 	for i, mon := range s.Mons {
 		if c := s.Conf[i]; c.On {
@@ -341,6 +348,12 @@ func (s monitorSet) outputCmds() []string {
 		}
 	}
 	return append(on, off...)
+}
+
+// sameMons — те же мониторы в тех же разъёмах: наборы можно сравнивать по
+// порядку.
+func (s monitorSet) sameMons(o monitorSet) bool {
+	return slices.EqualFunc(s.Mons, o.Mons, func(a, b monitor) bool { return a.ID == b.ID && a.Output == b.Output })
 }
 
 // sameAs — стоит ли уже в sway то, что нужно. 10 бит sway не сообщает.
@@ -358,7 +371,7 @@ func (s monitorSet) sameAs(live monitorSet) bool {
 	return true
 }
 
-// deskLinesConf — строки настроек sway: какой стол чей. У общих — ничего.
+// deskConf — строки настроек sway: какой стол чей. У общих — ничего.
 func (s monitorSet) deskConf(d desks) []string {
 	if !d.Fixed {
 		return nil

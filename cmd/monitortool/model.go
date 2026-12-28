@@ -59,6 +59,7 @@ type keep struct {
 	row   int      // у какого монитора
 	was   []config // что вернуть
 	since time.Time
+	ready time.Time // когда sway принял изменение; до этого Enter не в счёт
 }
 
 type model struct {
@@ -72,7 +73,7 @@ type model struct {
 	keep     *keep
 	move     *moving
 	adv      int  // выбранная строка advanced; -1 — закрыт
-	desks    bool // меню рабочих столов вместо таблицы
+	deskMenu bool // меню рабочих столов вместо таблицы
 	drow     int  // строка в нём
 
 	status string
@@ -131,7 +132,7 @@ func (m *model) commit() tea.Cmd {
 // commitDesks — изменились только столы.
 func (m *model) commitDesks() tea.Cmd {
 	s, ws := m.cur().clone(), m.ws
-	return m.run(func() error { return save(s, ws) })
+	return m.run(func() error { return saveDesks(s, ws) })
 }
 
 // live — sway сообщил, что у него сейчас. Другие мониторы — всё начинается
@@ -153,8 +154,10 @@ func (m *model) live(msg liveMsg) tea.Cmd {
 		m.sets[0] = next
 		m.row, m.col, m.drow, m.menu, m.move, m.keep, m.adv = 0, 0, 0, nil, nil, nil, -1
 		m.ws, m.status, m.isErr = msg.ws, "monitors changed", false
-		disarm := m.run(func() error { disarm(); return nil })
-		return tea.Batch(disarm, m.be.readBright(next.Mons))
+		// Таймер возврата, если он заведён, остаётся: монитор мог отключиться
+		// как раз от нового режима.
+		m.be.forgetBright(next.Mons)
+		return m.be.readBright(next.Mons)
 	}
 	if m.pending == 0 && m.keep == nil && m.menu == nil && m.move == nil {
 		m.sets[0], m.ws = next, msg.ws
@@ -197,10 +200,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.pending--
 		if msg.err != nil {
+			m.fail(msg.err.Error())
+		}
+		cmd := m.be.read()
+		return m, cmd
+	case triedMsg:
+		m.pending--
+		switch {
+		case msg.err != nil:
 			if m.keep != nil { // не применилось — и спрашивать не о чем
 				m.cur().Conf, m.keep = m.keep.was, nil
 			}
 			m.fail(msg.err.Error())
+		case m.keep != nil:
+			m.keep.ready = time.Now()
 		}
 		cmd := m.be.read()
 		return m, cmd
@@ -253,7 +266,7 @@ func (m *model) key(k string, repeat bool) tea.Cmd {
 		return m.menuKey(k)
 	case m.move != nil:
 		return m.moveKey(k)
-	case m.desks:
+	case m.deskMenu:
 		return m.deskKey(k)
 	case m.adv >= 0:
 		return m.advKey(k)
@@ -312,7 +325,7 @@ func (m *model) tableKey(k string) tea.Cmd {
 		}
 		m.adv = 0
 	case "d":
-		m.desks, m.drow = true, 0
+		m.deskMenu, m.drow = true, 0
 	}
 	return nil
 }
@@ -379,8 +392,14 @@ func (m *model) risky(change func(*config)) tea.Cmd {
 	s.refit(at)
 	m.now = time.Now()
 	m.keep = &keep{row: m.row, was: was, since: m.now}
-	after, ws := s.clone(), m.ws
-	cmd := m.run(func() error { return try(before, after, ws) })
+	after := s.clone()
+	var cmd tea.Cmd
+	if m.be == nil {
+		m.keep.ready = m.now
+	} else {
+		m.pending++
+		cmd = m.be.try(before, after)
+	}
 	if m.ticking {
 		return cmd
 	}
@@ -398,7 +417,7 @@ func (m *model) revert() tea.Cmd {
 func (m *model) keepKey(k string, repeat bool) tea.Cmd {
 	switch k {
 	case "enter":
-		if !repeat && time.Since(m.keep.since) >= KeepGuard {
+		if !repeat && !m.keep.ready.IsZero() && time.Since(m.keep.ready) >= KeepGuard {
 			m.keep = nil
 			s, ws := m.cur().clone(), m.ws
 			return m.run(func() error { disarm(); return save(s, ws) })
@@ -608,7 +627,7 @@ func (m *model) deskRows() int {
 func (m *model) deskKey(k string) tea.Cmd {
 	switch k {
 	case "esc", "d":
-		m.desks = false
+		m.deskMenu = false
 	case "q":
 		return m.exit()
 	case "up":

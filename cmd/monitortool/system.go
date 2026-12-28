@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -74,24 +75,39 @@ func restore(closed, tell bool) error {
 	if err != nil {
 		return err
 	}
-	if _, known := st.Sets[live.key()]; !known || st.Last != live.key() {
+	dealt := saved.deal(st.desks())
+	if _, known := st.Sets[live.key()]; !known || dealt || st.Last != live.key() {
 		if err := updateStore(func(st *store) { st.put(saved) }); err != nil {
 			return err
 		}
 	}
 	s := saved.withLid(closed)
+	var failed error
 	if !s.sameAs(live) {
-		if err := swaymsg(s.outputCmds()...); err != nil {
-			return err
-		}
+		failed = apply(s) // столы раздаются всё равно
 	}
-	if err := settle(s, st.desks()); err != nil {
-		return err
+	if err := settle(s, st.desks()); err != nil || failed != nil {
+		return cmp.Or(failed, err)
 	}
 	if tell && added && len(st.Sets) > 0 {
 		notify.Info("monitortool", "New monitor", "Placed on the right. Change it: monitortool")
 	}
 	return nil
+}
+
+// revert — на «keep?» не ответили, и окна уже нет: вернуть то, что было до
+// вопроса. Подключены другие мониторы — вернуть сохранённое для них.
+func revert() error {
+	live, _, st, _, err := current()
+	if err != nil {
+		return err
+	}
+	if st.Revert == nil || st.Revert.Key != live.key() {
+		return restore(lidClosed(), false)
+	}
+	st.Sets = map[string]savedSet{live.key(): st.Revert.Set}
+	was, _ := st.want(live)
+	return apply(was)
 }
 
 // settle записывает набор для sway и раздаёт столы. Чей стол, sway узнаёт
@@ -132,12 +148,25 @@ func save(s monitorSet, d desks) error {
 	if err != nil {
 		return err
 	}
-	if saved.key() != s.key() {
+	if !saved.sameMons(s) {
 		return errors.New("monitors changed")
 	}
+	s.deal(d)
 	keepSet := s.underLid(lidClosed(), saved)
-	err = updateStore(func(st *store) {
-		st.put(keepSet)
+	return remember(s, d, func(st *store) { st.put(keepSet) })
+}
+
+// saveDesks запоминает только столы; мониторы остаются, как сохранены.
+func saveDesks(s monitorSet, d desks) error {
+	s.deal(d)
+	return remember(s, d, func(st *store) { st.putBlocks(s) })
+}
+
+// remember записывает сохранённое и сразу раздаёт столы.
+func remember(s monitorSet, d desks, change func(*store)) error {
+	err := updateStore(func(st *store) {
+		change(st)
+		st.Revert = nil
 		st.Fixed, st.Block = d.Fixed, d.Size
 	})
 	if err != nil {
@@ -158,7 +187,7 @@ func arm() error {
 	for _, e := range []string{"SWAYSOCK", "HOME"} {
 		args = append(args, "--setenv="+e+"="+os.Getenv(e))
 	}
-	if runCmd("systemd-run", append(args, exe, "--restore")...) != nil {
+	if runCmd("systemd-run", append(args, exe, "--revert")...) != nil {
 		return errors.New("systemd did not start the safety timer, nothing changed")
 	}
 	return nil
@@ -200,7 +229,12 @@ func watch() error {
 			return
 		}
 		if k := fromSway(outs).key(); k != last {
-			if err := restore(lidClosed(), true); err != nil {
+			err := restore(lidClosed(), true)
+			if err != nil { // только что подключённый монитор бывает не готов
+				time.Sleep(time.Second)
+				err = restore(lidClosed(), false)
+			}
+			if err != nil {
 				notify.Error("monitortool", err.Error())
 			}
 			last = k
