@@ -208,6 +208,9 @@ func rescue() error {
 	return swaymsg(s.outputCmds()...)
 }
 
+// subscribeWait — столько swaymsg хватает, чтобы подписаться.
+const subscribeWait = 200 * time.Millisecond
+
 // settleWait — сколько ждать, пока мониторы перестанут меняться: при
 // подключении sway сообщает о них несколько раз.
 const settleWait = 400 * time.Millisecond
@@ -221,6 +224,8 @@ func watch() error {
 		return err
 	}
 	defer stop()
+	// swaymsg не говорит, когда подписался: до этого события пропали бы.
+	time.Sleep(subscribeWait)
 	last := ""
 	check := func() {
 		outs, err := readOutputs()

@@ -118,7 +118,7 @@ func watchOutputs() (<-chan struct{}, func(), error) {
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
 	}
-	ch, ready := make(chan struct{}, 1), make(chan struct{})
+	ch := make(chan struct{}, 1)
 	go func() {
 		defer close(ch)
 		dec := json.NewDecoder(out)
@@ -130,8 +130,7 @@ func watchOutputs() (<-chan struct{}, func(), error) {
 				cmd.Wait()
 				return
 			}
-			if ev.Change == "" { // первый ответ — {"success": true}
-				close(ready)
+			if ev.Change == "" { // ответ на саму подписку
 				continue
 			}
 			select {
@@ -140,10 +139,6 @@ func watchOutputs() (<-chan struct{}, func(), error) {
 			}
 		}
 	}()
-	select {
-	case <-ready: // с этого мига ни одно событие не пропадёт
-	case <-time.After(2 * time.Second):
-	}
 	return ch, func() { cmd.Process.Kill() }, nil
 }
 
