@@ -9,7 +9,12 @@ import (
 // Расположение мониторов. Они всегда стоят вплотную: без щелей и наложений,
 // иначе курсор не прошёл бы с одного на другой.
 
-type rect struct{ X, Y, W, H int }
+type rect struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+	W int `json:"w"`
+	H int `json:"h"`
+}
 
 func (r rect) right() int  { return r.X + r.W }
 func (r rect) bottom() int { return r.Y + r.H }
@@ -88,8 +93,8 @@ func keepShift(a, b rect, s side, na rect, w, h int) int {
 		at, al, bl, nal, nbl = b.X-a.X, a.W, b.W, na.W, w
 	}
 	switch {
-	case at == 0:
-		return 0
+	case at == 0 || al == nal && bl == nbl:
+		return at
 	case at == al-bl:
 		return nal - nbl
 	case max(2*at-(al-bl), (al-bl)-2*at) <= 1:

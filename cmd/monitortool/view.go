@@ -105,6 +105,9 @@ func (m model) render() string {
 	}
 	t := fg(st.Gray[2]).Render(" " + title + " ")
 	demo := fg(st.Gray[0]).Render(fmt.Sprintf(" tab · mock-up %d/%d: %s ", m.set+1, len(m.sets), s.Name))
+	if m.be != nil {
+		demo = ""
+	}
 	line := w - 2 - lipgloss.Width(t) - lipgloss.Width(demo)
 	if line < 1 {
 		demo, line = "", w-1-lipgloss.Width(t)
@@ -157,7 +160,7 @@ func (m *model) cells(i int) [nCols]string {
 	if m.cur().Mons[i].HasBright {
 		bright = strconv.Itoa(c.Bright) + " %"
 	}
-	return [nCols]string{c.resText(), rateText(c.Rate), scaleText(c.Scale), rotText(c.Rot), bright}
+	return [nCols]string{c.resText(), rateText(c.Rate), scaleText(c.Scale), c.rotText(), bright}
 }
 
 // tableLines — таблица мониторов; второе — строка, где курсор.

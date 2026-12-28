@@ -3,7 +3,7 @@
 pkgname=mos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum'
+pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum'
 arch=('x86_64')
 license=('GPL-3.0-only' 'CC-BY-4.0') # MOS — GPL-3.0; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -22,6 +22,7 @@ depends=(
 	'xkeyboard-config'                                            # layouttool: список раскладок
 	'greetd' 'cage'                                               # экран входа: greetd, в нём cage и kitty с greeter
 	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
+	'ddcutil'                                                     # monitortool: яркость внешних мониторов (DDC/CI)
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
 	'pipewire-jack'                                               # ffmpeg (screenspy) просит jack: без этого pacman берёт jack2, а он конфликтует с PipeWire
@@ -50,7 +51,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander arkancrypt lagezentrum; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander arkancrypt lagezentrum; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -78,6 +79,7 @@ package() {
 	install -Dm644 dist/bash/shellrc "$pkgdir/usr/share/mos/shellrc" # оболочка MOS: подключает aliastool --ensure
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"
 	install -Dm755 "$srcdir/bin/layouttool" "$pkgdir/usr/bin/layouttool"
+	install -Dm755 "$srcdir/bin/monitortool" "$pkgdir/usr/bin/monitortool" # мониторы и рабочие столы: служба mos-monitors — ниже, со всеми
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
 	install -Dm755 "$srcdir/bin/map" "$pkgdir/usr/bin/map" # карта: данные и холсты — в XDG-папках пользователя
 	install -Dm755 "$srcdir/bin/volume" "$pkgdir/usr/bin/volume" # звук: окно — служба mos-volume, win+shift+v

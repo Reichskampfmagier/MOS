@@ -78,6 +78,9 @@ type model struct {
 	status string
 	isErr  bool
 
+	be      *backend // настоящие мониторы; nil — макет
+	pending int      // сколько команд ещё выполняется
+
 	st            theme.Styles
 	width, height int
 	now           time.Time
@@ -94,9 +97,78 @@ func newModel(sets []monitorSet, set int) model {
 	}
 }
 
+// newLiveModel — окно с настоящими мониторами.
+func newLiveModel(s monitorSet, ws desks, be *backend) model {
+	m := newModel([]monitorSet{s}, 0)
+	m.ws, m.be = ws, be
+	return m
+}
+
 func (m *model) cur() *monitorSet { return &m.sets[m.set] }
 
-func (m model) Init() tea.Cmd { return tea.RequestBackgroundColor }
+func (m model) Init() tea.Cmd {
+	if m.be == nil {
+		return tea.RequestBackgroundColor
+	}
+	return tea.Batch(tea.RequestBackgroundColor, m.be.wait(), m.be.readBright(m.cur().Mons))
+}
+
+// run выполняет действие над мониторами; в макете — ничего.
+func (m *model) run(f func() error) tea.Cmd {
+	if m.be == nil {
+		return nil
+	}
+	m.pending++
+	return m.be.do(f)
+}
+
+// commit — неопасное изменение мониторов.
+func (m *model) commit() tea.Cmd {
+	s, ws := m.cur().clone(), m.ws
+	return m.run(func() error { return put(s, ws) })
+}
+
+// commitDesks — изменились только столы.
+func (m *model) commitDesks() tea.Cmd {
+	s, ws := m.cur().clone(), m.ws
+	return m.run(func() error { return save(s, ws) })
+}
+
+// live — sway сообщил, что у него сейчас. Другие мониторы — всё начинается
+// заново; те же — окно показывает правду, если ничего не выбирают.
+func (m *model) live(msg liveMsg) tea.Cmd {
+	if msg.err != nil {
+		m.fail(msg.err.Error())
+		return nil
+	}
+	old, next := m.cur(), msg.set
+	for i, mon := range next.Mons {
+		for j, was := range old.Mons {
+			if mon.ID == was.ID {
+				next.Mons[i].HasBright, next.Conf[i].Bright = was.HasBright, old.Conf[j].Bright
+			}
+		}
+	}
+	if next.key() != old.key() {
+		m.sets[0] = next
+		m.row, m.col, m.drow, m.menu, m.move, m.keep, m.adv = 0, 0, 0, nil, nil, nil, -1
+		m.ws, m.status, m.isErr = msg.ws, "monitors changed", false
+		disarm := m.run(func() error { disarm(); return nil })
+		return tea.Batch(disarm, m.be.readBright(next.Mons))
+	}
+	if m.pending == 0 && m.keep == nil && m.menu == nil && m.move == nil {
+		m.sets[0], m.ws = next, msg.ws
+		if m.adv >= 0 {
+			if !m.cur().Conf[m.row].On {
+				m.adv = -1
+			} else {
+				m.adv = min(m.adv, len(m.advItems())-1)
+			}
+		}
+		m.drow = min(m.drow, m.deskRows()-1)
+	}
+	return nil
+}
 
 func pulse() tea.Cmd {
 	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) })
@@ -113,13 +185,39 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pulseMsg:
 		m.now = time.Time(msg)
 		if m.keep != nil && m.now.Sub(m.keep.since) >= KeepWait {
-			m.revert()
+			m.ticking = false
+			cmd := m.revert()
+			return m, cmd
 		}
 		if m.keep == nil {
 			m.ticking = false
 			return m, nil
 		}
 		return m, pulse()
+	case doneMsg:
+		m.pending--
+		if msg.err != nil {
+			if m.keep != nil { // не применилось — и спрашивать не о чем
+				m.cur().Conf, m.keep = m.keep.was, nil
+			}
+			m.fail(msg.err.Error())
+		}
+		cmd := m.be.read()
+		return m, cmd
+	case eventMsg:
+		cmd := tea.Batch(m.be.wait(), m.be.read())
+		return m, cmd
+	case liveMsg:
+		cmd := m.live(msg)
+		return m, cmd
+	case brightMsg:
+		for i, mon := range m.cur().Mons {
+			if mon.ID == msg.id {
+				m.cur().Mons[i].HasBright, m.cur().Conf[i].Bright = true, msg.percent
+			}
+		}
+	case brightErrMsg:
+		m.fail(msg.err.Error())
 	case tea.KeyReleaseMsg:
 		if m.help && m.releases && theme.Key(tea.KeyPressMsg(msg)) == "h" {
 			m.help = false
@@ -146,7 +244,7 @@ func (m *model) key(k string, repeat bool) tea.Cmd {
 		m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
 		return nil
 	}
-	if k == "tab" || k == "shift+tab" {
+	if m.be == nil && (k == "tab" || k == "shift+tab") {
 		m.plug(map[string]int{"tab": 1, "shift+tab": -1}[k])
 		return nil
 	}
@@ -154,8 +252,7 @@ func (m *model) key(k string, repeat bool) tea.Cmd {
 	case m.menu != nil:
 		return m.menuKey(k)
 	case m.move != nil:
-		m.moveKey(k)
-		return nil
+		return m.moveKey(k)
 	case m.desks:
 		return m.deskKey(k)
 	case m.adv >= 0:
@@ -182,7 +279,7 @@ func (m *model) tableKey(k string) tea.Cmd {
 	case "enter":
 		if !c.On {
 			m.turnOn()
-			return nil
+			return m.commit()
 		}
 		m.openMenu()
 	case "x":
@@ -195,9 +292,9 @@ func (m *model) tableKey(k string) tea.Cmd {
 		}
 		return m.risky(func(c *config) { c.On = false })
 	case "+", "=":
-		m.bright(+BrightStep)
+		return m.bright(c.Bright + BrightStep)
 	case "-", "−":
-		m.bright(-BrightStep)
+		return m.bright(c.Bright - BrightStep)
 	case "m":
 		mv, ok := startMove(s.places(), m.row)
 		switch {
@@ -252,7 +349,7 @@ func (m *model) turnOn() {
 	s.refit(was)
 }
 
-func (m *model) bright(by int) {
+func (m *model) bright(v int) tea.Cmd {
 	s := m.cur()
 	c := &s.Conf[m.row]
 	switch {
@@ -261,15 +358,20 @@ func (m *model) bright(by int) {
 	case !s.Mons[m.row].HasBright:
 		m.fail("no brightness control on this monitor")
 	default:
-		c.Bright = min(max(c.Bright+by, BrightMin), 100)
+		c.Bright = min(max(v, BrightMin), 100)
+		if m.be != nil {
+			return m.be.setBright(s.Mons[m.row].ID, c.Bright)
+		}
 	}
+	return nil
 }
 
 // risky — изменение, после которого экран может остаться чёрным: сразу
 // действует и спрашивает «keep?». Ничего не изменилось — вопроса нет.
 func (m *model) risky(change func(*config)) tea.Cmd {
 	s := m.cur()
-	was, at := slices.Clone(s.Conf), s.places()
+	before, at := s.clone(), s.places()
+	was := before.Conf
 	change(&s.Conf[m.row])
 	if slices.Equal(was, s.Conf) {
 		return nil
@@ -277,16 +379,20 @@ func (m *model) risky(change func(*config)) tea.Cmd {
 	s.refit(at)
 	m.now = time.Now()
 	m.keep = &keep{row: m.row, was: was, since: m.now}
+	after, ws := s.clone(), m.ws
+	cmd := m.run(func() error { return try(before, after, ws) })
 	if m.ticking {
-		return nil
+		return cmd
 	}
 	m.ticking = true
-	return pulse()
+	return tea.Batch(cmd, pulse())
 }
 
-func (m *model) revert() {
+func (m *model) revert() tea.Cmd {
 	m.cur().Conf, m.keep = m.keep.was, nil
-	m.status = "back as it was"
+	m.status, m.isErr = "back as it was", false
+	was := m.cur().clone()
+	return m.run(func() error { return undo(was) })
 }
 
 func (m *model) keepKey(k string, repeat bool) tea.Cmd {
@@ -294,9 +400,11 @@ func (m *model) keepKey(k string, repeat bool) tea.Cmd {
 	case "enter":
 		if !repeat && time.Since(m.keep.since) >= KeepGuard {
 			m.keep = nil
+			s, ws := m.cur().clone(), m.ws
+			return m.run(func() error { disarm(); return save(s, ws) })
 		}
 	case "esc":
-		m.revert()
+		return m.revert()
 	}
 	return nil // остальное не в счёт: случайная клавиша ничего не решает
 }
@@ -340,15 +448,20 @@ func (m *model) openMenu() {
 		}
 	case colRate:
 		for i, r := range mon.rates(c.W, c.H) {
-			add(rateText(r), r == c.Rate, i == 0, risky(func(c *config) { c.Rate = r }))
+			add(rateText(r), r == c.Rate, i == 0 && c.W == rec.W && c.H == rec.H, risky(func(c *config) { c.Rate = r }))
 		}
 	case colScale:
-		for _, v := range scales {
+		all := scales
+		if !slices.Contains(all, c.Scale) { // свой масштаб из настроек sway
+			all = append(slices.Clone(all), c.Scale)
+			slices.Sort(all)
+		}
+		for _, v := range all {
 			add(scaleText(v), v == c.Scale, v == rec.Scale, risky(func(c *config) { c.Scale = v }))
 		}
 	case colRot:
 		for _, r := range rotations {
-			add(rotText(r), r == c.Rot, false, risky(func(c *config) { c.Rot = r }))
+			add(rotText(r), r == c.Rot && !c.Flip, false, risky(func(c *config) { c.Rot, c.Flip = r, false }))
 		}
 	case colBright:
 		if !mon.HasBright {
@@ -357,8 +470,7 @@ func (m *model) openMenu() {
 		}
 		for v := 100; v > 0; v -= 10 {
 			add(strconv.Itoa(v)+" %", v == c.Bright, false, func(m *model) tea.Cmd {
-				m.cur().Conf[m.row].Bright = v
-				return nil
+				return m.bright(v)
 			})
 		}
 	}
@@ -389,27 +501,29 @@ func (m *model) menuKey(k string) tea.Cmd {
 	return nil
 }
 
-func (m *model) moveKey(k string) {
+func (m *model) moveKey(k string) tea.Cmd {
 	dirs := map[string]side{"left": left, "right": right, "up": up, "down": down}
 	if d, ok := dirs[k]; ok {
 		n := m.move.step(d)
 		m.move = &n
-		return
+		return nil
 	}
 	if len(k) > 6 && k[:6] == "shift+" {
 		if d, ok := dirs[k[6:]]; ok {
 			n := m.move.slide(d)
 			m.move = &n
-			return
+			return nil
 		}
 	}
 	switch k {
 	case "enter":
 		m.cur().setPlaces(m.move.now)
 		m.move = nil
+		return m.commit()
 	case "esc", "q":
 		m.move = nil
 	}
+	return nil
 }
 
 // advItem — строка advanced.
@@ -459,7 +573,7 @@ func (m *model) advKey(k string) tea.Cmd {
 		case advTearing:
 			c.Tearing = on
 		}
-		return nil
+		return m.commit()
 	}
 	switch k {
 	case "up":
@@ -504,7 +618,12 @@ func (m *model) deskKey(k string) tea.Cmd {
 	case "left", "right", "enter":
 		switch m.drow {
 		case deskMode:
-			m.ws.Fixed = k == "right" || k == "enter" && !m.ws.Fixed
+			fixed := k == "right" || k == "enter" && !m.ws.Fixed
+			if fixed == m.ws.Fixed {
+				return nil
+			}
+			m.ws.Fixed = fixed
+			return m.commitDesks()
 		case deskSize:
 			i := slices.Index(blockSizes, m.ws.Size)
 			switch k {
@@ -518,12 +637,15 @@ func (m *model) deskKey(k string) tea.Cmd {
 			if n := blocks(blockSizes[i]); n < m.cur().on() {
 				if k == "enter" {
 					m.ws.Size = blockSizes[0] // по кругу мимо недоступного
-					return nil
+					return m.commitDesks()
 				}
 				m.fail(fmt.Sprintf("blocks of %d: %d monitors at most", blockSizes[i], n))
 				return nil
 			}
-			m.ws.Size = blockSizes[i]
+			if m.ws.Size != blockSizes[i] {
+				m.ws.Size = blockSizes[i]
+				return m.commitDesks()
+			}
 		default:
 			if k == "enter" {
 				m.openBlocks(m.cur().places().order()[m.drow-deskMons])
@@ -547,18 +669,26 @@ func (m *model) openBlocks(i int) {
 		}
 		o.pick = func(m *model) tea.Cmd {
 			m.cur().give(m.ws, i, b)
-			return nil
+			return m.commitDesks()
 		}
 		items = append(items, o)
 	}
 	m.show(items)
 }
 
-// exit — без ответа на «keep?» всё возвращается.
+// exit — без ответа на «keep?» всё возвращается. Окно закрывается, когда
+// sway выполнил всё, что ему отправили.
 func (m *model) exit() tea.Cmd {
-	if m.keep != nil {
-		m.revert()
-	}
 	m.quit = true
-	return tea.Quit
+	var last tea.Cmd
+	if m.keep != nil {
+		last = m.revert()
+	}
+	if m.be == nil {
+		return tea.Quit
+	}
+	if last == nil {
+		last = m.run(func() error { return nil })
+	}
+	return tea.Sequence(last, func() tea.Msg { m.be.light.Wait(); return tea.QuitMsg{} })
 }

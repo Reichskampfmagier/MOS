@@ -1,0 +1,13 @@
+# Мониторы MOS: подключили или отключили монитор — возвращает настройки этого набора мониторов (monitortool). Сама
+# ничего не рисует и не опрашивает: ждёт событий sway. Запускает службу правило sway при входе
+# (/etc/sway/config.d/60-mos-shell.conf): ей нужен SWAYSOCK сеанса. sway закрылся — служба выходит сама.
+[Unit]
+Description=MOS monitors (monitortool)
+StartLimitIntervalSec=120
+StartLimitBurst=30
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/monitortool --watch
+Restart=on-failure
+RestartSec=2

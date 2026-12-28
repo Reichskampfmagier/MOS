@@ -29,7 +29,7 @@ func TestArgs(t *testing.T) {
 		want int
 		ok   bool
 	}{{"-md", 2, true}, {"-md=2", 1, true}, {"-md 3", 2, true}, {"-md=9", 0, false}, {"-md=", 0, false}, {"", 0, false}, {"-x", 0, false}, {"-md=1 2", 0, false}} {
-		got, err := parseArgs(strings.Fields(c.args))
+		got, err := parseMD(strings.Fields(c.args))
 		if got != c.want || (err == nil) != c.ok {
 			t.Errorf("%q: %d, %v", c.args, got, err)
 		}

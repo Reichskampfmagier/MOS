@@ -17,25 +17,33 @@ type mode struct {
 // monitor — подключённый монитор: что он за устройство и что умеет.
 type monitor struct {
 	ID      string // модель и серийный номер: по ним монитор узнаётся
+	Ref     string // как его называть sway
 	Name    string
 	Output  string // разъём: DP-1
 	WidthMM int    // ширина экрана, для масштаба по плотности
+	Builtin bool   // экран ноутбука
 	Modes   []mode // первое разрешение и первая его частота — рекомендованные
+	Fixed   bool   // режим один, менять его нельзя (виртуальный монитор)
 
 	HasBright, HasVRR, HasHDR bool
 }
 
 // config — настройки одного монитора в наборе. Сравнивается целиком.
 type config struct {
-	On     bool
-	W, H   int
-	Rate   int
-	Scale  float64
-	Rot    int // градусы: 0, 90, 180, 270
-	Bright int // проценты
-	Pos    rect
+	On     bool    `json:"on"`
+	W      int     `json:"w"`
+	H      int     `json:"h"`
+	Rate   int     `json:"rate"`
+	Scale  float64 `json:"scale"`
+	Rot    int     `json:"rot"`            // градусы: 0, 90, 180, 270
+	Flip   bool    `json:"flip,omitempty"` // отражён: так бывает только из чужих настроек
+	Bright int     `json:"-"`              // проценты; её помнит сам монитор
+	Pos    rect    `json:"pos"`
 
-	VRR, HDR, Ten, Tearing bool
+	VRR     bool `json:"vrr,omitempty"`
+	HDR     bool `json:"hdr,omitempty"`
+	Ten     bool `json:"ten,omitempty"`
+	Tearing bool `json:"tearing,omitempty"`
 }
 
 // monitorSet — набор мониторов со своей конфигурацией.
@@ -98,8 +106,8 @@ func nearestRate(rates []int, was int) int {
 
 // size — сколько места монитор занимает рядом с другими: с масштабом и поворотом.
 func (c config) size() (w, h int) {
-	w = int(math.Round(float64(c.W) / c.Scale))
-	h = int(math.Round(float64(c.H) / c.Scale))
+	w = int(float32(c.W) / float32(c.Scale)) // дробное sway отбрасывает
+	h = int(float32(c.H) / float32(c.Scale))
 	if c.Rot == 90 || c.Rot == 270 {
 		w, h = h, w
 	}
@@ -151,16 +159,30 @@ func (s *monitorSet) refit(was places) {
 func (c config) resText() string { return fmt.Sprintf("%d×%d", c.W, c.H) }
 
 func rateText(mhz int) string {
+	if mhz <= 0 {
+		return "—"
+	}
 	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.2f", float64(mhz)/1000), "0"), ".") + " Hz"
 }
 
-func scaleText(s float64) string { return strconv.FormatFloat(s, 'f', -1, 64) }
+// scaleText — не длиннее четырёх знаков после точки: sway хранит масштаб
+// коротким числом и отдаёт 1.2 как 1.2000000476837158.
+func scaleText(s float64) string {
+	return strconv.FormatFloat(math.Round(s*10000)/10000, 'f', -1, 64)
+}
 
 func rotText(deg int) string {
 	if deg == 0 {
 		return "normal"
 	}
 	return strconv.Itoa(deg) + "°"
+}
+
+func (c config) rotText() string {
+	if c.Flip {
+		return "flip " + rotText(c.Rot)
+	}
+	return rotText(c.Rot)
 }
 
 // newSet — набор, которого ещё не было: все включены, слева направо.
