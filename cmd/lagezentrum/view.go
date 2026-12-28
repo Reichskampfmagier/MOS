@@ -104,10 +104,10 @@ func (m model) frame(st theme.Styles, l layout) string {
 			bottom = lineJoint(st, bottom, "┴", l.sep-1)
 		}
 	}
-	edge := -1 // строка, где в границу справа упирается окно свойств
+	begin, edge := -1, -1 // строки, где из границы слева выходит и в границу справа упирается окно свойств
 	if m.panel.win && !m.help {
 		if m.scr == nil || !m.scr.cmdLineOn() {
-			bottom, edge = m.winJoints(st, l, bottom) // propwin.go
+			bottom, begin, edge = m.winJoints(st, l, bottom) // propwin.go
 		}
 	}
 	rules := []int{} // линии над заголовком таблицы и под ним входят в рамку, а линии столбцов — в них и в нижнюю
@@ -163,14 +163,20 @@ func (m model) frame(st theme.Styles, l layout) string {
 		}
 		return s
 	}
+	first := func(i int, s string, lit bool) string { // граница слева от редактора
+		if i == begin {
+			return m.barJoint(st, "├", lit)
+		}
+		return s
+	}
 	for i := range l.h {
 		if l.tree {
 			b.WriteString(joint(st, "│"))
 		} else {
-			b.WriteString(bar(i, joint(st, "│"), "├", false))
+			b.WriteString(first(i, bar(i, joint(st, "│"), "├", false), false))
 		}
 		if l.tree {
-			b.WriteString(tree[i] + bar(i, m.borderBar(st), "├", m.drag))
+			b.WriteString(tree[i] + first(i, bar(i, m.borderBar(st), "├", m.drag), m.drag))
 		}
 		if l.open {
 			left, right := bar(i, m.sideBar(st), "┤", m.dragSide), "│"

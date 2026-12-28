@@ -141,6 +141,12 @@ func TestPropWinSizes(t *testing.T) {
 					}
 				}
 				l, p := lv.m.layout(), lv.m.winPlace()
+				if !p.edge {
+					row := strings.Split(ansi.Strip(lv.m.render()), "\n")[p.y]
+					if c := ansi.Cut(row, l.editX-1, l.editX); c != "├" {
+						t.Fatalf("%d×%d: слева %q", w, h, c)
+					}
+				}
 				if p.y < 1 || p.h > l.h-1 || p.x < 0 || p.x+p.w != l.editW {
 					t.Fatalf("%d×%d: %+v", w, h, p)
 				}

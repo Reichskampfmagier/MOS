@@ -191,9 +191,16 @@ func (m model) winOverlay(st theme.Styles, l layout, rows []string) []string {
 }
 
 // winJoints — стыки окна с рамкой: нижняя линия редактора (без углов) и строка, где в неё
-// справа упирается верх окна; -1 — справа не рамка.
-func (m model) winJoints(st theme.Styles, l layout, bottom string) (_ string, row int) {
+// упирается верх окна, — слева и справа; -1 — с этой стороны не рамка.
+func (m model) winJoints(st theme.Styles, l layout, bottom string) (_ string, left, right int) {
 	p := m.winPlace()
+	left, right = -1, -1
+	if p.x == 0 {
+		left = p.y - 1
+	}
+	if p.x+p.w == l.editW {
+		right = p.y - 1
+	}
 	if p.edge {
 		at := p.x - 1
 		if l.tree {
@@ -201,10 +208,7 @@ func (m model) winJoints(st theme.Styles, l layout, bottom string) (_ string, ro
 		}
 		bottom = lineJoint(st, bottom, "┴", at)
 	}
-	if p.x+p.w < l.editW {
-		return bottom, -1
-	}
-	return bottom, p.y - 1
+	return bottom, left, right
 }
 
 // edgeJoint — вертикальная линия рамки bar, в которую слева упирается верх окна.
