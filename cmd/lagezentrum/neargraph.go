@@ -69,7 +69,7 @@ func (f nearFrame) places() nearPlace {
 	for _, g := range []struct {
 		out, in bool
 		most    int
-	}{{true, true, max(f.cols/11, 2)}, {true, false, max(f.rows*2/3, 3)}, {false, true, max(f.rows*2/3, 3)}} {
+	}{{true, true, max(f.cols/4, 2)}, {true, false, max(f.rows*2/3, 3)}, {false, true, max(f.rows*2/3, 3)}} {
 		var ids []int
 		for i, x := range list {
 			if x.out == g.out && x.in == g.in {
@@ -489,7 +489,7 @@ func (m model) nearUnder(x, y int) string {
 
 // ——— Вид ———
 
-// nearView — экран: h строк по w знаков.
+// nearRows — экран: h строк по w знаков.
 func (m model) nearRows(st theme.Styles, w, h int) []string {
 	word := func(s string) string { return lipgloss.PlaceHorizontal(w, lipgloss.Center, st.Dim.Render(s)) }
 	if m.ready && (m.cw <= 0 || m.ch <= 0) {

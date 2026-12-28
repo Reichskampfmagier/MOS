@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -128,6 +129,18 @@ func (m model) toggleProp(name string, all bool) (model, tea.Cmd) {
 	return m, m.saveTree()
 }
 
+// followOwn — файлы переехали: свои настройки показа — за ними.
+func (t *treeState) followOwn(moved func(string) string) bool {
+	any := false
+	for p, x := range maps.Clone(t.own) {
+		if to := moved(p); to != p {
+			delete(t.own, p)
+			t.own[to], any = x, true
+		}
+	}
+	return any
+}
+
 // shownArgs — что показывать над текстом — для Neovim (title.lua): место под строки
 // оставляет он, до первого кадра с файлом.
 func (m model) shownArgs() map[string]any {
@@ -135,7 +148,11 @@ func (m model) shownArgs() map[string]any {
 	if real, err := realBase(m.base); err == nil && real != m.base {
 		roots = append(roots, real)
 	}
-	return map[string]any{"roots": roots, "all": m.tree.shown, "own": m.tree.own}
+	own := map[string]map[string]bool{} // копии: отправляет их другая горутина (nvim.go)
+	for p, x := range m.tree.own {
+		own[p] = maps.Clone(x)
+	}
+	return map[string]any{"roots": roots, "all": maps.Clone(m.tree.shown), "own": own}
 }
 
 // tellShown — настройки показа сменились.

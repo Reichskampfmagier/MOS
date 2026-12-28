@@ -9,7 +9,7 @@ import (
 	"mos/internal/theme"
 )
 
-// Боковая панель заметки, журнала и суперфайла: справа от текста, из двух половин.
+// Боковая панель заметки, журнала и суперфайла: справа от текста, из двух частей.
 //
 //	┬─ graph  properties ─┐
 //	│ локальный граф      │  верх: graph, properties
@@ -17,9 +17,9 @@ import (
 //	│ оглавление          │  низ: outline, properties
 //	┴─────────────────────┘
 //
-// Экраны половин переключаются отдельно. Свойства и там и там — одна панель на всю
+// Экраны частей переключаются отдельно. Свойства и там и там — одна панель на всю
 // высоту: названия верха остаются в верхней линии, низа — в нижней. В слишком низком
-// окне видна одна половина, и названия стоят так же.
+// окне видна одна часть, и названия стоят так же.
 //
 // Какие экраны выбраны, где линия между ними и видна ли панель — в настройках, одно на
 // все файлы. Сами экраны: neargraph.go, outline.go, noteprops.go.
@@ -33,15 +33,15 @@ const (
 
 const (
 	NoteRoom = 60 // тексту рядом с панелью осталось бы меньше — она поверх
-	HalfMin  = 5  // ниже половина не бывает: видна одна
+	HalfMin  = 5  // ниже часть не бывает: видна одна
 	halfFull = 1000
 )
 
 // notePanel — панель: где курсор и что на её экранах. Одна на все файлы: открыли
 // другой — списки сначала.
 type notePanel struct {
-	low     bool // курсор — в нижней половине; у объединённой — где он был до неё
-	drag    bool // линию между половинами тянут
+	low     bool // курсор — в нижней части; у объединённой — где он был до неё
+	drag    bool // линию между частями тянут
 	path    string
 	near    string // выбранный сосед на графе (neargraph.go)
 	outline sideState
@@ -50,7 +50,7 @@ type notePanel struct {
 	click   time.Time  // последний щелчок по свойству: второй сразу за ним — правка
 }
 
-// panelPlace — где половины: первая строка каждой (с 0) и сколько их; 0 — не видна.
+// panelPlace — где части: первая строка каждой (с 0) и сколько их; 0 — не видна.
 // line — строка линии между ними, -1 — её нет: панель одна (one).
 type panelPlace struct {
 	y, h [2]int
@@ -69,7 +69,7 @@ func (m model) panelOn() bool {
 	return m.open && !m.split && m.pair().file == "" && m.table() == "" && !m.graphOn() && panelFile(m.file)
 }
 
-// panelNames — экраны половины. В архиве графа нет: на его файлы никто не ссылается.
+// panelNames — экраны части. В архиве графа нет: на его файлы никто не ссылается.
 func (m model) panelNames(low bool) []string {
 	switch {
 	case low:
@@ -80,7 +80,7 @@ func (m model) panelNames(low bool) []string {
 	return []string{screenGraph, screenProps}
 }
 
-// panelScreen — выбранный экран половины; выбранного нет — первый.
+// panelScreen — выбранный экран части; выбранного нет — первый.
 func (m model) panelScreen(low bool) string {
 	names, want := m.panelNames(low), m.set.Upper
 	if low {
@@ -95,7 +95,7 @@ func (m model) panelScreen(low bool) string {
 // panelMerged — свойства и там и там.
 func (m model) panelMerged() bool { return m.panelScreen(false) == m.panelScreen(true) }
 
-// panelPlace — половины панели высотой h.
+// panelPlace — части панели высотой h.
 func (m model) panelPlace(h int) panelPlace {
 	p := panelPlace{line: -1, one: true}
 	switch {
@@ -133,7 +133,7 @@ func (m model) screenPlace(name string) (y, h int, ok bool) {
 	return 0, 0, false
 }
 
-// setScreen — показать в половине low экран name; курсор — там же.
+// setScreen — показать в части low экран name; курсор — там же.
 func (m model) setScreen(low bool, name string) (model, tea.Cmd) {
 	m.panel.low = low
 	if m.panelScreen(low) == name {
@@ -147,7 +147,7 @@ func (m model) setScreen(low bool, name string) (model, tea.Cmd) {
 	return m, m.save()
 }
 
-// nextScreen — соседний экран половины с курсором: d — вправо или влево.
+// nextScreen — соседний экран части с курсором: d — вправо или влево.
 func (m model) nextScreen(d int) (model, tea.Cmd) {
 	names := m.panelNames(m.panel.low)
 	i := slices.Index(names, m.panelScreen(m.panel.low)) + d
@@ -216,14 +216,14 @@ func (m model) panelHints() (h []theme.KeyHint, own bool) {
 		}
 	}
 	if !m.panelMerged() {
-		h = append(h, theme.KeyHint{Key: "tab", Do: "other half"})
+		h = append(h, theme.KeyHint{Key: "tab", Do: map[bool]string{false: "lower", true: "upper"}[m.panel.low]})
 	}
 	return append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "screen"}, theme.KeyHint{Key: "esc", Do: "text"}), false
 }
 
 // ——— Мышь ———
 
-// panelNameAt — название экрана под мышью: какой половины и какое.
+// panelNameAt — название экрана под мышью: какой части и какое.
 func (m model) panelNameAt(x, y int) (low bool, name string, ok bool) {
 	l := m.layout()
 	if !m.panelOn() || !l.open || m.menu || m.help || x < l.sideX {
@@ -328,14 +328,14 @@ func (m model) panelWheel(ms tea.Mouse) {
 	s.moveTo(rows, max(min(s.index(rows), s.top+h-1), s.top))
 }
 
-// panelEnter — мышь в строке y экрана: курсор — в той половине, что под ней.
+// panelEnter — мышь в строке y экрана: курсор — в той части, что под ней.
 func (m model) panelEnter(y int) {
 	if p := m.panelPlace(m.layout().h); !p.one && y != p.line+1 {
 		m.panel.low = y > p.line+1
 	}
 }
 
-// panelDrag — линию между половинами тянут в строку y экрана.
+// panelDrag — линию между частями тянут в строку y экрана.
 func (m *model) panelDrag(y int) {
 	h := m.layout().h
 	at := max(min(y-1, h-1-HalfMin), HalfMin)
@@ -363,11 +363,11 @@ func (m model) panelHover(x, y int) {
 
 // ——— Вид ———
 
-// panelTitle — названия экранов половины low — линия рамки шириной w.
+// panelTitle — названия экранов части low — линия рамки шириной w.
 func (m model) panelTitle(st theme.Styles, low bool, w int) string {
 	open, on := m.panelScreen(low), m.focus == focusSide && m.panel.low == low
 	if p := m.panelPlace(m.layout().h); p.one && !m.panelMerged() && m.panel.low != low {
-		open = "" // этой половины сейчас не видно
+		open = "" // этой части сейчас не видно
 	}
 	s, _ := nameRow(st, m.panelNames(low), open, on)
 	return fillLine(st, s, w)

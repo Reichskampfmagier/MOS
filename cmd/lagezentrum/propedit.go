@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -277,10 +276,11 @@ func (m model) saveProp() (_ model, _ tea.Cmd, ok bool) {
 		}
 		return m.saveNewName(name)
 	case f.date != nil:
-		m.panel.field = nil
-		if v, changed := f.date.value(); changed {
-			return m, nil, m.setProp(f.name, f.kind, v)
+		if v, changed := f.date.value(); changed && !m.setProp(f.name, f.kind, v) {
+			return m, nil, false
 		}
+		m.panel.field = nil
+		m.panel.props.cur = propKey + f.name
 		return m, nil, true
 	}
 	text, kind := strings.TrimSpace(string(f.text)), f.kind
@@ -505,13 +505,10 @@ func (m model) tabProp(d int) (model, tea.Cmd) {
 	props := m.factsOf(m.file).props
 	i := m.propAt(strings.TrimPrefix(m.panel.props.cur, propKey))
 	for i += d; i >= 0 && i < len(props); i += d {
-		if props[i].opaque {
+		if props[i].opaque || props[i].kind() == database.Check { // у галочки поля нет
 			continue
 		}
 		m.panel.props.cur = propKey + props[i].name
-		if props[i].kind() == database.Check {
-			break
-		}
 		m, next := m.editProp(props[i].name)
 		return m, tea.Batch(cmd, next)
 	}
@@ -548,6 +545,9 @@ func (m model) propsKey(k string, h int) (model, tea.Cmd) {
 	s, rows := &m.panel.props, m.propRows()
 	r := rows[s.index(rows)]
 	if s.ask {
+		if k == "x" { // повторное нажатие ничего не меняет
+			return m, nil
+		}
 		if s.ask = false; k == "enter" {
 			return m.removeProp(r.name)
 		}
@@ -660,7 +660,7 @@ func (m model) propPlace(l layout) (x, y, w int) {
 	return x, y, max(l.editW-x, 1)
 }
 
-// propLayout — место поля: вся панель, список и календарь ложатся и на другую половину.
+// propLayout — место поля: вся панель, список и календарь ложатся и на другую часть.
 func (m model) propLayout() layout {
 	l := m.layout()
 	l.editX, l.editW = l.sideX, l.sideW
@@ -781,16 +781,4 @@ func (m model) propClick(ms tea.Mouse, i int) (model, tea.Cmd) {
 		return m.editProp(r.name)
 	}
 	return m, nil
-}
-
-// followOwn — файлы переехали: свои настройки показа — за ними.
-func (t *treeState) followOwn(moved func(string) string) bool {
-	any := false
-	for p, x := range maps.Clone(t.own) {
-		if to := moved(p); to != p {
-			delete(t.own, p)
-			t.own[to], any = x, true
-		}
-	}
-	return any
 }

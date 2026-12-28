@@ -33,7 +33,7 @@ func panelLook(m model) []string {
 	return out
 }
 
-// Две половины: у каждой свои экраны; текст — посередине того, что осталось.
+// Две части: у каждой свои экраны; текст — посередине того, что осталось.
 func TestPanelHalves(t *testing.T) {
 	m := paneled(190, 30)
 	l := m.layout()
@@ -42,7 +42,7 @@ func TestPanelHalves(t *testing.T) {
 	}
 	p := m.panelPlace(l.h)
 	if p.one || p.h[0] < 12 || p.h[0]-p.h[1] > 1 || p.h[1]-p.h[0] > 1 {
-		t.Fatalf("половины: %+v", p)
+		t.Fatalf("части: %+v", p)
 	}
 	look := panelLook(m)
 	for y, want := range map[int]string{0: "┬─ graph  properties ──", p.line + 1: "├─ outline  properties ─", l.h + 1: "┴────"} {
@@ -55,12 +55,12 @@ func TestPanelHalves(t *testing.T) {
 	}
 }
 
-// Клавиши: Alt+→ — туда, где были; Tab — другая половина; Ctrl+Alt+←→ — экран. Свойства
-// и там и там — одна панель; дальше меняется экран половины, где были до объединения.
+// Клавиши: Alt+→ — туда, где были; Tab — другая часть; Ctrl+Alt+←→ — экран. Свойства
+// и там и там — одна панель; дальше меняется экран части, где были до объединения.
 func TestPanelKeys(t *testing.T) {
 	m := pressed(t, paneled(190, 30), "alt+right")
 	if m.focus != focusSide || m.panel.low {
-		t.Fatal("не в верхней половине")
+		t.Fatal("не в верхней части")
 	}
 	m = pressed(t, m, "tab alt+left alt+right")
 	if !m.panel.low {
@@ -84,7 +84,7 @@ func TestPanelKeys(t *testing.T) {
 	}
 }
 
-// Мышь: щелчок по названию — его экран, линию тянут; половина под мышью — с курсором.
+// Мышь: щелчок по названию — его экран, линию тянут; часть под мышью — с курсором.
 func TestPanelMouse(t *testing.T) {
 	m := paneled(190, 40)
 	l := m.layout()
@@ -119,7 +119,7 @@ func TestPanelMouse(t *testing.T) {
 	}
 }
 
-// Низкое окно — одна половина, Tab меняет; узкое — панель поверх, только по Alt+→.
+// Низкое окно — одна часть, Tab меняет; узкое — панель поверх, только по Alt+→.
 func TestPanelSmall(t *testing.T) {
 	m := pressed(t, paneled(190, 12), "alt+right")
 	l := m.layout()
@@ -127,7 +127,7 @@ func TestPanelSmall(t *testing.T) {
 		t.Fatalf("низкое: %+v", p)
 	}
 	if m = pressed(t, m, "tab"); m.panelPlace(l.h).h != [2]int{0, l.h} {
-		t.Fatal("tab не сменил половину")
+		t.Fatal("tab не сменил часть")
 	}
 	n := paneled(110, 30)
 	was := n.layout()

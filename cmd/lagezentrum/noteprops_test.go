@@ -145,8 +145,12 @@ func TestPropsField(t *testing.T) {
 	}
 	// Удалить: x, потом Enter; другая клавиша снимает вопрос.
 	lv.press("'x 'x")
-	if lv.m.panel.props.ask || !strings.Contains(lv.head(), "когда") {
+	if !lv.m.panel.props.ask || !strings.Contains(lv.head(), "когда") {
 		t.Fatal("повторный x")
+	}
+	lv.press("down")
+	if lv.m.panel.props.ask {
+		t.Fatal("другая клавиша не сняла вопрос")
 	}
 	lv.press("'x enter")
 	if strings.Contains(lv.head(), "когда") {
@@ -336,5 +340,28 @@ func TestPropsBad(t *testing.T) {
 	lv.press("ctrl+a enter 'x enter")
 	if lv.m.panel.field != nil {
 		t.Fatal("правится")
+	}
+}
+
+// Neovim получает копии настроек показа: отправляет их другая горутина.
+func TestPropsArgsCopied(t *testing.T) {
+	m := model{tree: treeState{shown: map[string]bool{"а": true}, own: map[string]map[string]bool{"n.md": {"б": true}}}, base: t.TempDir()}
+	args := m.shownArgs()
+	m.tree.shown["в"], m.tree.own["n.md"]["г"] = true, true
+	if len(args["all"].(map[string]bool)) != 1 || len(args["own"].(map[string]map[string]bool)["n.md"]) != 1 {
+		t.Fatalf("%v", args)
+	}
+}
+
+// Tab идёт мимо галочки, а от новой даты — дальше её, а не к первому свойству.
+func TestPropsTab(t *testing.T) {
+	lv := newProps(t, propText)
+	lv.press("down down enter tab")
+	if f := lv.m.panel.field; f == nil || f.name != "оценка" {
+		t.Fatalf("после списка: %+v", f)
+	}
+	lv.press("esc ctrl+a 'срок enter 'date enter '05 tab")
+	if f := lv.m.panel.field; f != nil || lv.m.panel.props.cur != propKey+"срок" || !strings.Contains(lv.head(), "\nсрок: ") {
+		t.Fatalf("после новой даты: %+v, %q\n%s", f, lv.m.panel.props.cur, lv.head())
 	}
 }
