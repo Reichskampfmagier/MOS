@@ -316,8 +316,10 @@ func (m model) erased(msg erasedMsg) (model, tea.Cmd) {
 // были, когда задали вопрос: берутся нынешние.
 func (m model) apply(set settings) (model, tea.Cmd) {
 	was := m.set
-	set.TreeW, set.SideW, set.HideTree, set.HideSide = was.TreeW, was.SideW, was.HideTree, was.HideSide
-	set.HidePanel, set.Upper, set.Lower, set.PanelLine = was.HidePanel, was.Upper, was.Lower, was.PanelLine
+	set.TreeW, set.SideW, set.HideTree = was.TreeW, was.SideW, was.HideTree
+	set.HideSide, set.HidePanel, set.HideBericht = was.HideSide, was.HidePanel, was.HideBericht
+	set.HideBoard, set.HideSuper, set.HideGraph, set.SideByType = was.HideBoard, was.HideSuper, was.HideGraph, was.SideByType
+	set.Upper, set.Lower, set.PanelLine = was.Upper, was.Lower, was.PanelLine
 	set.Write, set.Store, set.Folder = was.Write, was.Store, was.Folder
 	m.set = set
 	cmds := []tea.Cmd{m.save()}

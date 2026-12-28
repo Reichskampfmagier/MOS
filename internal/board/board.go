@@ -37,12 +37,12 @@ const (
 	GroupMinH = 3
 )
 
-// Tone — яркость карточки; "" — обычная.
-type Tone string
+// Align — как стоит текст карточки; "" — у левого края.
+type Align string
 
 const (
-	Bright Tone = "bright"
-	Faint  Tone = "dim"
+	TextLeft   Align = "left"
+	TextCenter Align = "center"
 )
 
 // Side — край карточки или группы; "" — выбирается сам.
@@ -78,11 +78,11 @@ const (
 type Extra map[string]json.RawMessage
 
 type Card struct {
-	ID   string
-	X, Y float64
-	W    float64
-	Text string
-	Tone Tone
+	ID    string
+	X, Y  float64
+	W     float64
+	Text  string
+	Align Align
 
 	Extra Extra
 }
@@ -131,7 +131,7 @@ type field struct {
 }
 
 func (c *Card) fields() []field {
-	return []field{{"id", &c.ID, false}, {"x", &c.X, false}, {"y", &c.Y, false}, {"w", &c.W, false}, {"text", &c.Text, false}, {"tone", &c.Tone, c.Tone == ""}}
+	return []field{{"id", &c.ID, false}, {"x", &c.X, false}, {"y", &c.Y, false}, {"w", &c.W, false}, {"text", &c.Text, false}, {"align", &c.Align, c.Align == ""}}
 }
 
 func (g *Group) fields() []field {

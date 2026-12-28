@@ -15,7 +15,8 @@ import (
 )
 
 // Клавиши доски, её меню и подписи в нижней линии. Действуют на выбранное: F — вид, A —
-// выровнять, G — группа вокруг него, X, потом Enter — удалить.
+// выровнять, G — группа вокруг него, X — удалить: без вопроса, как Backspace в тексте,
+// возвращает Ctrl+Z.
 
 const (
 	GroupNewW, GroupNewH = 30, 8 // пустая группа
@@ -34,16 +35,6 @@ func (m model) boardKey(msg tea.KeyPressMsg, k string) (_ model, _ tea.Cmd, ok b
 	if b.menu != nil {
 		m, cmd := m.boardMenuKey(b, k)
 		return m, cmd, true
-	}
-	if b.ask {
-		if k == "x" {
-			return m, nil, true // повторное нажатие ничего не меняет
-		}
-		if b.ask = false; k == "enter" {
-			ids := b.sel
-			return m, m.boardEdit(b, func(d *board.Board) { d.Remove(ids) }), true
-		}
-		return m, nil, true // любая другая клавиша только снимает вопрос
 	}
 	f, drawn := m.boardFrameNow()
 	switch k {
@@ -79,8 +70,10 @@ func (m model) boardKey(msg tea.KeyPressMsg, k string) (_ model, _ tea.Cmd, ok b
 	case "f", "a":
 		b.openMenu(k == "a")
 	case "x":
-		m.err = ""
-		b.ask = len(b.sel) > 0
+		if m.err = ""; len(b.sel) > 0 {
+			ids := b.sel
+			cmd = m.boardEdit(b, func(d *board.Board) { d.Remove(ids) })
+		}
 	case "g":
 		cmd = m.newGroup(b, f)
 	case "ctrl+z", "ctrl+shift+z":
@@ -206,7 +199,7 @@ func (m model) boardPaste(p boardPasteMsg) (model, tea.Cmd) {
 		}
 		return m, m.boardTyped(b)
 	}
-	b.ask, b.menu = false, nil
+	b.menu = nil
 	if g.part != nil && strings.TrimSpace(p.text) == strings.TrimSpace(g.copied) {
 		part := b.data.Renumber(g.part)
 		r, _ := part.Whole()
@@ -331,20 +324,20 @@ func (b *boardTab) lookItems() (out []boardItem) {
 			out = append(out, boardItem{winItem{key: it.key, name: it.name, on: on}, each(func(a *board.Arrow) { a.Ends = it.to })})
 		}
 		if len(arrows) == 1 {
-			out = append(out, boardItem{winItem: winItem{key: "l", name: "label", plain: true}})
+			out = append(out, boardItem{winItem: winItem{key: "t", name: "label", plain: true}})
 		}
 	}
 	if len(cards) > 0 {
-		out = append(out, boardItem{winItem: winItem{name: "card", head: true}})
+		out = append(out, boardItem{winItem: winItem{name: "text", head: true}})
 		for _, it := range []struct {
 			key, name string
-			to        board.Tone
-		}{{"m", "normal", ""}, {"r", "bright", board.Bright}, {"d", "dim", board.Faint}} {
-			on := !slices.ContainsFunc(cards, func(c *board.Card) bool { return c.Tone != it.to })
+			to        board.Align
+		}{{"l", "left", board.TextLeft}, {"m", "center", board.TextCenter}} {
+			on := !slices.ContainsFunc(cards, func(c *board.Card) bool { return alignOf(c) != it.to })
 			out = append(out, boardItem{winItem{key: it.key, name: it.name, on: on}, func(d *board.Board, ids []string) {
 				for _, id := range ids {
 					if c := d.Card(id); c != nil {
-						c.Tone = it.to
+						c.Align = it.to
 					}
 				}
 			}})
@@ -360,6 +353,13 @@ func (b *boardTab) lookItems() (out []boardItem) {
 type arrowLook struct {
 	Shape board.Shape `json:"shape,omitempty"`
 	Ends  board.Ends  `json:"ends,omitempty"`
+}
+
+func alignOf(c *board.Card) board.Align {
+	if c.Align == board.TextCenter {
+		return board.TextCenter
+	}
+	return board.TextLeft
 }
 
 func shapeOf(a *board.Arrow) board.Shape {
@@ -462,8 +462,6 @@ func (m model) boardHints() []theme.KeyHint {
 		return []theme.KeyHint{{Key: "esc", Do: "save"}, {Key: "enter", Do: "new line"}, {Key: "[[", Do: "link"}, {Key: "shift+←→", Do: "select"}, {Key: "ctrl+z", Do: "undo"}}
 	case b.menu != nil:
 		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "choose"}, {Key: "esc", Do: "close"}}
-	case b.ask:
-		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}
 	case !m.write():
 		return []theme.KeyHint{{Key: "+/−", Do: "zoom"}, {Key: "ctrl+click", Do: "open link"}}
 	case len(b.sel) == 0:
@@ -479,11 +477,10 @@ func (m model) boardHints() []theme.KeyHint {
 	return append(h, theme.KeyHint{Key: "g", Do: "group"}, theme.KeyHint{Key: "x", Do: "delete"}, theme.KeyHint{Key: "ctrl+c/v", Do: "copy/paste"}, esc, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
 }
 
-// boardOverlay — поверх доски: меню у выбранного, вопрос об удалении, список файлов
-// после [[.
+// boardOverlay — поверх доски: меню у выбранного, список файлов после [[.
 func (m model) boardOverlay(st theme.Styles, l layout, rows []string) []string {
 	b := m.shownBoard()
-	if b == nil || b.menu == nil && !b.ask && (b.field == nil || len(b.field.offers) == 0) {
+	if b == nil || b.menu == nil && (b.field == nil || len(b.field.offers) == 0) {
 		return rows
 	}
 	f, ok := m.boardFrameNow()
@@ -522,15 +519,6 @@ func (m model) boardOverlay(st theme.Styles, l layout, rows []string) []string {
 	}
 	x0, y0 := cell(r.X, r.Y)
 	x1, _ := cell(r.X+r.W, r.Y)
-	if b.ask {
-		word := "delete?"
-		if n := len(b.sel); n > 1 {
-			word = fmt.Sprintf("delete %d?", n)
-		}
-		chip := st.Chip(theme.Alert, word)
-		w := lipgloss.Width(chip)
-		return overlay(rows, []string{chip}, max(min(x1-w, left+a.w-w), left), min(max(y0-1, 0), a.h-1), l.editW)
-	}
 	items := b.menuItems()
 	win := make([]winItem, len(items))
 	for i, it := range items {

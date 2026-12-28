@@ -46,13 +46,31 @@ func (m model) togglePanel(i int) (model, tea.Cmd) {
 	m.menuSel = i
 	if i == 0 {
 		m.set.HideTree = !m.set.HideTree
-	} else if m.panelOwn() {
-		m.set.HidePanel = !m.set.HidePanel
 	} else {
-		m.set.HideSide = !m.set.HideSide
+		hide := m.hideSide()
+		*hide = !*hide
 	}
 	m.fixFocus()
 	return m, m.save()
+}
+
+// hideSide — спрятана ли панель справа у того, что открыто: у каждого типа файла своё.
+func (m *model) hideSide() *bool {
+	if m.graphOn() {
+		return &m.set.HideGraph
+	}
+	if m.table() != "" {
+		return &m.set.HideSide
+	}
+	switch t, _ := typeOf(m.doc()); t.kind {
+	case kindText:
+		return &m.set.HideBericht
+	case kindBoard:
+		return &m.set.HideBoard
+	case kindSuper:
+		return &m.set.HideSuper
+	}
+	return &m.set.HidePanel
 }
 
 // menuHints — подсказки при открытом меню.
@@ -79,10 +97,7 @@ func (m model) menuBox(st theme.Styles) []string {
 		on, note := !m.set.HideTree, ""
 		switch {
 		case i == 1:
-			if on = !m.set.HideSide; m.panelOwn() {
-				on = !m.set.HidePanel
-			}
-			if on && !l.side {
+			if on = !*m.hideSide(); on && !l.side {
 				note = "not here"
 			}
 		case on && !l.tree:

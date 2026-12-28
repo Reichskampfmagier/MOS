@@ -259,11 +259,7 @@ func TestBoardSelectDelete(t *testing.T) {
 		t.Fatalf("прямоугольник: %v", h.b().sel)
 	}
 	boardShot(t, h.m, "picked")
-	h.key("x", "x")
-	if len(h.file().Cards) != 3 || !strings.Contains(h.m.render(), "delete?") {
-		t.Fatal("двойное X удалило или вопроса нет")
-	}
-	h.key("enter")
+	h.key("x", "x")                                             // сразу, без вопроса; второе — уже не о чем
 	if d := h.file(); len(d.Cards) != 2 || len(d.Arrows) != 1 { // со своими стрелками
 		t.Fatalf("осталось %d карточек, %d стрелок", len(d.Cards), len(d.Arrows))
 	}
@@ -340,7 +336,7 @@ func TestBoardArrows(t *testing.T) {
 	}
 	h.click(40, 14, 0)
 	h.b().pick(a[0].ID)
-	h.key("f", "l")
+	h.key("f", "t")
 	h.typ("потому что")
 	h.key("enter")
 	if a = h.file().Arrows; a[0].Text != "потому что" {
@@ -372,7 +368,7 @@ func TestBoardGroups(t *testing.T) {
 		t.Fatalf("размер %+v, был %+v", now, r)
 	}
 	h.click(40, 11.5, 0)
-	h.key("x", "enter")
+	h.key("x")
 	if d = h.file(); len(d.Groups) != 0 || len(d.Cards) != 2 {
 		t.Fatal("удалили группу — а карточки?")
 	}
@@ -390,7 +386,7 @@ func TestBoardReadMode(t *testing.T) {
 	h.m.set.Write = false
 	h.double(10, 1)
 	h.drag(10, 1, 40, 9, 0)
-	h.key("x", "enter", "g", "ctrl+v")
+	h.key("x", "g", "ctrl+v")
 	if h.b().field != nil {
 		t.Fatal("в read открылось поле")
 	}
@@ -399,7 +395,6 @@ func TestBoardReadMode(t *testing.T) {
 	h.b().view = boardView{40, 5, 1}
 	h.click(10, 1, 0)
 	h.send(tea.KeyPressMsg{Code: 'ч', Text: "ч"})
-	h.key("enter")
 	h.want("два")
 }
 
@@ -495,7 +490,7 @@ func TestBoardKeepsText(t *testing.T) {
 	// Удаление не записалось — карточка снова на экране.
 	h.click(60, 1, 0)
 	os.Chmod(h.m.base, 0o500)
-	h.key("x", "enter")
+	h.key("x")
 	os.Chmod(h.m.base, 0o700)
 	if h.b().data.Card("2") == nil {
 		t.Fatal("карточки нет на экране, а в файле есть")
@@ -541,5 +536,33 @@ func TestBoardMenus(t *testing.T) {
 	h.key("ctrl+i")
 	if h.b().menu != nil {
 		t.Fatal("меню осталось в read")
+	}
+}
+
+// F у карточки — текст слева или по центру; отметка яркости из старого файла цела.
+func TestBoardCenter(t *testing.T) {
+	h := hand(t, strings.Replace(twoCards, `"text":"один"`, `"text":"один","tone":"dim"`, 1))
+	h.b().pick("1", "2")
+	h.key("f", "m", "esc")
+	if d := h.file(); d.Card("1").Align != board.TextCenter || d.Card("2").Align != board.TextCenter || string(d.Card("1").Extra["tone"]) != `"dim"` {
+		t.Fatalf("%+v", d.Cards)
+	}
+	h.key("esc")
+	boardShot(t, h.m, "center")
+	// Щелчок по первой букве ставит каретку перед ней: слева от неё — половина пустого.
+	h.double(10, 1)
+	h.down(14, 1, 0) // поля 2, текст 26, слово из 4: слева 11, слово с 13-го знака
+	h.up(14, 1, 0)
+	if f := h.b().field; f == nil || f.pos != 1 {
+		t.Fatalf("каретка %+v", f)
+	}
+	h.key("enter", "esc")
+	if c := h.file().Card("1"); c.Text != "о\nдин" || c.Align != board.TextCenter {
+		t.Fatalf("%+v", c)
+	}
+	h.b().pick("1")
+	h.key("f", "l")
+	if h.file().Card("1").Align != board.TextLeft {
+		t.Fatal("обратно не вернулось")
 	}
 }

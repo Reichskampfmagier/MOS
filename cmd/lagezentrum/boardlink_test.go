@@ -77,7 +77,7 @@ func TestBoardOffer(t *testing.T) {
 // Свойства доски правятся в боковой панели; карточек это не касается.
 func TestBoardProps(t *testing.T) {
 	h := hand(t, fishBoard)
-	h.m.width, h.m.focus, h.m.set.HidePanel = 190, focusSide, false
+	h.m.width, h.m.focus, h.m.set.HideBoard = 190, focusSide, false
 	h.m.set.Upper = screenProps
 	if !h.m.panelOn() || !h.m.panelMerged() {
 		t.Fatal("панель не одна")

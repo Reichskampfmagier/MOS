@@ -159,6 +159,26 @@ func TestPanelHide(t *testing.T) {
 	if m = pressed(t, m, "alt+right"); m.focus != focusEditor {
 		t.Fatal("фокус в спрятанной")
 	}
+	m.file = "Журнал.brht"
+	m.tabs = []string{m.file}
+	if !m.layout().side {
+		t.Fatal("у журнала спрятана вместе с заметкой")
+	}
+	if m = pressed(t, m, "alt+v right esc"); m.layout().side || !m.set.HideBericht {
+		t.Fatalf("%+v", m.set)
+	}
+}
+
+// Прежняя общая видимость достаётся каждому типу, один раз.
+func TestPanelHideOld(t *testing.T) {
+	s := settings{HidePanel: true}.byType()
+	if !s.HideBericht || !s.HideBoard || !s.HideSuper || s.HideSide || s.HideGraph {
+		t.Fatalf("%+v", s)
+	}
+	s.HideBoard = false
+	if s = s.byType(); s.HideBoard {
+		t.Fatal("досталась снова")
+	}
 }
 
 // В архиве графа нет.

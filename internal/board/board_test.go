@@ -28,7 +28,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b.Cards) != 2 || b.Cards[1].Y != 0.5 || b.Cards[1].Tone != Bright || b.Groups[0].Name != "Щука" || b.Arrows[0].FromSide != Right || b.Arrows[0].ToSide != Auto {
+	if len(b.Cards) != 2 || b.Cards[1].Y != 0.5 || b.Cards[1].Extra["tone"] == nil || b.Groups[0].Name != "Щука" || b.Arrows[0].FromSide != Right || b.Arrows[0].ToSide != Auto {
 		t.Fatalf("%+v", b)
 	}
 	got, err := b.Format()

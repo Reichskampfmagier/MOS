@@ -256,58 +256,52 @@ func (p *boardPainter) card(s boardScene, c board.Card) {
 	if !p.seen(r) {
 		return
 	}
-	text, edge, fill := p.c.text, p.c.dot, p.c.plate
-	switch c.Tone {
-	case board.Bright:
-		text, edge = p.c.top, p.c.text
-	case board.Faint:
-		text, edge, fill = p.c.dot, p.c.rule, 0
-	}
-	wide := p.thin(1)
+	text, edge, wide := p.c.text, p.c.dot, p.thin(1)
 	if s.target.id == c.ID {
 		edge = p.c.text
 	}
 	if s.sel[c.ID] {
 		edge, wide = p.c.top, p.thin(2)
 	}
-	p.box(r, fill, 1, edge, wide)
+	p.box(r, p.c.plate, 1, edge, wide)
 	x, y := p.f.scale()
 	if y < boardLeast {
-		p.firstLine(r, c.Text, text)
+		p.firstLine(r, c, text)
 		return
 	}
 	runes := []rune(c.Text)
-	links := cardLinks(c.Text)
-	for i, l := range board.Wrap(runes, board.TextW(c.W)) {
-		top := r.Y + (0.5+float64(i))*y
+	links, w := cardLinks(c.Text), board.TextW(c.W)
+	for i, l := range board.Wrap(runes, w) {
+		left, top := r.X+float64(board.Pad+c.Align.Lead(runes, l, w))*x, r.Y+(0.5+float64(i))*y
 		if top > p.h || top+y < 0 {
 			continue
 		}
 		if s.typing != nil && s.typing.id == c.ID {
-			p.marked(*s.typing, l.From, l.To, r.X+board.Pad*x, top, x, y)
+			p.marked(*s.typing, l.From, l.To, left, top, x, y)
 		}
-		p.text(r.X+board.Pad*x, top, runes[l.From:l.To], x, y, text)
+		p.text(left, top, runes[l.From:l.To], x, y, text)
 		for _, k := range links {
 			if a, b := max(k.from, l.From), min(k.to, l.To); a < b {
 				from, to := runesW(runes[l.From:a]), runesW(runes[l.From:b])
-				p.under(r.X+(board.Pad+float64(from))*x, r.X+(board.Pad+float64(to))*x, top+y*0.93, text)
+				p.under(left+float64(from)*x, left+float64(to)*x, top+y*0.93, text)
 			}
 		}
 	}
 	if t := s.typing; t != nil && t.id == c.ID && p.f.caret {
-		row, col := spotOf(runes, board.Wrap(runes, board.TextW(c.W)), t.pos)
-		p.caret(r.X+(board.Pad+float64(min(col, board.TextW(c.W))))*x, r.Y+(0.5+float64(row))*y, y)
+		lines := board.Wrap(runes, w)
+		row, col := spotOf(runes, lines, t.pos)
+		p.caret(r.X+float64(board.Pad+min(col+c.Align.Lead(runes, lines[row], w), w))*x, r.Y+(0.5+float64(row))*y, y)
 	}
 }
 
 // firstLine — первая строка карточки крупнее, чем была бы: по середине высоты.
-func (p *boardPainter) firstLine(r board.Rect, s string, c uint8) {
+func (p *boardPainter) firstLine(r board.Rect, card board.Card, c uint8) {
 	px := int(min(boardWord*float64(p.f.ch), r.H*0.9))
 	cw := p.names.charW(px)
 	if float64(px) < boardTiny || r.W < 5*cw {
 		return
 	}
-	runes := []rune(s)
+	runes := []rune(card.Text)
 	from := 0
 	for from < len(runes) && (runes[from] == '\n' || runes[from] == ' ') {
 		from++
@@ -316,7 +310,11 @@ func (p *boardPainter) firstLine(r board.Rect, s string, c uint8) {
 	if i := slices.Index(runes, '\n'); i >= 0 {
 		runes = runes[:i]
 	}
-	p.words(r.X+cw, r.Y+(r.H-float64(px))/2, runes, r.W-2*cw, px, c)
+	left := cw
+	if card.Align == board.TextCenter {
+		left = max((r.W-float64(runesW(runes))*cw)/2, cw)
+	}
+	p.words(r.X+left, r.Y+(r.H-float64(px))/2, runes, r.W-2*cw, px, c)
 }
 
 func runesW(r []rune) int {

@@ -66,5 +66,21 @@ func Wrap(text []rune, w int) []Line {
 // TextW — ширина текста карточки шириной w.
 func TextW(w float64) int { return max(int(w)-2*Pad, 1) }
 
+// Lead — сколько знаков пусто слева от строки l текста шириной w: у карточки по центру —
+// половина лишнего места. Пробел, на котором перенесли, не в счёт.
+func (a Align) Lead(text []rune, l Line, w int) int {
+	if a != TextCenter {
+		return 0
+	}
+	n := 0
+	for i := l.From; i < l.To; i++ {
+		n += RuneW(text[i])
+	}
+	for i := l.To; n > w && i > l.From && unicode.IsSpace(text[i-1]); i-- {
+		n -= RuneW(text[i-1])
+	}
+	return max((w-n)/2, 0)
+}
+
 // Height — высота карточки в строках.
 func (c Card) Height() float64 { return float64(len(Wrap([]rune(c.Text), TextW(c.W)))) + 1 }

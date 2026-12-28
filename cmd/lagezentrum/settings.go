@@ -24,11 +24,20 @@ type settings struct {
 	TreeW    int  `json:"treeWidth,omitempty"` // ширина дерева; 0 — TreeWDef
 	HideTree bool `json:"hideTree,omitempty"`  // дерево спрятано (меню Alt+V)
 	SideW    int  `json:"sideWidth,omitempty"` // то же — у бокового меню таблицы (side.go)
-	HideSide bool `json:"hideSide,omitempty"`
 
-	// Боковая панель заметки (notepanel.go): спрятана ли, какие экраны выбраны и где
-	// линия между ними, в тысячных высоты; нулевые — первые экраны и квадратный верх.
-	HidePanel bool   `json:"hidePanel,omitempty"`
+	// Панель справа спрятана — отдельно для каждого типа файла (Alt+V, menu.go).
+	// SideByType — уже отдельно: раньше у таблиц и графа было одно на двоих (hideSide), у
+	// остальных — другое (hidePanel).
+	HideSide    bool `json:"hideSide,omitempty"`  // база данных
+	HidePanel   bool `json:"hidePanel,omitempty"` // заметка
+	HideBericht bool `json:"hideBerichtPanel,omitempty"`
+	HideBoard   bool `json:"hideBoardPanel,omitempty"`
+	HideSuper   bool `json:"hideSuperPanel,omitempty"`
+	HideGraph   bool `json:"hideGraphPanel,omitempty"`
+	SideByType  bool `json:"sideByType,omitempty"`
+
+	// Боковая панель заметки (notepanel.go): какие экраны выбраны и где линия между ними, в
+	// тысячных высоты; нулевые — первые экраны и квадратный верх.
 	Upper     string `json:"panelUpper,omitempty"`
 	Lower     string `json:"panelLower,omitempty"`
 	PanelLine int    `json:"panelSplit,omitempty"`
@@ -94,12 +103,23 @@ func loadSettings() (settings, error) {
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
+		return s.byType(), nil
 	}
 	if err != nil {
 		return s, err
 	}
-	return s, json.Unmarshal(data, &s)
+	err = json.Unmarshal(data, &s)
+	return s.byType(), err
+}
+
+// byType — видимость панели — отдельно по типам: прежняя общая достаётся каждому.
+func (s settings) byType() settings {
+	if !s.SideByType {
+		s.HideGraph = s.HideSide
+		s.HideBericht, s.HideBoard, s.HideSuper = s.HidePanel, s.HidePanel, s.HidePanel
+		s.SideByType = true
+	}
+	return s
 }
 
 // save записывает настройки.

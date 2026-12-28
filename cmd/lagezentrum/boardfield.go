@@ -115,7 +115,7 @@ func (m *model) boardOpen(b *boardTab, f *boardField) tea.Cmd {
 	f.text = []rune(f.was)
 	f.pos, f.from, f.goal, f.shut = len(f.text), len(f.text), -1, -1
 	f.picked, f.before = time.Now(), b.view
-	b.field, b.menu, b.ask, b.press, b.hover = f, nil, false, boardPress{}, boardHit{}
+	b.field, b.menu, b.press, b.hover = f, nil, boardPress{}, boardHit{}
 	b.touch()
 	b.pick(f.id())
 	if fr, ok := m.boardFrameNow(); ok {
@@ -192,6 +192,14 @@ func spotOf(text []rune, lines []board.Line, pos int) (row, col int) {
 	for row = len(lines) - 1; row > 0 && lines[row].From > pos; row-- {
 	}
 	return row, runesW(text[lines[row].From:pos])
+}
+
+// lead — сколько знаков пусто слева от строки row: у карточки по центру.
+func (f *boardField) lead(lines []board.Line, row int) int {
+	if f.oneLine() {
+		return 0
+	}
+	return f.card.Align.Lead(f.text, lines[min(max(row, 0), len(lines)-1)], board.TextW(f.card.W))
 }
 
 // posAt — знак в строке row у столбца col.
@@ -343,7 +351,7 @@ func (m model) boardFieldKey(b *boardTab, msg tea.KeyPressMsg, k string) (model,
 		to = wordAt(f.text, f.pos, 1)
 	case "up", "down":
 		if goal = f.goal; goal < 0 {
-			goal = col
+			goal = f.lead(lines, row) + col
 		}
 		switch d := map[string]int{"up": -1, "down": 1}[key]; {
 		case row+d < 0:
@@ -351,7 +359,7 @@ func (m model) boardFieldKey(b *boardTab, msg tea.KeyPressMsg, k string) (model,
 		case row+d >= len(lines):
 			to = len(f.text)
 		default:
-			to = posAt(f.text, lines, row+d, goal)
+			to = posAt(f.text, lines, row+d, goal-f.lead(lines, row+d))
 		}
 	case "home":
 		to = lines[row].From
@@ -530,8 +538,9 @@ func (b *boardTab) caretRect(f boardFrame, names *graphNames) (board.Rect, bool)
 		cw = names.charW(int(r.H + 0.5))
 		left, top, ch = r.X, r.Y, r.H
 	}
-	row, col := spotOf(x.text, x.lines(), x.pos)
-	return board.Rect{X: left + float64(col)*cw, Y: top + float64(row)*ch, W: 1, H: ch}, true
+	lines := x.lines()
+	row, col := spotOf(x.text, lines, x.pos)
+	return board.Rect{X: left + float64(x.lead(lines, row)+col)*cw, Y: top + float64(row)*ch, W: 1, H: ch}, true
 }
 
 // reveal — сдвинуть поле, чтобы то, что правят, было видно: целиком, а не влезает — каретка.
@@ -571,5 +580,5 @@ func (b *boardTab) fieldAt(f boardFrame, names *graphNames, p board.Vec) (pos in
 	if p.Y < top {
 		row = 0
 	}
-	return posAt(x.text, lines, row, max(int((p.X-left)/cw+0.5), 0)), r.Grow(float64(f.cw)/2, float64(f.ch)/4).Has(p)
+	return posAt(x.text, lines, row, max(int((p.X-left)/cw+0.5)-x.lead(lines, row), 0)), r.Grow(float64(f.cw)/2, float64(f.ch)/4).Has(p)
 }

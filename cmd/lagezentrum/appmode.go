@@ -123,8 +123,8 @@ func (m model) toggleMode() (model, tea.Cmd) {
 	}
 	m.set.Write = !m.set.Write
 	m.format.open = false
-	if b := m.shownBoard(); b != nil { // меню и вопрос — от прежнего режима
-		b.menu, b.ask = nil, false
+	if b := m.shownBoard(); b != nil { // меню — от прежнего режима
+		b.menu = nil
 	}
 	m.ed.save() // смена режима — автосохранение
 	if m.scr != nil {

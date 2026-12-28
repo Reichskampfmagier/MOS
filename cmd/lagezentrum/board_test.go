@@ -48,7 +48,7 @@ func boardModel(t testing.TB, text string, w, h int) model {
 	put(t, b, "Рыба.board", text)
 	m := treeModel(tt, b)
 	m.width, m.height, m.open, m.focus, m.set.HideSide, m.set.Write = w, h, true, focusEditor, true, true
-	m.set.HidePanel = true // доска — во всю ширину
+	m.set.HideBoard = true // доска — во всю ширину
 	m.cw, m.ch, m.ready = 10, 20, true
 	m.tabs, m.nums = []string{"Рыба.board"}, []int{1}
 	return drive(tt, m, nil)

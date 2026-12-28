@@ -52,7 +52,6 @@ type boardTab struct {
 	sel    []string    // выбранное: карточки, группы, стрелки
 	field  *boardField // набирают текст (boardfield.go)
 	menu   *boardMenu
-	ask    bool         // «delete?»
 	seen   *board.Board // то, что видно: data вместе с недоделанным (now)
 	rects  []board.Rect // места его карточек
 	seenAt int
@@ -154,7 +153,6 @@ func (b *boardTab) pick(ids ...string) {
 		b.sel = ids
 		b.touch()
 	}
-	b.ask = false
 	b.checkMenu()
 }
 

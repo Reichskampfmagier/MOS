@@ -150,13 +150,13 @@ func (m model) layout() layout {
 		l.most = m.set.textMax()
 		l = l.column()
 	}
-	if !l.small && !m.set.HideSide && m.table() != "" {
+	if !l.small && !*m.hideSide() && m.table() != "" {
 		l = l.withSide(m.set.SideW, SideTableMin, m.focus == focusSide && !m.help)
 	}
-	if !l.small && !m.set.HideSide && m.graphOn() { // graphside.go
+	if !l.small && !*m.hideSide() && m.graphOn() { // graphside.go
 		l = l.withSide(m.set.SideW, GraphRoom, m.focus == focusSide && !m.help)
 	}
-	if !l.small && !m.set.HidePanel && m.panelOn() {
+	if !l.small && !*m.hideSide() && m.panelOn() {
 		if l = l.withSide(m.set.SideW, map[bool]int{false: NoteRoom, true: BoardRoom}[m.board() != ""], m.focus == focusSide && !m.help); !l.over {
 			l = l.column()
 		}
@@ -763,7 +763,7 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 	if m.stamp != nil {
 		return stampHints(), true
 	}
-	if b := m.shownBoard(); b != nil && m.focus == focusEditor && (b.field != nil || b.menu != nil || b.ask) {
+	if b := m.shownBoard(); b != nil && m.focus == focusEditor && (b.field != nil || b.menu != nil) {
 		return m.boardHints(), true
 	}
 	var h []theme.KeyHint

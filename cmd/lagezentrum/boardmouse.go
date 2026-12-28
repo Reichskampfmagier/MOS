@@ -290,9 +290,6 @@ func (m model) boardClick(b *boardTab, ms tea.Mouse) (_ model, _ tea.Cmd, done b
 	case b.menu != nil:
 		b.menu = nil // щелчок мимо меню только закрывает его
 		return m, nil, true
-	case b.ask:
-		b.ask = false
-		return m, nil, true
 	}
 	return m, nil, false
 }
