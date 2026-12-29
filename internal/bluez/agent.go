@@ -63,10 +63,11 @@ type agent struct {
 	asks chan Ask
 
 	mu      sync.Mutex
-	pairing map[dbus.ObjectPath]int // к кому подключаемся сами
-	stop    chan struct{}           // снять текущий вопрос; nil — вопроса нет
-	about   dbus.ObjectPath         // о каком устройстве текущий вопрос
-	n       int                     // номер последнего вопроса
+	pairing map[dbus.ObjectPath]int  // к кому подключаемся сами
+	stop    chan struct{}            // снять текущий вопрос; nil — вопроса нет
+	about   dbus.ObjectPath          // о каком устройстве текущий вопрос
+	n       int                      // номер последнего вопроса
+	let     map[dbus.ObjectPath]bool // кого впустил человек, а сопряжение ещё не кончилось
 }
 
 // NextAsk ждёт следующий вопрос о сопряжении.
@@ -107,6 +108,26 @@ func (a *agent) mine(dev dbus.ObjectPath) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.pairing[dev] > 0
+}
+
+// allowed — человек впустил устройство, которое попросилось само.
+func (a *agent) allowed(dev dbus.ObjectPath) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.let == nil {
+		a.let = map[dbus.ObjectPath]bool{}
+	}
+	a.let[dev] = true
+}
+
+// welcome — сопряжённое устройство dev впустил человек: ему надо доверять, иначе
+// без окна (на экране входа) оно само не подключится. Отвечает один раз.
+func (a *agent) welcome(dev dbus.ObjectPath) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ok := a.let[dev]
+	delete(a.let, dev)
+	return ok
 }
 
 // begin — новый вопрос q вместо прежнего: даёт ему номер.
@@ -170,6 +191,7 @@ func (a *agent) ask(sender dbus.Sender, q Ask) (string, *dbus.Error) {
 		if !r.ok {
 			return "", rejected
 		}
+		a.allowed(q.Device)
 		return r.text, nil
 	case <-stop:
 		return "", canceled
@@ -181,6 +203,7 @@ func (a *agent) show(sender dbus.Sender, dev dbus.ObjectPath, code string, enter
 	if !a.fromBluez(sender) {
 		return rejected
 	}
+	a.allowed(dev) // код с нашего экрана набирает сам человек
 	q := Ask{Kind: AskType, Device: dev, Code: code, Entered: entered}
 	stop := a.begin(&q)
 	select {

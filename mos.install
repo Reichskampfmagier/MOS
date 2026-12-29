@@ -26,6 +26,7 @@ enable_greeter() {
 enable_bluetooth() {
 	mark=/var/lib/mos/bluetooth-enabled
 	[ -e "$mark" ] && return
+	[ "$(systemctl is-enabled bluetooth.service 2>/dev/null)" = masked ] && return 0
 	if systemctl enable bluetooth.service >/dev/null 2>&1; then
 		mkdir -p /var/lib/mos && touch "$mark"
 		[ -d /run/systemd/system ] && systemctl start --no-block bluetooth.service >/dev/null 2>&1

@@ -162,6 +162,14 @@ func TestIncoming(t *testing.T) {
 	}
 	q.Reply(true, "") // поздно — ничего не случается
 
+	// Впустили и сопряглись — доверяем: дальше подключается само.
+	pal := f.add("AA:00:00:00:00:09", map[string]any{"Name": "Pal"})
+	res = ask("RequestConfirmation", pal, uint32(1))
+	c.NextAsk().Reply(true, "")
+	<-res
+	f.put(pal, ifDevice, "Paired", true)
+	until(t, c, "trusted", func(s Snapshot) bool { return s.Devices[len(s.Devices)-1].Trusted })
+
 	// Службы (звук, ввод): незнакомому — нет, знакомому — да.
 	if err := f.ask("AuthorizeService", dev, "110b").Err; name(err) != errPrefix+"Rejected" {
 		t.Fatal(err)

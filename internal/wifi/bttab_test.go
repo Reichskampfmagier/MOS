@@ -81,7 +81,7 @@ func drain(m model, cmd tea.Cmd) model {
 		return m
 	}
 	switch msg.(type) {
-	case btAirMsg, btPowerMsg, btOpMsg, btEnableMsg:
+	case btAirMsg, btAirTickMsg, btPowerMsg, btOpMsg, btEnableMsg:
 		mm, next := m.Update(msg)
 		return drain(mm.(model), next)
 	}
@@ -312,8 +312,12 @@ func TestBTPairing(t *testing.T) {
 	f.calls()
 	m = send(m, btAskMsg{N: 1, Kind: bluez.AskType, Device: "/keys", Code: "123456", Entered: 2, Mine: true})
 	has(t, m, "Keys · keyboard", "type it on the device and press Enter", "2 of 6 typed", "▀█  ▀▀█ ▀▀█ █ █ █▀▀ █▀▀")
+	m = send(m, btStateMsg{Snap: btSnap(kb)}) // снимки приходят и во время сопряжения
 	m = send(m, btAskMsg{N: 1, Kind: bluez.AskGone})
 	hasNot(t, m, "type it on")
+	if m.cursor != 0 { // не на radio: следующий Enter выключил бы Bluetooth
+		t.Fatalf("cursor %d after pairing", m.cursor)
+	}
 	m = send(m, btAskMsg{N: 2, Kind: bluez.AskType, Device: "/keys", Code: "123456", Mine: true})
 	m = send(m, btAskMsg{N: 1, Kind: bluez.AskGone}) // про прежний вопрос
 	has(t, m, "type it on")
@@ -329,10 +333,14 @@ func TestBTPairing(t *testing.T) {
 	m.bt.picked = time.Now().Add(-guard)
 	m = tap(m, tea.KeyEnter)
 	hasNot(t, m, "same code?")
+	m = send(m, btAskMsg{N: 3, Kind: bluez.AskMatch, Device: "/keys", Code: "000042", Mine: true})
+	m = tap(m, tea.KeyEnter) // Enter предназначался строке списка
+	has(t, m, "same code?")
+	m = send(m, btAskMsg{N: 3, Kind: bluez.AskGone})
 
 	m = send(m, btAskMsg{N: 4, Kind: bluez.AskEnter, Device: "/keys", Digits: true, Mine: true})
 	m = typeText(m, "12a34567")
-	has(t, m, "its code  123456")
+	has(t, m, "its code  123456", "! ")
 	m = tap(m, tea.KeyEscape)
 	hasNot(t, m, "its code")
 
@@ -387,4 +395,52 @@ func TestBTWindowFits(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Неудача у подключённого устройства не пропадает со следующим снимком.
+func TestBTErrorStays(t *testing.T) {
+	d := knownDev("/sp", "Speaker")
+	d.Connected = true
+	m, f, _ := btOpen(t, btSnap(d))
+	f.err = errors.New("busy")
+	m = tap(m, tea.KeyEnter)
+	m = send(m, btStateMsg{Snap: btSnap(d)})
+	has(t, m, "! busy")
+}
+
+// Поиск не начался — пробуем снова сами.
+func TestBTSearchRetry(t *testing.T) {
+	m, f, _ := btOpen(t, btSnap())
+	f.calls()
+	f.err = errors.New("busy")
+	mm, cmd := m.Update(btAirMsg{true, f.err})
+	m = mm.(model)
+	if has(t, m, "search: busy"); cmd == nil {
+		t.Fatal("no retry")
+	}
+	f.err, m.bt.airAt = nil, time.Now().Add(-airRetry)
+	m = send(m, btAirTickMsg{})
+	if got := f.calls(); got != "search true | show true" {
+		t.Fatal(got)
+	}
+	hasNot(t, m, "search: busy")
+}
+
+// Блокировка убрала модуль целиком — включить его всё равно можно.
+func TestBTAdapterGoneWithBlock(t *testing.T) {
+	m, f, _ := btOpen(t, bluez.Snapshot{Running: true, Hardware: true, Block: radio.State{Soft: true}})
+	has(t, m, "× off")
+	m = tap(m, tea.KeyEnter)
+	if got := f.calls(); got != "power true" {
+		t.Fatal(got)
+	}
+}
+
+// Пароль системы спросили, когда ушли на другую вкладку: поле должно быть видно.
+func TestBTAuthVisible(t *testing.T) {
+	m, _, _ := btOpen(t, bluez.Snapshot{Hardware: true})
+	mm, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = tap(mm.(model), tea.KeyRight)
+	m = send(m, authRequestMsg{authRequest{User: "alice", Done: make(chan struct{})}})
+	has(t, m, "password for alice")
 }

@@ -44,6 +44,7 @@ SimpleEventHook {
     },
   },
   execute = function (event)
-    seen [tostring (event:get_subject () ["bound-id"])] = nil
+    -- У самого устройства номера уже нет (bound-id сброшен), он остался в событии.
+    seen [event:get_properties () ["object.id"]] = nil
   end
 }:register ()

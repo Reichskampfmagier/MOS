@@ -58,7 +58,7 @@ func showBluetooth(conn *dbus.Conn) error {
 // переключить на неё и показать.
 func openBluetooth() error {
 	unit := wifi.WindowUnit
-	if exec.Command("systemctl", "--user", "is-active", "--quiet", unit).Run() != nil {
+	if !windowOpen() {
 		exec.Command("systemctl", "--user", "reset-failed", unit).Run()
 		if err := exec.Command("systemctl", "--user", "set-environment", tabEnv+"=bluetooth").Run(); err != nil {
 			return err

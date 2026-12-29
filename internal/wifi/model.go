@@ -617,9 +617,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v := m.secret; v != nil && v.pass == nil && v.err == "" && !v.open {
 			a.what = strings.TrimSuffix(askText[map[revealKind]string{showPassword: "p", showQR: "g"}[v.kind]], "?")
 			v.auth = a
-		} else if m.bt.enabling && m.bt.auth == nil {
+		} else if m.bt.enabling && m.bt.auth == nil && m.field == nil && m.vpn.add == nil && !m.leaving {
 			a.what = "turn on bluetooth service"
 			m.bt.auth = a
+			if m.tab != tabBT { // поле видно только там
+				return m, tea.Batch(m.openTab(tabBT), m.waitAuth(), a.watch())
+			}
 		} else if m.vpn.authFor != "" && m.vpn.auth == nil && !m.leaving {
 			a.what = "delete " + m.vpn.authFor
 			if m.vpn.authFor == authForAdd {

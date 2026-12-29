@@ -10,7 +10,7 @@
 // Команда bluetooth — та же программа (ссылка на wifi), сразу с вкладкой
 // bluetooth:
 //
-//	bluetooth        — строчная;
+//	bluetooth        — строчная; окно wifi открыто — переключить его;
 //	bluetooth --open — в окне; оно уже открыто — переключить вкладку.
 package main
 
@@ -36,6 +36,11 @@ func main() {
 		usage = "usage: bluetooth [--open]"
 	}
 	switch args := os.Args[1:]; {
+	case len(args) == 0 && bluetooth && windowOpen():
+		if err := openBluetooth(); err != nil {
+			fail(err)
+		}
+		return
 	case len(args) == 0:
 	case len(args) == 1 && bluetooth && args[0] == "--open":
 		if err := openBluetooth(); err != nil {
@@ -92,10 +97,15 @@ func run(m tea.Model, finish func(), started func(*tea.Program), opts ...tea.Pro
 	return err
 }
 
+// windowOpen — окно wifi уже открыто.
+func windowOpen() bool {
+	return exec.Command("systemctl", "--user", "is-active", "--quiet", wifi.WindowUnit).Run() == nil
+}
+
 // toggle — окно открыто — закрыть (остановить его службу), нет — открыть.
 func toggle() error {
 	unit := wifi.WindowUnit
-	if exec.Command("systemctl", "--user", "is-active", "--quiet", unit).Run() == nil {
+	if windowOpen() {
 		return exec.Command("systemctl", "--user", "stop", unit).Run()
 	}
 	exec.Command("systemctl", "--user", "reset-failed", unit).Run() // после неудачных запусков

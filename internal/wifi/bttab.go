@@ -82,6 +82,7 @@ type btData struct {
 	query  *bluez.Ask // код или вопрос о сопряжении — вместо списка
 	text   []rune     // вводимый код (AskEnter)
 	picked time.Time  // когда вопрос появился
+	bad    string     // что не так с введённым
 
 	enabling bool       // включаем службу bluetooth
 	wantOn   bool       // служба включится — включить и сам модуль
@@ -108,7 +109,8 @@ type (
 		op  btOp
 		err error
 	}
-	btEnableMsg struct{ err error }
+	btEnableMsg  struct{ err error }
+	btAirTickMsg struct{} // пора попробовать поиск снова
 	// showTabMsg — попросили открыть вкладку bluetooth (команда bluetooth при
 	// открытом окне).
 	showTabMsg struct{}
@@ -118,8 +120,8 @@ type (
 // прекратил: видимость, например, он сам снимает через три минуты.
 const airRetry = 5 * time.Second
 
-// guard — сколько незваный вопрос не слушает клавиш: Enter, который человек
-// уже нажимал в списке, не должен впустить чужое устройство.
+// guard — сколько вопрос не слушает клавиш: Enter, который человек уже нажимал
+// в списке, не должен ни впустить чужое устройство, ни подтвердить код.
 const guard = time.Second
 
 // lowBattery — с какого заряда он показывается тревожно; уведомление
@@ -242,6 +244,10 @@ func (b btData) system() status {
 		return status{kind: kFailed, reason: errNoBT}
 	case !b.snap.Running:
 		return status{kind: kOff, reason: bluez.ErrOff.Error()}
+	case a == nil && b.snap.Block.Hard:
+		return status{kind: kHardOff}
+	case a == nil && b.snap.Block.Soft:
+		return status{kind: kOff} // модуль исчез вместе с блокировкой
 	case a == nil:
 		return status{kind: kFailed, reason: errNoBT}
 	}
@@ -330,13 +336,14 @@ func (m model) btUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 	b := &m.bt
 	switch msg := msg.(type) {
 	case btStateMsg:
+		was := b.connected()
 		b.loaded, b.snap, b.err = true, msg.Snap, msg.Err
 		if raw := b.system(); b.actErr != "" && (b.lastOn && raw.on() || !b.lastOn && raw.kind == kOff) {
 			b.actErr = "" // не вышло у нас, но вышло иначе
 		}
 		for _, d := range b.connected() {
-			if b.op[d.Path] == btNone {
-				delete(b.errs, d.Path)
+			if !slices.ContainsFunc(was, func(o bluez.Device) bool { return o.Path == d.Path }) {
+				delete(b.errs, d.Path) // подключилось — прошлая неудача больше не правда
 			}
 		}
 		if d, ok := b.device(b.ask); !ok || !d.Known {
@@ -356,8 +363,12 @@ func (m model) btUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 		b.airBusy, b.air, b.note = false, msg.on, ""
 		if msg.err != nil && msg.on && b.system().on() {
 			b.note = "search: " + bluez.Describe(msg.err)
+			return m, tea.Tick(airRetry, func(time.Time) tea.Msg { return btAirTickMsg{} }), true
 		}
 		return m, m.btAir(), true // пока включали, вкладку могли закрыть
+
+	case btAirTickMsg:
+		return m, m.btAir(), true
 
 	case btPowerMsg:
 		b.busy = false
@@ -424,7 +435,7 @@ func (m model) btAsked(q bluez.Ask) model {
 	}
 	if old := b.query; old == nil || old.Device != q.Device || old.Kind != q.Kind {
 		clear(b.text)
-		b.text, b.picked = nil, time.Now()
+		b.text, b.bad, b.picked = nil, "", time.Now()
 	}
 	b.query, b.ask = &q, ""
 	return m
@@ -440,7 +451,7 @@ func (m *model) btCloseQuery() {
 func (m *model) btPower(on bool) tea.Cmd {
 	b := &m.bt
 	b.busy, b.lastOn, b.actErr = true, on, ""
-	c, path := b.c, b.snap.Adapter.Path
+	c, path := b.c, b.system().devPath // "" — модуль исчез вместе с блокировкой
 	return func() tea.Msg { return btPowerMsg{on, c.Power(path, on)} }
 }
 
@@ -471,7 +482,7 @@ func (m model) btRetry() (tea.Model, tea.Cmd) {
 	case b.busy || b.enabling:
 	case b.actErr != "" && !b.snap.Running:
 		return m.btEnable()
-	case b.actErr != "" && b.snap.Adapter != nil:
+	case b.actErr != "" && b.system().kind != kFailed:
 		return m, m.btPower(b.lastOn)
 	default:
 		b.actErr = ""
@@ -570,8 +581,11 @@ func btCheck(q bluez.Ask) func([]rune) error {
 			return tooLong(n, "characters")
 		}
 		for _, r := range rs {
-			if r > unicode.MaxASCII || !unicode.IsPrint(r) || q.Digits && !unicode.IsDigit(r) {
+			if q.Digits && (r < '0' || r > '9') {
 				return errors.New("digits only")
+			}
+			if r > unicode.MaxASCII || !unicode.IsPrint(r) {
+				return errors.New("latin letters and digits only")
 			}
 		}
 		return nil
@@ -582,7 +596,7 @@ func btCheck(q bluez.Ask) func([]rune) error {
 func (m model) btQueryKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	b := &m.bt
 	q := *b.query
-	if !q.Mine && time.Since(b.picked) < guard {
+	if (!q.Mine || q.Kind == bluez.AskMatch) && time.Since(b.picked) < guard {
 		return m, nil
 	}
 	switch {
@@ -597,8 +611,11 @@ func (m model) btQueryKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil // код набирают на самом устройстве
 	case q.Kind == bluez.AskEnter && k != "enter" && k != "esc" && !(k == "backspace" && len(b.text) == 0):
-		if text, ok, err := editText(msg, b.text, btCheck(q)); ok && err == nil {
-			b.text = text
+		if text, ok, err := editText(msg, b.text, btCheck(q)); ok {
+			b.text, b.bad = text, ""
+			if err != nil {
+				b.bad = err.Error()
+			}
 		}
 		return m, nil
 	case q.Kind == bluez.AskEnter && k == "enter" && len(b.text) == 0:
@@ -715,10 +732,10 @@ func btBattery(st theme.Styles, n int) string {
 	return lipgloss.NewStyle().Foreground(c).Render(t)
 }
 
-// btCharge — заряд цветом: мало — коралловым, со знаком.
+// btCharge — заряд цветом: мало — как слабый сигнал, со знаком.
 func btCharge(st theme.Styles, n int) (color.Color, string) {
 	if n <= lowBattery {
-		return st.Color(theme.Error), theme.GlyphError + " " + strconv.Itoa(n) + "%"
+		return st.Level(1, 4), theme.GlyphError + " " + strconv.Itoa(n) + "%"
 	}
 	return st.Gray[3], strconv.Itoa(n) + "%"
 }
@@ -857,8 +874,11 @@ func btQueryLines(st theme.Styles, b btData, w int, now time.Time) []string {
 	case bluez.AskAllow:
 		out = append(out, "", put(askSegs(st, "allow?")[1]))
 	case bluez.AskEnter:
-		out = append(out, "", put(gray("its code  "), seg{t: string(b.text), c: st.Gray[3], tail: true}, caretSeg(st, now, b.picked)),
-			"", put(gray("it is in its manual · often 0000 or 1234")))
+		in := []seg{gray("its code  "), {t: string(b.text), c: st.Gray[3], tail: true}, caretSeg(st, now, b.picked)}
+		if b.bad != "" {
+			in = append(in, errSeg(st, b.bad))
+		}
+		out = append(out, "", put(in...), "", put(gray("it is in its manual · often 0000 or 1234")))
 	}
 	return out
 }

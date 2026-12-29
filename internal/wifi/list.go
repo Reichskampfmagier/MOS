@@ -305,9 +305,6 @@ func (in listInput) count() int {
 		}
 		return len(in.vpn.confs)
 	case tabBT:
-		if in.bt.query != nil || in.bt.auth != nil {
-			return 0 // вместо списка — вопрос
-		}
 		return len(in.bt.rows())
 	}
 	n := len(in.rows)

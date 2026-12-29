@@ -25,6 +25,25 @@ func TestRead(t *testing.T) {
 	}
 }
 
+func TestBlocked(t *testing.T) {
+	defer func(r string) { Root = r }(Root)
+	Root = t.TempDir()
+	if _, ok := Blocked("bluetooth"); ok {
+		t.Error("found nothing, said yes")
+	}
+	for path, v := range map[string]string{
+		"rfkill0/type": "bluetooth\n", "rfkill0/soft": "1\n", "rfkill0/hard": "0\n",
+		"rfkill1/type": "wlan\n", "rfkill1/soft": "0\n", "rfkill1/hard": "1\n",
+	} {
+		p := filepath.Join(Root, "class/rfkill", path)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(v), 0o644)
+	}
+	if s, ok := Blocked("bluetooth"); !ok || s != (State{Soft: true}) {
+		t.Errorf("%+v %v", s, ok)
+	}
+}
+
 func TestBlockBluetooth(t *testing.T) {
 	defer func(d string) { Dev = d }(Dev)
 	Dev = filepath.Join(t.TempDir(), "rfkill")

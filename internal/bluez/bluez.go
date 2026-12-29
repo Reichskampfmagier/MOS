@@ -67,8 +67,9 @@ type Device struct {
 
 // Snapshot — всё, что известно сейчас.
 type Snapshot struct {
-	Running  bool // служба bluetooth работает
-	Hardware bool // модуль у компьютера есть, даже если служба выключена
+	Running  bool        // служба bluetooth работает
+	Hardware bool        // модуль у компьютера есть, даже если служба выключена
+	Block    radio.State // блокировка переключателем, даже если модуль из-за неё исчез
 	Adapter  *Adapter
 	Devices  []Device // устройства адаптера, по адресу
 }
@@ -91,6 +92,7 @@ type Client struct {
 
 	block  func(on bool) error           // блокировка rfkill (тесты подменяют)
 	blocks func() map[string]radio.State // и её состояние
+	sw     func() (radio.State, bool)    // переключатель Bluetooth, если он есть
 
 	mu      sync.Mutex
 	owner   string          // кто сейчас org.bluez: сменился — агент у прежнего забыт
@@ -114,7 +116,8 @@ func Watch() (*Client, error) {
 
 func newClient(conn *dbus.Conn) (*Client, error) {
 	c := &Client{conn: conn, out: make(chan State, 1), kick: make(chan struct{}, 1),
-		block: radio.BlockBluetooth, blocks: func() map[string]radio.State { return radio.Read("bluetooth") }}
+		block: radio.BlockBluetooth, blocks: func() map[string]radio.State { return radio.Read("bluetooth") },
+		sw: func() (radio.State, bool) { return radio.Blocked("bluetooth") }}
 	c.agent = &agent{c: c, asks: make(chan Ask)}
 	if err := conn.Export(c.agent, agentPath, ifAgent); err != nil {
 		return nil, err
@@ -189,7 +192,8 @@ func get[T any](p props, name string) T {
 // fetch читает всё дерево объектов BlueZ одним вызовом.
 func (c *Client) fetch() (Snapshot, error) {
 	blocks := c.blocks()
-	s := Snapshot{Hardware: len(blocks) > 0}
+	block, found := c.sw()
+	s := Snapshot{Hardware: len(blocks) > 0 || found, Block: block}
 	var owner string
 	if err := call(c.conn, ifDBus, "/org/freedesktop/DBus", readLimit, ifDBus+".GetNameOwner", busName).Store(&owner); err != nil {
 		var de dbus.Error
@@ -235,6 +239,9 @@ func (c *Client) fetch() (Snapshot, error) {
 				d.Battery = min(int(v), 100)
 			}
 		}
+		if d.Known && c.agent.welcome(path) && !d.Trusted {
+			d.Trusted = c.set(path, ifDevice, "Trusted", true) == nil
+		}
 		s.Devices = append(s.Devices, d)
 	}
 	slices.SortFunc(s.Devices, func(a, b Device) int { return strings.Compare(a.Address, b.Address) })
@@ -254,6 +261,7 @@ func (c *Client) setOwner(owner string) {
 		c.mu.Lock()
 		c.owner = "" // не вышло — представимся при следующем чтении
 		c.mu.Unlock()
+		time.AfterFunc(retryAfter, c.Poke)
 	}
 }
 
@@ -314,7 +322,7 @@ func (c *Client) Power(adapter dbus.ObjectPath, on bool) error {
 	if err := c.block(!on); err != nil {
 		return err
 	}
-	if !on {
+	if !on || adapter == "" { // модуль ещё не вернулся: включится сам (AutoEnable)
 		return nil
 	}
 	// Сразу после снятия блокировки модуль ещё поднимается.

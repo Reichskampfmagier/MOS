@@ -33,6 +33,20 @@ func Read(class string) map[string]State {
 	return res
 }
 
+// Blocked — блокировка по всем переключателям вида kind ("bluetooth"). У части
+// ноутбуков переключатель принадлежит плате, а не модулю, и модуль при
+// блокировке исчезает совсем — остаётся только переключатель. ok — он есть.
+func Blocked(kind string) (s State, ok bool) {
+	dirs, _ := filepath.Glob(filepath.Join(Root, "class/rfkill/rfkill*"))
+	for _, d := range dirs {
+		if b, err := os.ReadFile(filepath.Join(d, "type")); err != nil || strings.TrimSpace(string(b)) != kind {
+			continue
+		}
+		s, ok = State{Soft: s.Soft || flag(d, "soft"), Hard: s.Hard || flag(d, "hard")}, true
+	}
+	return s, ok
+}
+
 func flag(dir, name string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, name))
 	return err == nil && strings.TrimSpace(string(b)) == "1"
