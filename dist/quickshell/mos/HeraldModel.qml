@@ -112,7 +112,7 @@ QtObject {
 	function push(p) {
 		if (open)
 			return !hushed && !guarded
-		p = Object.assign({ left: p.kind === "ask" || p.urgent || showFor === 0 ? -1 : showFor * 1000 }, p)
+		p = Object.assign({ left: p.urgent || showFor === 0 ? -1 : showFor * 1000 }, p)
 		if (!mayShow(p)) {
 			if (lasting(p))
 				parked = [p].concat(parked.filter(x => x.id !== p.id))
@@ -133,7 +133,7 @@ QtObject {
 			hide() // окно выдало бы переписку
 		const gone = popups.filter(p => !mayShow(p))
 		const back = parked.filter(mayShow)
-		parked = gone.filter(lasting).concat(parked.filter(p => !mayShow(p)))
+		parked = gone.filter(lasting).map(p => Object.assign({}, p, { left: p.urgent ? -1 : showFor * 1000 || -1 })).concat(parked.filter(p => !mayShow(p)))
 		missed += gone.filter(p => !lasting(p)).reduce((sum, p) => sum + p.count, 0)
 		let next = back.concat(popups.filter(mayShow))
 		if (!hushed && !guarded && missed > 0 && !open) {

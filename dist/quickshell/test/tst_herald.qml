@@ -23,10 +23,13 @@ TestCase {
 		send("firefox", "a"); send("firefox", "b")
 		compare(h.popups.length, 1)
 		compare(h.popups[0].kind, "ask")
-		h.tick(1e6)
-		compare(h.popups.length, 1, "вопрос сам не закрывается")
-		compare(h.notes.length, 1, "ждущее в списке не видно")
-		compare(h.notes[0].waiting, 2)
+		h.tick(6000)
+		compare(h.popups.length, 0, "вопрос с экрана уходит сам")
+		send("firefox", "c"); compare(h.popups.length, 0, "и больше не всплывает")
+		allow("a", "silent"); send("a", "x"); h.show()
+		compare(h.row.kind, "ask", "а в окне стоит первым")
+		compare(h.notes.length, 2, "ждущее в списке не видно")
+		compare(h.notes[0].waiting, 3)
 		compare(beeps, 0)
 	}
 	function test_allow_reveals_waiting() {
@@ -102,7 +105,7 @@ TestCase {
 	function test_question_survives_quiet() {
 		send("new", "x"); h.recording = true; compare(h.popups.length, 0)
 		send("other", "x"); h.recording = false
-		compare(h.popups.length, 2); verify(h.popups.every(p => p.kind === "ask"))
+		compare(h.popups.length, 2); verify(h.popups.every(p => p.kind === "ask" && p.left === 6000))
 	}
 	function test_own_error_returns_into_quiet() {
 		h.recording = true; h.guarded = true; send("mnt", "bad", { urgent: true })

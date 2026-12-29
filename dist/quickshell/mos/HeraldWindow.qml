@@ -132,7 +132,8 @@ Scope {
 			color: "transparent"
 			anchors { top: true; right: true }
 			exclusiveZone: 0
-			margins { top: Math.round(frame.lh * 1.5); right: Math.round(frame.lh / 2) }
+			// В упор к строке sway; идёт запись — под её знаком.
+			margins { top: w.model.recording ? frame.lh : 0; right: Math.round(frame.lh / 2) }
 			implicitWidth: frame.width
 			implicitHeight: frame.height
 			WlrLayershell.layer: WlrLayer.Overlay
