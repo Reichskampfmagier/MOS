@@ -3,7 +3,7 @@
 pkgname=mos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, bluetooth, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum, herald'
+pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, bluetooth, screenspy, superfetch, disktool, defapp, ex, arkancrypt, lagezentrum, herald'
 arch=('x86_64')
 license=('GPL-3.0-only' 'CC-BY-4.0') # MOS — GPL-3.0; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -11,7 +11,7 @@ depends=(
 	'systemd'                                                     # всё: службы, resolved
 	'iwd' 'polkit'                                                # wifi, powermenu
 	'bluez'                                                       # wifi: вкладка bluetooth (служба bluetooth); звук в наушники — pipewire-audio
-	'pacman-contrib'                                              # powermenu: checkupdates
+	'pacman-contrib'                                              # powermenu: checkupdates; disktool: paccache
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
 	'systemd-resolvconf'                                          # wifi: vpn — DNS подключения wg-quick задаёт командой resolvconf, без неё туннель не поднимается
 	'udisks2' 'util-linux'                                        # mnt
@@ -55,7 +55,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander arkancrypt lagezentrum; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper disktool disktool-helper defapp aliastool minicommander arkancrypt lagezentrum; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -112,6 +112,15 @@ package() {
 	install -d "$pkgdir/usr/lib/systemd/user/timers.target.wants"
 	ln -s ../mos-screenspy-clean.timer \
 		"$pkgdir/usr/lib/systemd/user/timers.target.wants/mos-screenspy-clean.timer"
+
+	# disktool: место на дисках. Слежение (раз в час, уведомление, когда места мало) включено пакетом, как автоочистка screenspy.
+	# Настройки системы меняет помощник через pkexec по правилу org.mos.disktool.auto.
+	install -Dm755 "$srcdir/bin/disktool" "$pkgdir/usr/bin/disktool"
+	install -Dm755 "$srcdir/bin/disktool-helper" "$pkgdir/usr/lib/mos/disktool-helper"
+	install -Dm644 dist/polkit-1/actions/org.mos.disktool.policy \
+		"$pkgdir/usr/share/polkit-1/actions/org.mos.disktool.policy"
+	ln -s ../mos-disktool-watch.timer \
+		"$pkgdir/usr/lib/systemd/user/timers.target.wants/mos-disktool-watch.timer"
 
 	# clock: служба clockd включена пакетом — иначе после перезагрузки будильники молчали бы, пока не откроют часы.
 	install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"

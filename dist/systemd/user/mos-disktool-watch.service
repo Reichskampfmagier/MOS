@@ -1,0 +1,8 @@
+# disktool: места на /home или / мало — уведомление. О каждом пороге — один раз, пока место не освободят.
+# Запускает таймер mos-disktool-watch.timer.
+[Unit]
+Description=MOS disktool: warn when disk space is low
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/disktool watch

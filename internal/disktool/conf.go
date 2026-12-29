@@ -87,3 +87,48 @@ func SaveAuto(path string, change func(*Auto)) (a Auto, err error) {
 	})
 	return a, err
 }
+
+// AutoKind — строка автоочистки; так же она зовётся в командах помощника.
+type AutoKind string
+
+const (
+	AutoTrash    AutoKind = "trash"
+	AutoCaches   AutoKind = "caches"
+	AutoLogs     AutoKind = "logs"
+	AutoPackages AutoKind = "packages"
+	AutoOrphans  AutoKind = "orphans"
+)
+
+// Get — значение строки k; у сирот 1 — включено.
+func (k AutoKind) Get(a Auto) int {
+	switch k {
+	case AutoTrash:
+		return a.Trash
+	case AutoCaches:
+		return a.Caches
+	case AutoLogs:
+		return a.Logs
+	case AutoPackages:
+		return a.Packages
+	}
+	if a.Orphans {
+		return 1
+	}
+	return 0
+}
+
+// Set — новое значение строки k.
+func (k AutoKind) Set(a *Auto, v int) {
+	switch k {
+	case AutoTrash:
+		a.Trash = v
+	case AutoCaches:
+		a.Caches = v
+	case AutoLogs:
+		a.Logs = v
+	case AutoPackages:
+		a.Packages = v
+	case AutoOrphans:
+		a.Orphans = v != 0
+	}
+}

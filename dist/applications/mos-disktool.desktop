@@ -1,0 +1,10 @@
+# disktool MOS в своём окне: его открывает F на уведомлении о том, что места мало. В лаунчере не показывается.
+[Desktop Entry]
+Type=Application
+Name=disktool
+Comment=Disk space
+Exec=kitty --app-id mos-disktool -o remember_window_size=no -o initial_window_width=180c -o initial_window_height=32c disktool
+Terminal=false
+NoDisplay=true
+StartupWMClass=mos-disktool
+Categories=System;

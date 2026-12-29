@@ -68,6 +68,7 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **volume** | System control | Sound: output, input and the volume of individual programs | Ready | `Win+Shift+V` |
 | **wifi** | System control | Wi-Fi networks, VPN over WireGuard, Bluetooth devices | Ready | From launch |
 | **mnt** | System control | Disks and flash drives: mounting and ejecting | Ready | Command `mnt` |
+| **disktool** | System control | Disk space: what takes it up, cleaning and low-space warnings | In progress | Command `disktool` |
 | **clip** | System control | Clipboard history | Ready | `Win+V` |
 | **herald** | System control | Notifications: history, permissions for programs and a quiet mode | Ready | `Win+N` |
 | **layouttool** | System control | Keyboard layouts | Ready | Command `layouttool` |

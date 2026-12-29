@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- MOS disktool: помощник /usr/lib/mos/disktool-helper через pkexec.
+     Настройки автоочистки системы — с паролем каждый раз. -->
+<policyconfig>
+  <vendor>MOS</vendor>
+  <action id="org.mos.disktool.auto">
+    <description>Change automatic cleaning of the system disk</description>
+    <message>Authentication is required to change automatic cleaning</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mos/disktool-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">auto</annotate>
+  </action>
+</policyconfig>

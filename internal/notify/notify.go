@@ -54,9 +54,17 @@ func info(app, entry, title, text string) {
 // Error — ошибка утилиты app: уведомлением, а если его никто не показал —
 // полосой sway. Ждёт чужие программы до нескольких секунд: в окне звать из
 // tea.Cmd, а не из Update.
-func Error(app, text string) {
+func Error(app, text string) { ErrorOpen(app, "", text) }
+
+// ErrorOpen — то же, но из уведомления herald (F) открывает утилиту: entry —
+// как в Open.
+func ErrorOpen(app, entry, text string) {
 	text = theme.Safe(strings.TrimSpace(text))
-	if Run("notify-send", "-a", app, "-u", "critical", "--", app, text) == nil {
+	args := []string{"-a", app, "-u", "critical"}
+	if entry != "" {
+		args = append(args, "-h", "string:desktop-entry:"+entry)
+	}
+	if Run("notify-send", append(args, "--", app, text)...) == nil {
 		return
 	}
 	unit := "mos-" + app + "-note.service"

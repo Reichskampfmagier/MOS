@@ -35,6 +35,10 @@ type Item struct {
 	Paths []string // кэши: что удалить
 }
 
+// Key — чем строка отличается от других: имя кэша может совпасть с чем
+// угодно, и с «orphans» тоже.
+func (i Item) Key() string { return string(i.Kind) + " " + i.Name }
+
 // Root — нужны права root.
 func (i Item) Root() bool {
 	return i.Kind == Packages || i.Kind == Logs || i.Kind == Crashes || i.Kind == Orphans

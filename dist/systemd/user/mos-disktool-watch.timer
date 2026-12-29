@@ -1,0 +1,12 @@
+# Слежение за местом: через пять минут после входа и раз в час. Включён пакетом (ссылка в timers.target.wants в
+# /usr/lib/systemd/user).
+[Unit]
+Description=MOS disktool: hourly check of free space
+
+[Timer]
+OnStartupSec=5min
+OnUnitActiveSec=1h
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target
