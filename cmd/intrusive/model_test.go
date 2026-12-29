@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -224,8 +225,8 @@ func TestWidth(t *testing.T) {
 		for tab := range nHelpers {
 			m := newModel(testFiles(t, true))
 			for _, line := range strings.Split(render(screen{
-				st: m.st, now: m.now, snap: m.snap, tab: tab, cursor: 1, width: w, hints: m.hints(),
-				field: newField(rNight, values(rNight, m.snap)),
+				st: m.st, now: m.now, snap: m.snap, tab: tab, cursor: 4, width: w, hints: m.hints(),
+				field: newField(rWarm, values(rWarm, m.snap)),
 			}), "\n") {
 				if got := lipgloss.Width(line); got > min(w, blockW) {
 					t.Fatalf("width %d: line %q is %d wide", w, ansi.Strip(line), got)
@@ -274,49 +275,72 @@ func TestBedTime(t *testing.T) {
 	}
 }
 
-// forced powermenu уходит в минус: «-» на ячейке знака.
-func TestPowermenuSign(t *testing.T) {
-	f := testFiles(t, false)
+// at — вкладка sleep-saver, курсор на строке r; clock уже ответил (сон 23–7).
+func at(t *testing.T, f *files, r rowID) model {
+	t.Helper()
 	m := newModel(f)
-	m = press(m, '2')
-	for range 3 {
+	m = press(deliver(m, m.askSleep()), '2')
+	for range slices.Index(tabRows(sleepSaver), r) {
 		m = press(m, tea.KeyDown)
 	}
-	m = press(m, tea.KeyEnter)
-	m = press(m, '-')
-	m = press(m, tea.KeyEnter)
-	if c, _ := readConf(f.conf); c.SleepSaver.PowermenuAt != -5*60 {
-		t.Fatalf("powermenuAt = %d, want -300", c.SleepSaver.PowermenuAt)
-	}
+	return m
 }
 
-// night light: температура и start в одной строке; start позже full — нельзя.
-func TestNightLight(t *testing.T) {
-	f := testFiles(t, false)
-	m := newModel(f)
-	m = press(m, '2')
-	for range 6 { // до night light
-		m = press(m, tea.KeyDown)
-	}
-	m = press(m, tea.KeyEnter)
-	m = press(m, tea.KeyRight) // температура
-	for _, d := range "2700" {
+func typed(m model, s string) model {
+	for _, d := range s {
+		if d == '>' {
+			d = tea.KeyRight
+		}
 		m = press(m, d)
 	}
-	m = press(m, tea.KeyRight) // знак start
-	m = press(m, tea.KeyRight) // часы start
-	m = press(m, '3')
-	m = press(m, tea.KeyEnter)
-	c, _ := readConf(f.conf)
-	if n := c.SleepSaver.Night; n.Temp != 2700 || n.Start != -(3*3600+40*60) || n.Full != -20*60 || n.Day != 6*60 || !n.Enabled {
+	return press(m, tea.KeyEnter)
+}
+
+// forced powermenu — время суток, а хранится отсчёт от bed time, и до него
+// тоже; сдвинулся bed time — сдвинулось и меню.
+func TestPowermenuClock(t *testing.T) {
+	f := testFiles(t, false)
+	m := at(t, f, rPowermenu)
+	has := func(want string) {
+		t.Helper()
+		if out := ansi.Strip(m.View().Content); !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	has("23:05  5m after bed time")
+	for _, c := range []struct {
+		keys, shown string
+		off         int
+	}{{"22>30", "22:30  30m before bed time", -1800}, {"0>30", "00:30  1h 30m after bed time", 5400}, {"23>0", "23:00  at bed time", 0}} {
+		m = typed(press(m, tea.KeyEnter), c.keys)
+		if got, _ := readConf(f.conf); got.SleepSaver.PowermenuAt != c.off {
+			t.Errorf("%s: %d, want %d", c.keys, got.SleepSaver.PowermenuAt, c.off)
+		}
+		has(c.shown)
+	}
+	m.setSleep(clock.Sleep{Bed: 22 * 60, Wake: 7 * 60})
+	has("22:00  at bed time")
+}
+
+// night light — четыре строки: переключатель, температура, переход, день.
+func TestNightLight(t *testing.T) {
+	f := testFiles(t, false)
+	night := func() nightConf { c, _ := readConf(f.conf); return c.SleepSaver.Night }
+	press(at(t, f, rNight), tea.KeyEnter)
+	if night().Enabled {
+		t.Fatal("enter did not switch night light off")
+	}
+	typed(press(at(t, f, rTemp), tea.KeyEnter), "2700")
+	typed(press(at(t, f, rDay), tea.KeyEnter), "8>15")
+	m := at(t, f, rWarm)
+	if out := ansi.Strip(m.View().Content); !strings.Contains(out, "22:20 → 22:40") {
+		t.Fatalf("warming:\n%s", out)
+	}
+	m = typed(press(m, tea.KeyEnter), "21>30>0>10") // конец — уже после полуночи
+	if n := night(); n != (nightConf{Temp: 2700, Start: -90 * 60, Full: 70 * 60, Day: 8*60 + 15}) {
 		t.Fatalf("night = %+v", n)
 	}
-	m = press(m, tea.KeyEnter)
-	m = press(m, tea.KeyRight)
-	m = press(m, tea.KeyRight)
-	m = press(m, tea.KeyUp) // знак start: плюс — позже full
-	m = press(m, tea.KeyEnter)
-	if m.err != errStartFull.Error() {
+	if m = typed(press(m, tea.KeyEnter), "1"); m.err != errStartFull.Error() { // начало позже конца
 		t.Fatalf("err = %q", m.err)
 	}
 }
@@ -355,16 +379,7 @@ func TestPriority(t *testing.T) {
 // ушли с ячейки или закончили — гамма отдана, файл убран.
 func TestPreview(t *testing.T) {
 	f := testFiles(t, false)
-	m := newModel(f)
-	m = press(m, '2')
-	for range 6 { // до night light
-		m = press(m, tea.KeyDown)
-	}
-	m = press(m, tea.KeyEnter)
-	if _, err := os.Stat(f.previewFile); err == nil || m.opening {
-		t.Fatal("preview on the toggle cell")
-	}
-	m = press(m, tea.KeyRight) // температура
+	m := press(at(t, f, rTemp), tea.KeyEnter)
 	if !m.opening {
 		t.Fatal("gamma is not being opened")
 	}
@@ -380,13 +395,12 @@ func TestPreview(t *testing.T) {
 	if err != nil || json.Unmarshal(b, &p) != nil || p.Temp != 3400 || g.temp != 3400 {
 		t.Fatalf("preview file %s (%v), gamma %d", b, err, g.temp)
 	}
-	m = press(m, tea.KeyRight)
-	if _, err := os.Stat(f.previewFile); err == nil || !g.closed || m.gamma != nil {
-		t.Fatal("preview stays after leaving the cell")
-	}
-	// Гамма открылась, когда с ячейки уже ушли, — сразу отдаётся.
-	m = press(m, tea.KeyLeft)
 	m = press(m, tea.KeyEscape)
+	if _, err := os.Stat(f.previewFile); err == nil || !g.closed || m.gamma != nil {
+		t.Fatal("preview stays after the edit")
+	}
+	// Гамма открылась, когда правка уже кончилась, — сразу отдаётся.
+	m = press(press(m, tea.KeyEnter), tea.KeyEscape)
 	late := &fakeGamma{}
 	mm, _ = m.Update(gammaMsg{g: late})
 	m = mm.(model)
@@ -395,29 +409,15 @@ func TestPreview(t *testing.T) {
 	}
 }
 
-// cancel logout — переключатель: Enter сразу; idle logout — off/on и время.
+// strict и idle logout — переключатели: Enter сразу; время — своей строкой.
 func TestLogoutRows(t *testing.T) {
 	f := testFiles(t, false)
-	m := newModel(f)
-	m = press(m, '2')
-	for range 4 {
-		m = press(m, tea.KeyDown)
-	}
-	m = press(m, tea.KeyEnter) // cancel logout: on → off
+	press(at(t, f, rStrict), tea.KeyEnter)
+	press(at(t, f, rIdleOut), tea.KeyEnter)
+	typed(press(at(t, f, rIdleTime), tea.KeyEnter), ">40")
 	c, _ := readConf(f.conf)
-	if !c.SleepSaver.LockLogout {
-		t.Fatal("cancel logout must turn off at once")
-	}
-	m = press(m, tea.KeyDown)
-	m = press(m, tea.KeyEnter) // уже on — по умолчанию
-	m = press(m, tea.KeyRight)
-	m = press(m, tea.KeyRight) // минуты
-	m = press(m, '4')
-	m = press(m, '0')
-	m = press(m, tea.KeyEnter)
-	c, _ = readConf(f.conf)
-	if i := c.SleepSaver.IdleLogout; !i.Enabled || i.After != 40*60 {
-		t.Fatalf("idle logout = %+v", i)
+	if i := c.SleepSaver.IdleLogout; !c.SleepSaver.LockLogout || i.Enabled || i.After != 40*60 {
+		t.Fatalf("lock %v, idle logout = %+v", c.SleepSaver.LockLogout, i)
 	}
 }
 
@@ -434,6 +434,12 @@ func TestBedTimeUnknown(t *testing.T) {
 	m = pressRun(m, tea.KeyEnter)
 	if c.x.Bed != 60 || c.x.Wake != 9*60 || m.err != errClock.Error() {
 		t.Fatalf("clock = %+v, err %q", c.x, m.err)
+	}
+	// И отсчитывать от bed time тоже не от чего.
+	m = press(press(press(m, tea.KeyEscape), tea.KeyDown), tea.KeyDown)
+	m = typed(press(m, tea.KeyEnter), "5")
+	if c, _ := readConf(f.conf); c.SleepSaver.PowermenuAt != 5*60 || m.err != errClock.Error() {
+		t.Fatalf("powermenu at %d, err %q", c.SleepSaver.PowermenuAt, m.err)
 	}
 }
 
@@ -504,21 +510,12 @@ func TestEditFresh(t *testing.T) {
 
 // forced powermenu позже подъёма не появился бы никогда: не сохраняется.
 func TestPowermenuAfterWake(t *testing.T) {
-	f := testFiles(t, false) // сон 23–7
-	m := newModel(f)
-	m = press(m, '2')
-	for range 3 {
-		m = press(m, tea.KeyDown)
-	}
-	m = press(m, tea.KeyEnter)
-	m = press(m, tea.KeyRight)
-	m = press(m, '8')
-	m = press(m, tea.KeyEnter)
+	f := testFiles(t, false)
+	m := typed(press(at(t, f, rPowermenu), tea.KeyEnter), "7") // 07:05, подъём — 07:00
 	if c, _ := readConf(f.conf); m.err != errAfterUp.Error() || c.SleepSaver.PowermenuAt != 5*60 {
 		t.Fatalf("err %q, at %d", m.err, c.SleepSaver.PowermenuAt)
 	}
-	m = press(m, tea.KeyDown) // 7 часов
-	m = press(m, tea.KeyEnter)
+	m = press(press(m, tea.KeyDown), tea.KeyEnter) // 06:05
 	if c, _ := readConf(f.conf); m.err != "" || c.SleepSaver.PowermenuAt != 7*3600+5*60 {
 		t.Fatalf("err %q, at %d", m.err, c.SleepSaver.PowermenuAt)
 	}

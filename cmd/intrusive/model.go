@@ -153,11 +153,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, m.tick()
 }
 
-// wantPreview — какую температуру показывать на экране: пока в строке
-// night light выбрана температура (и в ней не меньше предела); 0 — никакую.
+// wantPreview — какую температуру показывать на экране: пока её правят (и
+// в ней не меньше предела); 0 — никакую.
 func (m model) wantPreview() int {
 	f := m.field
-	if m.quit || f == nil || f.row != rNight || f.cur().name != tempCellName {
+	if m.quit || f == nil || f.row != rTemp {
 		return 0
 	}
 	if t := f.v[f.cell]; t >= f.cur().min {
@@ -267,8 +267,12 @@ func (m model) act() (tea.Model, tea.Cmd) {
 	switch r {
 	case rEnabled:
 		return m.edit(func(s *settings) { s.setEnabled(m.tab, !c.enabled(m.tab)) })
-	case rCancel:
+	case rStrict:
 		return m.edit(func(s *settings) { s.SleepSaver.LockLogout = !c.SleepSaver.LockLogout })
+	case rIdleOut:
+		return m.edit(func(s *settings) { s.SleepSaver.IdleLogout.Enabled = !c.SleepSaver.IdleLogout.Enabled })
+	case rNight:
+		return m.edit(func(s *settings) { s.SleepSaver.Night.Enabled = !c.SleepSaver.Night.Enabled })
 	case rSilent:
 		return m.edit(func(s *settings) { s.NeugierGuard.Silent = !c.NeugierGuard.Silent })
 	}
@@ -299,19 +303,15 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 		f.step(+1)
 	case "down", "j":
 		f.step(-1)
-	case "-", "minus":
-		f.setSign(true)
-	case "+", "=", "shift+=", "plus", "equal":
-		f.setSign(false)
 	case "enter", "f":
-		night := (m.snap.wake - m.snap.bed + 24*60) % (24 * 60) * 60
+		at, wake := m.snap.bed, m.snap.wake
 		c := m.snap.conf
-		bed, err := apply(f.row, f.v, &c, night)
+		bed, err := apply(f.row, f.v, &c, at, wake)
 		if err == nil && bed == m.snap.wake {
 			err = errSameAsUp
 		}
-		if err == nil && bed >= 0 && !m.known {
-			err = errClock // записали бы вместе с чужим временем подъёма
+		if err == nil && (bed >= 0 || fromBed(f.row)) && !m.known {
+			err = errClock // записали бы вместе с чужим временем подъёма или отсчитали не от того
 		}
 		if err != nil {
 			m.err = err.Error()
@@ -324,7 +324,7 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg { return bedMsg{x, b.setBed(x)} }
 		}
 		m.field = nil
-		return m.edit(func(s *settings) { apply(f.row, f.v, s, night) })
+		return m.edit(func(s *settings) { apply(f.row, f.v, s, at, wake) })
 	default:
 		if len(k) == 1 && k[0] >= '0' && k[0] <= '9' {
 			f.digit(int(k[0] - '0'))
@@ -336,15 +336,11 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 // hints — подсказки клавиш.
 func (m model) hints() []theme.KeyHint {
 	if m.field != nil {
-		value := "↑↓ 0-9"
-		if m.field.cur().kind != cNum {
-			value = "↑↓"
-			if m.field.cur().kind == cSign {
-				value = "↑↓ -+"
-			}
+		if cells, _ := layout(m.field.row); len(cells) == 1 {
+			return []theme.KeyHint{{Key: "↑↓ 0-9", Do: "value"}, {Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"}}
 		}
 		return []theme.KeyHint{
-			{Key: "←→", Do: "field"}, {Key: value, Do: "value"},
+			{Key: "←→", Do: "field"}, {Key: "↑↓ 0-9", Do: "value"},
 			{Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"},
 		}
 	}

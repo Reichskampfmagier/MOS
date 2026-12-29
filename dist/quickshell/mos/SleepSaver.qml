@@ -39,7 +39,7 @@
 // пару секунд. Размер окна — как у обычного окна powermenu (служба
 // mos-powermenu): это проверяет TestForcedPanelSize.
 //
-// Cancel logout выключен (lockLogout) — меню запускается с --locked:
+// Strict logout включён (lockLogout) — меню запускается с --locked:
 // таймер выхода после закрытия не отменить (RefuseManualStop у systemd).
 //
 // Idle logout — меню появилось, а за ПК никого: простой дольше after —

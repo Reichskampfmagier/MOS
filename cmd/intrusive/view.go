@@ -30,26 +30,30 @@ import (
 //
 // Вкладка sleep-saver:
 //
-//	› enabled                 off   on
-//	  bed time                23:30  shared with clock
-//	  first warning           00h 30m before bed
+//	› enabled              off   on
+//	  bed time             23:30  shared with clock
+//	  first warning        00h 30m before bed
 //	  ─────────────────────────────────────────────
-//	  forced powermenu        +00h 30m from bed
-//	  cancel quit autologout  off   on
-//	  idle logout             off   on   00h 15m idle
+//	  forced powermenu     00:00  30m after bed time
+//	  strict logout        off   on   can't cancel logout after closing menu
+//	  idle logout          off   on
+//	  idle time            00h 15m idle
 //	  ─────────────────────────────────────────────
-//	  night light             off   on   3400K  −02h 00m → −00h 30m  day 07:00
+//	  night light          off   on
+//	  temperature          3400K
+//	  warming              21:30 → 23:00
+//	  day starts           07:00
 //
 // Вкладка neugier-guard:
 //
-//	› enabled                 off   on
-//	  arm after               00h 10m idle
-//	  silent mode             off   on
-//	  wait window             00m 05s to press win+q
+//	› enabled              off   on
+//	  arm after            00h 10m idle
+//	  silent mode          off   on
+//	  wait window          00m 05s to press win+q
 //	  ↑↓ select · enter on/off · ←→ 1-3 tabs · q quit
 const (
-	blockW  = 77 // ширина окна: по строке night light
-	valCol  = 25 // начало значений и переключателей: по подписи cancel quit autologout
+	blockW  = 77 // ширина окна
+	valCol  = 22 // начало значений и переключателей: по подписи nextday protection
 	labelIn = 2  // отступ подписей
 )
 
@@ -224,41 +228,43 @@ func settingRow(st theme.Styles, sc screen, r rowID, selected bool, w int) strin
 	switch r {
 	case rEnabled:
 		return toggleRow(st, rowNames[r], sc.snap.conf.enabled(sc.tab), selected, w, "")
-	case rCancel:
-		return toggleRow(st, rowNames[r], !sc.snap.conf.SleepSaver.LockLogout, selected, w, "")
+	case rStrict:
+		return toggleRow(st, rowNames[r], sc.snap.conf.SleepSaver.LockLogout, selected, w, "can't cancel logout after closing menu")
+	case rIdleOut:
+		return toggleRow(st, rowNames[r], sc.snap.conf.SleepSaver.IdleLogout.Enabled, selected, w, "")
+	case rNight:
+		on := sc.snap.conf.SleepSaver.Night.Enabled
+		if sc.snap.nightError {
+			bg, _, _ := cursorBg(st, selected)
+			fail := bg.Foreground(st.Color(theme.Error)).Render("  " + theme.GlyphError + " wlsunset")
+			row := toggleRow(st, rowNames[r], on, selected, 0, "") + fail
+			return row + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
+		}
+		return toggleRow(st, rowNames[r], on, selected, w, "")
 	case rSilent:
 		return toggleRow(st, rowNames[r], sc.snap.conf.NeugierGuard.Silent, selected, w, "")
 	}
 	bg, cur, text := cursorBg(st, selected)
 	cells, tail := layout(r)
 	row := bg.Foreground(st.Gray[3]).Render(cur+" ") + text.Render(pad(rowNames[r], valCol-labelIn))
-	if cells[0].kind != cToggle {
-		row += bg.Render(" ") // чтобы значения стояли под подписями кнопок «off on»
-	}
+	row += bg.Render(" ") // чтобы значения стояли под подписями кнопок «off on»
 	val, dim := bg.Foreground(st.Gray[3]), bg.Foreground(st.Gray[1])
+	if idle(r, sc.snap.conf) {
+		val, dim = bg.Foreground(st.Gray[0]), bg.Foreground(st.Gray[0])
+	}
 
 	v := values(r, sc.snap)
 	edit := -1 // ячейка, которая правится
 	if f := sc.field; f != nil && f.row == r {
 		v, edit = f.v, f.cell
 	}
-	blink := func(i int) bool { return i == edit && !theme.BlinkOn(sc.now, sc.field.picked) }
 	for i, c := range cells {
 		row += dim.Render(c.pre)
-		if c.kind == cToggle {
-			on := v[i] == 1
-			b := st.Button
-			if blink(i) {
-				b = st.ButtonFaded // выбранная кнопка гаснет вместе с текстом
-			}
-			row += b(theme.Off, "off", !on) + bg.Render(" ") + b(theme.Active, "on", on)
-			continue
-		}
 		n := val
 		if i == edit {
 			n = bg.Foreground(st.Blink(sc.now, sc.field.picked))
 		}
-		row += n.Render(cellText(c, v[i])) + dim.Render(c.post)
+		row += n.Render(fmt.Sprintf("%0*d", c.digits, v[i])) + dim.Render(c.post)
 	}
 	row += bg.Foreground(st.Gray[0]).Render(tail)
 
@@ -266,8 +272,9 @@ func settingRow(st theme.Styles, sc screen, r rowID, selected bool, w int) strin
 	case r == rWarn && sc.snap.work >= 0:
 		// Сколько уже наработано с последнего перерыва.
 		row += bg.Foreground(st.Gray[0]).Render("   now ") + bg.Foreground(st.Gray[2]).Render(mmss(sc.snap.work))
-	case r == rNight && sc.snap.nightError:
-		row += bg.Foreground(st.Color(theme.Error)).Render("  " + theme.GlyphError + " wlsunset")
+	case r == rPowermenu:
+		off := offsetOf(sc.snap.bed, v, sc.snap.conf.SleepSaver.PowermenuAt)
+		row += bg.Foreground(st.Gray[0]).Render("  " + bedTail(off))
 	}
 	return row + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
 }

@@ -3,11 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
-// Строки настроек на вкладке. Строка — одна или несколько ячеек: числа
-// (как блоки табло в clock), знак ± и переключатель off/on.
+// Строки настроек на вкладке. Строка — либо переключатель off/on (Enter
+// переключает сразу), либо значение из одной или нескольких ячеек с числами,
+// как блоки табло в clock. Вместе в одной строке их не бывает.
 type rowID int
 
 const (
@@ -21,21 +23,26 @@ const (
 	// sleep-saver.
 	rBed       // bed time: время отхода ко сну, общее с clock
 	rSleepWarn // first warning: за сколько до отхода ко сну — фиолетовая рамка
-	rPowermenu // forced powermenu: через сколько после отхода ко сну (может быть до)
-	rCancel    // cancel quit autologout: можно ли отменить выход, который ставит закрытие меню
-	rIdleOut   // idle logout: off/on, простой после появления меню — выход
+	rPowermenu // forced powermenu: время суток; хранится от отхода ко сну (может быть до)
+	rStrict    // strict logout: выход, который ставит закрытие меню, не отменить
+	rIdleOut   // idle logout: простой после появления меню — выход
+	rIdleTime  // idle time: какой простой
+	rNight     // night light
+	rTemp      // temperature: самая тёплая
+	rWarm      // warming: начало и конец плавного перехода, как forced powermenu
+	rDay       // day starts: когда температура снова обычная
 
 	// neugier-guard.
 	rArm    // arm after: простой дольше — охрана взведена
 	rSilent // silent mode: без рамки
 	rWait   // wait window: сколько ждать win+q
-	rNight  // night light: off/on, температура, start, full, day
 )
 
 var rowNames = map[rowID]string{
 	rEnabled: "enabled", rWarn: "first warning", rIdle: "idle reset", rLock: "lock time",
 	rBed: "bed time", rSleepWarn: "first warning", rPowermenu: "forced powermenu", rNight: "night light",
-	rCancel: "cancel quit autologout", rIdleOut: "idle logout",
+	rStrict: "strict logout", rIdleOut: "idle logout", rIdleTime: "idle time",
+	rTemp: "temperature", rWarm: "warming", rDay: "day starts",
 	rArm: "arm after", rSilent: "silent mode", rWait: "wait window",
 }
 
@@ -43,13 +50,35 @@ var rowNames = map[rowID]string{
 // sleep-saver — сам сон, forced powermenu с выходами, ужелтение.
 func groupsEnd(h helper) []int {
 	if h == sleepSaver {
-		return []int{2, 5}
+		return []int{2, 6}
 	}
 	return nil
 }
 
 // toggleOnly — строка из одного переключателя: Enter переключает сразу.
-func toggleOnly(r rowID) bool { return r == rEnabled || r == rCancel || r == rSilent }
+func toggleOnly(r rowID) bool {
+	switch r {
+	case rEnabled, rStrict, rIdleOut, rNight, rSilent:
+		return true
+	}
+	return false
+}
+
+// idle — строка сейчас ни на что не влияет: то, что она настраивает,
+// выключено. Менять её можно, но она тусклая.
+func idle(r rowID, c settings) bool {
+	switch r {
+	case rIdleTime:
+		return !c.SleepSaver.IdleLogout.Enabled
+	case rTemp, rWarm, rDay:
+		return !c.SleepSaver.Night.Enabled
+	}
+	return false
+}
+
+// fromBed — строка хранится отсчётом от отхода ко сну: пока он неизвестен,
+// её не записать.
+func fromBed(r rowID) bool { return r == rPowermenu || r == rWarm }
 
 // tabRows — строки вкладки h сверху вниз.
 func tabRows(h helper) []rowID {
@@ -57,25 +86,16 @@ func tabRows(h helper) []rowID {
 	case eyeSaver:
 		return []rowID{rEnabled, rWarn, rIdle, rLock}
 	case sleepSaver:
-		return []rowID{rEnabled, rBed, rSleepWarn, rPowermenu, rCancel, rIdleOut, rNight}
+		return []rowID{rEnabled, rBed, rSleepWarn, rPowermenu, rStrict, rIdleOut, rIdleTime, rNight, rTemp, rWarm, rDay}
 	}
 	return []rowID{rEnabled, rArm, rSilent, rWait}
 }
 
-type cellKind int
-
-const (
-	cNum    cellKind = iota // число
-	cSign                   // + или −
-	cToggle                 // off или on
-)
-
-// cell — ячейка строки.
+// cell — ячейка строки: число.
 type cell struct {
-	kind     cellKind
-	digits   int // cNum: сколько разрядов показывать
-	min, max int // cNum: пределы; меньше min поднимается при сохранении
-	step     int // cNum: шаг ↑/↓; 0 — 1
+	digits   int // сколько разрядов показывать
+	min, max int // пределы; меньше min поднимается при сохранении
+	step     int // шаг ↑/↓; 0 — 1
 	wrap     bool
 	pre      string // тусклое перед ячейкой
 	post     string // тусклое после (единица)
@@ -88,21 +108,20 @@ const tempCellName = "warmest temperature · preview on screen"
 
 // Ячейки-кирпичики.
 func hours(pre, name string) cell {
-	return cell{kind: cNum, digits: 2, max: 23, wrap: true, pre: pre, post: "h", name: name}
+	return cell{digits: 2, max: 23, wrap: true, pre: pre, post: "h", name: name}
 }
 func mins(name string) cell {
-	return cell{kind: cNum, digits: 2, max: 59, wrap: true, pre: " ", post: "m", name: name}
+	return cell{digits: 2, max: 59, wrap: true, pre: " ", post: "m", name: name}
 }
 func secs(name string) cell {
-	return cell{kind: cNum, digits: 2, max: 59, wrap: true, pre: " ", post: "s", name: name}
+	return cell{digits: 2, max: 59, wrap: true, pre: " ", post: "s", name: name}
 }
-func sign(pre, name string) cell { return cell{kind: cSign, pre: pre, name: name} }
 
 // clockCells — время суток «23:30».
 func clockCells(pre, name string) []cell {
 	return []cell{
-		{kind: cNum, digits: 2, max: 23, wrap: true, pre: pre, name: name},
-		{kind: cNum, digits: 2, max: 59, wrap: true, pre: ":", name: name},
+		{digits: 2, max: 23, wrap: true, pre: pre, name: name},
+		{digits: 2, max: 59, wrap: true, pre: ":", name: name},
 	}
 }
 
@@ -113,65 +132,76 @@ func layout(r rowID) (cells []cell, tail string) {
 		return []cell{hours("", "work time before the blue frame"), mins("work time before the blue frame")}, ""
 	case rIdle:
 		n := "idle time that counts as a break"
-		return []cell{{kind: cNum, digits: 2, max: 59, wrap: true, post: "m", name: n}, secs(n)}, ""
+		return []cell{{digits: 2, max: 59, wrap: true, post: "m", name: n}, secs(n)}, ""
 	case rLock:
 		n := "how long win+q locks the screen"
-		return []cell{{kind: cNum, digits: 2, max: 59, wrap: true, post: "m", name: n}, secs(n)}, ""
+		return []cell{{digits: 2, max: 59, wrap: true, post: "m", name: n}, secs(n)}, ""
 	case rBed:
 		return clockCells("", "bed time, shared with clock"), "  shared with clock"
 	case rSleepWarn:
 		n := "purple frame this long before bed"
 		return []cell{hours("", n), mins(n)}, " before bed"
 	case rPowermenu:
-		n := "forced powermenu, from bed time"
-		return []cell{sign("", n), hours("", n), mins(n)}, " from bed"
+		return clockCells("", "the menu opens, moves with bed time"), ""
 	case rArm:
 		n := "idle this long — the guard is armed"
 		return []cell{hours("", n), mins(n)}, " idle"
 	case rWait:
 		n := "this long to press win+q, then logout"
-		return []cell{{kind: cNum, digits: 2, max: 59, wrap: true, post: "m", name: n}, secs(n)}, " to press win+q"
-	case rIdleOut:
+		return []cell{{digits: 2, max: 59, wrap: true, post: "m", name: n}, secs(n)}, " to press win+q"
+	case rIdleTime:
 		n := "idle this long after the menu — logout"
-		return []cell{{kind: cToggle, name: "idle logout"}, hours("  ", n), mins(n)}, " idle"
-	case rNight:
-		c := []cell{
-			{kind: cToggle, name: "night light"},
-			{kind: cNum, digits: 4, min: 1000, max: 6500, step: 100, pre: "  ", post: "K", name: tempCellName},
-			sign("  ", "start warming, from bed time"), hours("", "start warming, from bed time"), mins("start warming, from bed time"),
-			sign(" → ", "fully warm, from bed time"), hours("", "fully warm, from bed time"), mins("fully warm, from bed time"),
-		}
-		return append(c, clockCells("  day ", "normal temperature again at")...), ""
+		return []cell{hours("", n), mins(n)}, " idle"
+	case rTemp:
+		return []cell{{digits: 4, min: 1000, max: 6500, step: 100, post: "K", name: tempCellName}}, ""
+	case rWarm:
+		return append(clockCells("", "starts warming, moves with bed time"), clockCells(" → ", "fully warm, moves with bed time")...), ""
+	case rDay:
+		return clockCells("", "normal temperature again"), ""
 	}
 	return nil, ""
 }
 
-// signedHM — секунды со знаком как ячейки «знак, часы, минуты».
-func signedHM(sec int) []int {
-	s := 0
-	if sec < 0 {
-		s, sec = 1, -sec
+const day = 24 * 3600
+
+// clockAt — время суток (часы, минуты) в off секундах от отхода ко сну bed.
+func clockAt(bed, off int) []int {
+	m := (((bed*60+off)%day + day) % day) / 60
+	return []int{m / 60, m % 60}
+}
+
+// offsetOf — обратно: ближайшее к отходу ко сну bed время v, до него или
+// после. Время не меняли — и отсчёт was прежний.
+func offsetOf(bed int, v []int, was int) int {
+	if slices.Equal(v, clockAt(bed, was)) {
+		return was
 	}
-	h, m := hm(sec)
-	return []int{s, h, m}
+	off := ((v[0]*3600+v[1]*60-bed*60)%day + day) % day
+	if off > day/2 {
+		off -= day
+	}
+	return off
+}
+
+// bedTail — отсчёт словами: «5m after bed time».
+func bedTail(off int) string {
+	word := "after"
+	if off < 0 {
+		word, off = "before", -off
+	}
+	h, m := off/3600, off%3600/60
+	switch {
+	case h == 0 && m == 0:
+		return "at bed time"
+	case h == 0:
+		return fmt.Sprintf("%dm %s bed time", m, word)
+	case m == 0:
+		return fmt.Sprintf("%dh %s bed time", h, word)
+	}
+	return fmt.Sprintf("%dh %02dm %s bed time", h, m, word)
 }
 
 func hm(sec int) (int, int) { return min(sec/3600, 23), sec % 3600 / 60 }
-
-func fromSigned(v []int) int {
-	sec := v[1]*3600 + v[2]*60
-	if v[0] == 1 {
-		return -sec
-	}
-	return sec
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
 
 // values — значения ячеек строки r сейчас.
 func values(r rowID, s snapshot) []int {
@@ -190,20 +220,22 @@ func values(r rowID, s snapshot) []int {
 		h, m := hm(c.SleepSaver.WarnBefore)
 		return []int{h, m}
 	case rPowermenu:
-		return signedHM(c.SleepSaver.PowermenuAt)
+		return clockAt(s.bed, c.SleepSaver.PowermenuAt)
 	case rArm:
 		h, m := hm(c.NeugierGuard.ArmAfter)
 		return []int{h, m}
 	case rWait:
 		return []int{min(c.NeugierGuard.Wait/60, 59), c.NeugierGuard.Wait % 60}
-	case rIdleOut:
+	case rIdleTime:
 		h, m := hm(c.SleepSaver.IdleLogout.After)
-		return []int{b2i(c.SleepSaver.IdleLogout.Enabled), h, m}
-	case rNight:
+		return []int{h, m}
+	case rTemp:
+		return []int{c.SleepSaver.Night.Temp}
+	case rWarm:
 		n := c.SleepSaver.Night
-		v := append([]int{b2i(n.Enabled), n.Temp}, signedHM(n.Start)...)
-		v = append(v, signedHM(n.Full)...)
-		return append(v, n.Day/60, n.Day%60)
+		return append(clockAt(s.bed, n.Start), clockAt(s.bed, n.Full)...)
+	case rDay:
+		return []int{c.SleepSaver.Night.Day / 60, c.SleepSaver.Night.Day % 60}
 	}
 	return nil
 }
@@ -212,13 +244,13 @@ var (
 	errZero      = errors.New("can't be zero")
 	errSameAsUp  = errors.New("same as wake up")
 	errAfterUp   = errors.New("must be before wake up")
-	errStartFull = errors.New("start must be before full")
+	errStartFull = errors.New("must start before it ends")
 )
 
 // apply кладёт значения v строки r в настройки c; для bed time —
-// возвращает новое время отхода ко сну (минуты), его хранит clock. night —
-// сколько длится сон, секунды: forced powermenu — до подъёма.
-func apply(r rowID, v []int, c *settings, night int) (bed int, err error) {
+// возвращает новое время отхода ко сну (минуты), его хранит clock. at —
+// отход ко сну сейчас, wake — подъём: forced powermenu — до него.
+func apply(r rowID, v []int, c *settings, at, wake int) (bed int, err error) {
 	bed = -1
 	pos := func(sec int, p *int) error {
 		if sec <= 0 {
@@ -239,28 +271,29 @@ func apply(r rowID, v []int, c *settings, night int) (bed int, err error) {
 	case rSleepWarn:
 		err = pos(v[0]*3600+v[1]*60, &c.SleepSaver.WarnBefore)
 	case rPowermenu:
-		at := fromSigned(v)
-		if at >= night {
+		off := offsetOf(at, v, c.SleepSaver.PowermenuAt)
+		if night := (wake - at + 24*60) % (24 * 60) * 60; off >= night {
 			return bed, errAfterUp // меню не появилось бы никогда
 		}
-		c.SleepSaver.PowermenuAt = at
+		c.SleepSaver.PowermenuAt = off
 	case rArm:
 		err = pos(v[0]*3600+v[1]*60, &c.NeugierGuard.ArmAfter)
 	case rWait:
 		err = pos(v[0]*60+v[1], &c.NeugierGuard.Wait)
-	case rIdleOut:
-		c.SleepSaver.IdleLogout.Enabled = v[0] == 1
-		err = pos(v[1]*3600+v[2]*60, &c.SleepSaver.IdleLogout.After)
-	case rNight:
+	case rIdleTime:
+		err = pos(v[0]*3600+v[1]*60, &c.SleepSaver.IdleLogout.After)
+	case rTemp:
 		cells, _ := layout(r)
-		n := nightConf{
-			Enabled: v[0] == 1, Temp: max(v[1], cells[1].min),
-			Start: fromSigned(v[2:5]), Full: fromSigned(v[5:8]), Day: v[8]*60 + v[9],
-		}
-		if n.Start >= n.Full {
+		c.SleepSaver.Night.Temp = max(v[0], cells[0].min)
+	case rWarm:
+		n := &c.SleepSaver.Night
+		start, full := offsetOf(at, v[:2], n.Start), offsetOf(at, v[2:], n.Full)
+		if start >= full {
 			return bed, errStartFull
 		}
-		c.SleepSaver.Night = n
+		n.Start, n.Full = start, full
+	case rDay:
+		c.SleepSaver.Night.Day = v[0]*60 + v[1]
 	}
 	return bed, err
 }
@@ -268,8 +301,7 @@ func apply(r rowID, v []int, c *settings, night int) (bed int, err error) {
 // field — строка, которую правят. ←/→ — ячейка, ↑/↓ — значение (по кругу,
 // у температуры — до предела), цифры — как на табло в clock: первая встаёт
 // в правый разряд, следующая сдвигает её влево; больше предела — предел.
-// Знак и переключатель — ↑/↓, у знака ещё «-» и «+». Enter — сохранить,
-// Esc — отменить.
+// Enter — сохранить, Esc — отменить.
 type field struct {
 	row    rowID
 	v      []int
@@ -299,10 +331,6 @@ func (f *field) move(d int) {
 func (f *field) step(d int) {
 	f.typed = false
 	c := f.cur()
-	if c.kind != cNum {
-		f.v[f.cell] = 1 - f.v[f.cell]
-		return
-	}
 	st := max(c.step, 1)
 	v := f.v[f.cell] + d*st
 	if c.wrap {
@@ -316,9 +344,6 @@ func (f *field) step(d int) {
 
 func (f *field) digit(d int) {
 	c := f.cur()
-	if c.kind != cNum {
-		return
-	}
 	v := d
 	if f.typed {
 		p := 1
@@ -329,22 +354,4 @@ func (f *field) digit(d int) {
 	}
 	f.v[f.cell] = min(v, c.max)
 	f.typed = true
-}
-
-// setSign — «-» или «+» на ячейке знака.
-func (f *field) setSign(minus bool) {
-	if f.cur().kind == cSign {
-		f.v[f.cell] = b2i(minus)
-	}
-}
-
-// cellText — значение ячейки текстом (без переключателя).
-func cellText(c cell, v int) string {
-	if c.kind == cSign {
-		if v == 1 {
-			return "−"
-		}
-		return "+"
-	}
-	return fmt.Sprintf("%0*d", c.digits, v)
 }
