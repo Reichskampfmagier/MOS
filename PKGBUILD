@@ -15,6 +15,7 @@ depends=(
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
 	'systemd-resolvconf'                                          # wifi: vpn — DNS подключения wg-quick задаёт командой resolvconf, без неё туннель не поднимается
 	'udisks2' 'util-linux'                                        # mnt
+	'upower'                                                      # графический слой: заряд ноутбука
 	'btrfs-progs'                                                 # arkancrypt: btrfs внутри архива (mkfs.btrfs у udisks2)
 	'cryptsetup' 'tar' 'zstd'                                     # arkancrypt: пароль и ключ восстановления, бэкап
 	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock, herald (pw-play); kitty — и map (графика kitty), и компактный терминал
@@ -188,6 +189,9 @@ package() {
 	# arkancrypt: перед сном и выключением logind ждёт, пока архив закроется, до 15 секунд, а не 5.
 	install -Dm644 dist/systemd/logind.conf.d/50-mos.conf \
 		"$pkgdir/usr/lib/systemd/logind.conf.d/50-mos.conf"
+
+	# mnt: вставили съёмный диск — уведомление (служба пользователя mos-disk-appeared@).
+	install -Dm644 dist/udev/99-mos-disk.rules "$pkgdir/usr/lib/udev/rules.d/99-mos-disk.rules"
 
 	# База стран для карты vpn в wifi: обновлялка от своего пользователя
 	# пишет /var/lib/mos-geoip. Таймер включён пакетом (ссылка в

@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"mos/internal/notify"
 	"mos/internal/theme"
 )
 
@@ -103,13 +104,31 @@ func (q question) mounted() bool { return q.was.mounts != "" }
 // job — действие, которое идёт в фоне.
 type job struct {
 	question
-	name string           // имя устройства
-	disk string           // путь диска целиком
-	do   func() opDoneMsg // само действие: выполняется один раз, кто бы ни позвал
+	name  string           // имя устройства
+	disk  string           // путь диска целиком
+	start time.Time        // когда началось
+	do    func() opDoneMsg // само действие: выполняется один раз, кто бы ни позвал
 }
 
 func newJob(q question, r row) *job {
-	return &job{q, r.dev.Name, r.disk.Path, sync.OnceValue(func() opDoneMsg { return run(q) })}
+	return &job{q, r.dev.Name, r.disk.Path, time.Now(), sync.OnceValue(func() opDoneMsg { return run(q) })}
+}
+
+// tell — сказать об итоге уведомлением: окна нет перед глазами. Об ошибке —
+// всегда, об отключении — если оно было долгим. Пустой ответ — незачем.
+func (j *job) tell(err error) func() {
+	switch {
+	case dismissed(err):
+	case err != nil:
+		_, text := describe(err)
+		return func() { notify.Error("mnt", j.name+" · "+text) }
+	case time.Since(j.start) < notify.Long:
+	case j.act == actEject:
+		return func() { notify.Info("mnt", "safe to unplug", j.name) }
+	case j.mounted():
+		return func() { notify.Info("mnt", "unmounted", j.name) }
+	}
+	return nil
 }
 
 // verb — что идёт.
@@ -178,13 +197,14 @@ type status struct {
 }
 
 type model struct {
-	rows   []row
-	cursor int // индекс в rows; -1 — выбрать нечего
-	top    int // первая видимая строка списка
-	width  int
-	height int
-	st     theme.Styles
-	quit   bool
+	rows    []row
+	cursor  int // индекс в rows; -1 — выбрать нечего
+	top     int // первая видимая строка списка
+	width   int
+	height  int
+	st      theme.Styles
+	quit    bool
+	blurred bool // окно терминала не в фокусе
 
 	jobs    map[string]*job     // устройство → действие, которое с ним идёт
 	failed  map[string]failure  // устройства, где действие не удалось
@@ -364,6 +384,12 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 
+	case tea.BlurMsg:
+		m.blurred = true
+
+	case tea.FocusMsg:
+		m.blurred = false
+
 	case pulseMsg:
 		m.now = time.Time(msg)
 		if len(m.jobs) == 0 {
@@ -479,15 +505,21 @@ func (m model) done(msg opDoneMsg) (model, tea.Cmd) {
 		m.status = s
 	}
 
+	var tell tea.Cmd
+	if m.blurred && j != nil {
+		if say := j.tell(msg.err); say != nil {
+			tell = func() tea.Msg { say(); return nil }
+		}
+	}
 	switch {
 	case !m.leaving:
 	case msg.err != nil:
 		m.leaving = false // остаёмся: иначе ошибку никто не увидит
 	case len(m.jobs) == 0:
 		m.quit = true
-		return m, tea.Quit
+		return m, tea.Sequence(tell, tea.Quit)
 	}
-	return m, nil
+	return m, tell
 }
 
 // key — нажатая клавиша. Вопрос подтверждает Enter; повторное нажатие

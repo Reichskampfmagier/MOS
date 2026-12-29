@@ -1,0 +1,15 @@
+# Вставили съёмный диск (USB или карту памяти) — служба пользователя mos-disk-appeared@ скажет об этом
+# уведомлением; разделы не в счёт. systemd зовёт её и при изменениях диска, поэтому о каком диске уже сказано,
+# помнит сама mnt.
+ACTION=="remove", GOTO="mos_disk_end"
+SUBSYSTEM!="block", GOTO="mos_disk_end"
+ENV{DEVTYPE}!="disk", GOTO="mos_disk_end"
+KERNEL!="sd*|mmcblk*", GOTO="mos_disk_end"
+KERNEL=="mmcblk*boot*|mmcblk*rpmb", GOTO="mos_disk_end"
+SUBSYSTEMS=="usb|mmc", ENV{MOS_REMOVABLE}="1"
+ENV{MOS_REMOVABLE}!="1", GOTO="mos_disk_end"
+
+# Кардридер без карты — диск размером 0: для systemd его нет, пока карту не вставят.
+ATTR{size}=="0", ENV{SYSTEMD_READY}="0", GOTO="mos_disk_end"
+TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="mos-disk-appeared@%k.service"
+LABEL="mos_disk_end"

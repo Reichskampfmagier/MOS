@@ -237,6 +237,13 @@ TestCase {
 		allow("a"); send("a", "x"); h.show(); keys("f"); compare(acted, null)
 		h.windows = [{ appId: "a" }]; verify(h.hints().some(k => k[1] === "go to window")); keys("f"); compare(acted.title, "x")
 	}
+	function test_opens_own_utility() {
+		const row = (app, desktop) => { h.receive({ app: app, title: app + desktop, desktop: desktop }); h.show(); const r = h.row; h.hide(); return r }
+		allow("a")
+		compare(h.entryOf(row("mnt", "mos-mnt")), "mos-mnt"); compare(h.entryOf(row("a", "mos-mnt")), "")
+		compare(h.entryOf(row("mnt", "mos-x; reboot")), ""); compare(h.entryOf(row("mnt", "../mos-mnt")), "")
+		row("mnt", "mos-mnt"); h.show(); verify(h.hints().some(k => k[1] === "open")); keys("f"); compare(acted.desktop, "mos-mnt")
+	}
 	function test_settings_text() {
 		allow("a", "off"); send("new", "secret"); send("mnt", "x"); h.showFor = 15
 		const s = h.settingsText(); verify(!s.includes("new") && !s.includes("secret"))

@@ -100,6 +100,10 @@ MSG
 	if [ "$(vercmp "$2" r285)" -lt 0 ]; then
 		echo "==> bluetooth: for sound in headphones, log in again or: systemctl --user restart wireplumber"
 	fi
+	# С r291 — уведомление о вставленном диске и окно mnt из него: правила sway.
+	if [ "$(vercmp "$2" r291)" -lt 0 ]; then
+		echo "==> mnt tells about plugged-in drives: swaymsg reload, or log in again"
+	fi
 	# До r278 launch и clip держали по скрытому терминалу; теперь их окна рисует mos-shell.
 	if [ "$(vercmp "$2" r278)" -lt 0 ]; then
 		cat <<'MSG'

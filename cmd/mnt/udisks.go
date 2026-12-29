@@ -218,6 +218,12 @@ func describe(err error) (theme.State, string) {
 	return theme.Error, "failed · " + firstLine(err.Error())
 }
 
+// dismissed — человек сам закрыл окно пароля.
+func dismissed(err error) bool {
+	var de dbus.Error
+	return errors.As(err, &de) && de.Name == udisksErr+"NotAuthorizedDismissed"
+}
+
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
 	return s

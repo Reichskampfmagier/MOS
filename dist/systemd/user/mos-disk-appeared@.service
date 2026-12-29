@@ -1,0 +1,10 @@
+# Вставили съёмный диск %i (имя ядра, например sdb): уведомление, F в окне herald открывает mnt. Зовёт её правило
+# udev 99-mos-disk.rules, поэтому постоянно ничего не запущено.
+[Unit]
+Description=MOS mnt: tell that the disk %i has been plugged in
+# Диски, подключённые до входа, systemd находит раньше, чем запустится sway: о них не говорим.
+ConditionEnvironment=SWAYSOCK
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mnt appeared %i

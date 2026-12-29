@@ -1,0 +1,10 @@
+# mnt MOS в своём окне: его открывает F на уведомлении о вставленном диске. В лаунчере не показывается.
+[Desktop Entry]
+Type=Application
+Name=mnt
+Comment=Mount and eject drives
+Exec=kitty --app-id mos-mnt -o remember_window_size=no -o initial_window_width=90c -o initial_window_height=24c mnt
+Terminal=false
+NoDisplay=true
+StartupWMClass=mos-mnt
+Categories=System;

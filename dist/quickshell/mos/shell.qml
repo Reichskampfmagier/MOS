@@ -4,7 +4,7 @@
 // ужелтение экрана, принудительное меню выключения) и охрана neugier-guard
 // (рамка и невидимые окна, которые забирают ввод);
 // закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a);
-// уведомления herald (win+n), среди них — низкий заряд устройств Bluetooth; окна меню launch (win+d) и clip (win+v).
+// уведомления herald (win+n), среди них — низкий заряд ноутбука и устройств Bluetooth; окна меню launch (win+d) и clip (win+v).
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
 // посреди обновления пакета, пока pacman подменяет файлы, и падает на
@@ -29,6 +29,7 @@ ShellRoot {
 	}
 	HeraldServer { model: herald.model }
 	Bluetooth { herald: herald.model }
+	Battery { herald: herald.model }
 	Menus {
 		id: menus
 		focusedScreen: herald.focusedScreen

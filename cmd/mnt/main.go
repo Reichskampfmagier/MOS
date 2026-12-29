@@ -1,5 +1,9 @@
 // mnt — строчная утилита MOS для дисков и разделов.
 // Монтирование и извлечение — с вопросом у строки, Enter подтверждает.
+//
+//	mnt appeared <диск> — диск вставили: уведомление (служба
+//	                      mos-disk-appeared@, её зовёт правило udev)
+//	mnt seen            — подключённые сейчас диски — не новость (при входе)
 package main
 
 import (
@@ -17,6 +21,18 @@ import (
 )
 
 func main() {
+	switch args := os.Args[1:]; {
+	case len(args) == 2 && args[0] == "appeared":
+		if err := appeared(args[1]); err != nil {
+			fail(err)
+		}
+		return
+	case len(args) == 1 && args[0] == "seen":
+		if err := seen(); err != nil {
+			fail(err)
+		}
+		return
+	}
 	devs, err := loadDevices()
 	if err != nil {
 		fail(err)
@@ -61,7 +77,10 @@ func (m model) finish(w io.Writer) bool {
 		msg := j.do()
 		if msg.err == nil {
 			_, text := msg.result()
-			fmt.Fprintln(w, "mnt: "+what+theme.Safe(text))
+			_, lost := fmt.Fprintln(w, "mnt: "+what+theme.Safe(text))
+			if say := j.tell(nil); lost != nil && say != nil {
+				say()
+			}
 			continue
 		}
 		ok = false

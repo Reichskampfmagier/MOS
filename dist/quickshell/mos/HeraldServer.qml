@@ -135,6 +135,8 @@ Scope {
 			a.invoke()
 		if (w)
 			w.activate()
+		else if (!a && model.entryOf(note) !== "") // через sway: не в службе mos-shell, перезапуск её окно не закроет
+			Quickshell.execDetached(["swaymsg", "exec", "gio launch /usr/share/applications/" + model.entryOf(note) + ".desktop"])
 	}
 
 	// Окна — от sway, без опроса.

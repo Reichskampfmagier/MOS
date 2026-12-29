@@ -108,6 +108,7 @@ func (m model) View() tea.View {
 	}
 	v := tea.NewView(text)
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
+	v.ReportFocus = true                    // итог — уведомлением, если окно не в фокусе
 	return v
 }
 

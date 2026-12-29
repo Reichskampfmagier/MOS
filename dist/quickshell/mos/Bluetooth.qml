@@ -12,7 +12,7 @@ Scope {
 	BluetoothModel {
 		id: rules
 		onWarn: (name, percent) => bluetooth.herald.receive({
-			app: "bluetooth", title: name + " · battery " + percent + "%", body: "", desktop: "mos-wifi"
+			app: "bluetooth", title: name + " · battery " + percent + "%", body: "", desktop: "mos-bluetooth"
 		})
 	}
 

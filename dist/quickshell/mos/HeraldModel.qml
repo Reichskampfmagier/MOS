@@ -19,7 +19,7 @@ QtObject {
 	readonly property var durations: [3, 6, 10, 15, 30, 0]
 
 	// Утилиты MOS: им можно сразу, иначе первая же ошибка потеряется за вопросом.
-	property var ownApps: ["arkancrypt", "bluetooth", "clip", "launch", "mnt", "monitortool", "powermenu", "screenspy", "volume", "wifi"]
+	property var ownApps: ["arkancrypt", "bluetooth", "clip", "clock", "launch", "minicommander", "mnt", "monitortool", "powermenu", "screenspy", "volume", "wifi"]
 
 	// --- Состояние. ---
 
@@ -334,7 +334,12 @@ QtObject {
 			show()
 	}
 
-	function canAct(r) { return !!r && r.kind === "note" && (r.action !== "" || windowOf(r) !== null) }
+	// entryOf — .desktop-файл утилиты MOS, которую можно открыть из
+	// уведомления, когда её окна нет; пусто — нечего. Имя прислала программа и
+	// могла прислать любое, поэтому годится только вид mos-….
+	function entryOf(n) { return n.own && /^mos-[a-z]+$/.test(n.desktop) ? n.desktop : "" }
+
+	function canAct(r) { return !!r && r.kind === "note" && (r.action !== "" || windowOf(r) !== null || entryOf(r) !== "") }
 
 	function hints() {
 		if (asking)
@@ -348,7 +353,7 @@ QtObject {
 			out.push(["enter", "choose"])
 		} else if (row) {
 			if (canAct(row))
-				out.push(["f", row.action || "go to window"])
+				out.push(["f", row.action || (windowOf(row) ? "go to window" : "open")])
 			out.push(["x", "delete"])
 			if (perm(row.app) !== "off")
 				out.push(["m", soundOf(row.app) ? "mute" : "unmute"])
