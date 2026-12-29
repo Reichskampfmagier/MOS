@@ -96,8 +96,8 @@ func TestListRows(t *testing.T) {
 		t.Fatalf("order: %s (must be as iwd gives)", got)
 	}
 	for name, want := range map[string]string{
-		"home": " home  🬋🬋🬋🬋🬋 −54  ● wpa3        saved", // подключена: защита точно, из диагностики
-		"work": " work  🬋🬋🬋🬋🬋 −60  ○ wpa         saved", // известная
+		"home": " home  🬋🬋🬋🬋🬋 −54  ● wpa3        connected", // подключена: защита точно, из диагностики
+		"work": " work  🬋🬋🬋🬋🬋 −60  ○ wpa         saved",     // известная
 		"cafe": " cafe  🬋🬋🬋🬋🬋 −68    wpa",
 		"free": " free  🬋🬋🬋🬋🬋 −70    open",
 		"corp": " corp  🬋🬋🬋🬋🬋 −80    enterprise",

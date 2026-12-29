@@ -202,7 +202,7 @@ func (m model) appLine(st theme.Styles, a app, cur bool, w int) string {
 }
 
 // menuRows — меню слотов: все десять, кто сейчас в каком; у занятого
-// другим — вопрос «replace?».
+// другим — вопрос «replace?». Глифов нет: это действие «положить сюда».
 func (m model) menuRows(st theme.Styles, w int) []string {
 	out := make([]string, 0, NSlots)
 	for i := range NSlots {
@@ -212,13 +212,13 @@ func (m model) menuRows(st theme.Styles, w int) []string {
 			name = a.label()
 		}
 		name = ansi.Truncate(name, max(w-16, 1), "…")
-		line := slotKey(i) + " " + theme.Glyph(theme.Inactive) + " " + name
+		line := slotKey(i) + " " + name
 		if i == m.menu.sel {
 			line = st.Cursor.Render(theme.GlyphCursor) + st.Selected.Render(" "+line)
 		} else if ok {
-			line = "  " + st.Header.Render(slotKey(i)) + " " + st.Glyph(theme.Inactive) + " " + st.Row.Render(name)
+			line = "  " + st.Header.Render(slotKey(i)) + " " + st.Row.Render(name)
 		} else {
-			line = "  " + st.Header.Render(slotKey(i)) + "   " + st.Dim.Render(name)
+			line = "  " + st.Header.Render(slotKey(i)) + " " + st.Dim.Render(name)
 		}
 		if i == m.menu.ask {
 			line += "  " + st.Chip(theme.Inactive, "replace?")

@@ -214,7 +214,7 @@ func TestAdapterMenu(t *testing.T) {
 	}
 	m, _ = key(m, 'd')
 	text := screenText(m)
-	for _, want := range []string{"› 1  wlan0  ● home", "2  wlan1  ● office", "RTL8812AU", "1–2 adapter"} {
+	for _, want := range []string{"› 1  wlan0  ● home", "2  wlan1  ● office", "current", "RTL8812AU", "1–2 adapter"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q:\n%s", want, text)
 		}

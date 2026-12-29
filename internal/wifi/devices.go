@@ -3,6 +3,7 @@ package wifi
 import (
 	"image/color"
 	"strconv"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/godbus/dbus/v5"
@@ -21,6 +22,7 @@ type devRow struct {
 	name  string // wlan0
 	model string
 	s     status
+	shown bool // его сейчас и показывает wifi
 }
 
 // maxDevs — сколько адаптеров в меню: у каждого своя цифра.
@@ -32,9 +34,10 @@ type devMenu struct{ sel int }
 // devRows — адаптеры и состояние каждого.
 func devRows(snap snapshot) []devRow {
 	var rows []devRow
+	show := snap.Show
 	for _, d := range snap.Devices[:min(len(snap.Devices), maxDevs)] {
 		snap.Show = d.Path
-		rows = append(rows, devRow{d.Path, d.Name, snap.Adapters[d.Adapter].Model, derive(snap, nil)})
+		rows = append(rows, devRow{d.Path, d.Name, snap.Adapters[d.Adapter].Model, derive(snap, nil), d.Path == show})
 	}
 	return rows
 }
@@ -92,7 +95,7 @@ func (m model) showDev(path dbus.ObjectPath) (tea.Model, tea.Cmd) {
 
 // deviceLines — меню адаптеров шириной w:
 //
-//	› 1  wlan0  × off            Intel Wi-Fi 6 AX200
+//	› 1  wlan0  × off            current · Intel Wi-Fi 6 AX200
 //	  2  wlan1  ● home-5g        RTL8812AU
 func deviceLines(st theme.Styles, rows []devRow, cur, w int) []string {
 	nameW := 0
@@ -110,10 +113,14 @@ func deviceLines(st theme.Styles, rows []devRow, cur, w int) []string {
 		if r.s.kind == kConnected {
 			state = r.s.network
 		}
+		model := r.model
+		if r.shown {
+			model = strings.TrimSuffix("current · "+model, " · ")
+		}
 		out = append(out, line(st, []seg{
 			{t: mark + " ", c: st.Gray[3]}, {t: strconv.Itoa(i+1) + "  ", c: st.Gray[2]}, {t: nameCell(r.name, nameW) + "  ", c: name},
 			{t: r.s.glyph() + " ", c: st.Color(r.s.state())}, {t: nameCell(state, nameMax) + "  ", c: st.Gray[1]},
-			{t: r.model, c: st.Gray[0]},
+			{t: model, c: st.Gray[0]},
 		}, w, false, bg))
 	}
 	return out

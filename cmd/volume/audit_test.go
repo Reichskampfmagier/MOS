@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -620,6 +621,9 @@ func TestFollowDefault(t *testing.T) {
 	m := keys(loadedModel(f, true, WindowCols, WindowRows), "3", "enter")
 	if m.menu.sel != "dac" {
 		t.Errorf("menu opens on %q", m.menu.sel)
+	}
+	if !regexp.MustCompile(`›.*USB DAC +current`).MatchString(plain(m)) {
+		t.Errorf("chosen device is not named:\n%s", plain(m))
 	}
 	m = keys(m, "0")
 	if len(f.sent) != 1 || f.last() != "pw-metadata -n default -- 70 target.object -1 Spa:Id" {

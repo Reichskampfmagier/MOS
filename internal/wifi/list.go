@@ -398,12 +398,12 @@ func knownLines(st theme.Styles, in listInput, w int, dim func(string) []string)
 	return out
 }
 
-// netLine — строка сети: имя, сигнал, состояние, защита, saved, пометки.
+// netLine — строка сети: имя, сигнал, состояние, защита, connected или saved, пометки.
 // Фон — по состоянию: подключённая — зелёный, подключается — оранжевый
 // (мигает), известная — оранжевый ровный.
 //
-//	home-5g     ━━━━─ −54  ● wpa3        saved
-//	cafe        ━━━── −67    wpa                ! failed
+//	home-5g     ━━━━─ −54  ● wpa3        connected
+//	cafe        ━━━── −67    wpa                    ! failed
 func netLine(st theme.Styles, in listInput, r netRow, nameW, w int, sel bool) string {
 	mine := r.path == in.s.netPath
 	connected := mine && in.s.kind == kConnected
@@ -441,11 +441,14 @@ func netLine(st theme.Styles, in listInput, r netRow, nameW, w int, sel bool) st
 
 	sec := secLabel(r, connected, in.d, in.hasDiag)
 	segs = append(segs, seg{t: sec + strings.Repeat(" ", max(secW-lipgloss.Width(sec), 0)) + "  ", c: st.Gray[1]})
-	saved := "     "
-	if r.known {
-		saved = "saved"
+	word := ""
+	switch {
+	case connected:
+		word = "connected"
+	case r.known:
+		word = "saved"
 	}
-	segs = append(segs, seg{t: saved, c: st.Gray[1]})
+	segs = append(segs, seg{t: word + strings.Repeat(" ", len("connected")-len(word)), c: st.Gray[1]})
 	switch {
 	case in.errs[r.path] != "":
 		segs = append(segs, errSeg(st, in.errs[r.path]))

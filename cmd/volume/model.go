@@ -1042,7 +1042,11 @@ func (m model) menuItems() []menuItem {
 			cur = d.name
 		}
 		for _, d := range m.menuDevices(m.menu.out) {
-			items = append(items, m.deviceItem(num(d.name), d, cur))
+			it := m.deviceItem(num(d.name), d, cur)
+			if it.cur && m.menu.stream != "" && !items[0].cur { // поток переведён сюда сам, не вслед за default
+				it.note = "current"
+			}
+			items = append(items, it)
 		}
 	case menuPort:
 		d, ok := m.snap.device(m.tab == tabOut, m.menu.dev)
