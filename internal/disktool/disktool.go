@@ -35,9 +35,10 @@ type Sys struct {
 // команды не обрываем: брошенный посреди работы pacman ломает систему.
 const runLimit = time.Minute
 
-// Real — настоящая система. Чужие программы — только из /usr/bin и на
+// System — настоящая система без дома человека: для помощника с правами
+// root, у службы systemd нет и HOME. Чужие программы — только из /usr/bin и на
 // английском: их вывод читает код.
-func Real() (Sys, error) {
+func System() Sys {
 	command := func(ctx context.Context, name string, args []string) *exec.Cmd {
 		c := exec.CommandContext(ctx, "/usr/bin/"+name, args...)
 		c.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=", "PATH=/usr/bin")
@@ -58,6 +59,12 @@ func Real() (Sys, error) {
 		}
 		return nil
 	}
+	return s
+}
+
+// Real — настоящая система и дом того, кто запустил.
+func Real() (Sys, error) {
+	s := System()
 	var err error
 	if s.Home, err = os.UserHomeDir(); err != nil {
 		return s, err

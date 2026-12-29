@@ -29,11 +29,7 @@ import (
 )
 
 func main() {
-	sys, err := disktool.Real()
-	if err == nil {
-		err = run(sys, os.Stdout, os.Args[1:])
-	}
-	if err != nil {
+	if err := run(disktool.System(), os.Stdout, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
