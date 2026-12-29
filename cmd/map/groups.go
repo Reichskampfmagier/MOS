@@ -440,7 +440,7 @@ func (m model) deleteRows(keys []string) (model, tea.Cmd) {
 }
 
 // Меню группы (F на группе): name — имя прямо в строке; in — в какую
-// группу положить (←→; себя и свои подгруппы — нельзя). Отменяется U.
+// группу положить (список; себя и свои подгруппы — нельзя). Отменяется U.
 
 // curGroup — группа под курсором; "" — не группа.
 func (m model) curGroup() string {
@@ -460,8 +460,6 @@ func (m model) groupMenuItems() []menuItem {
 	items := []menuItem{{key: "n", name: "name", on: true, note: baseName(g)}, {key: "i", name: "in", on: in != "—", note: in}}
 	if m.pg.editing {
 		items[0].name, items[0].field, items[0].picked, items[0].note = "name  "+string(m.pg.text), true, m.pg.picked, ""
-	} else if m.menuSel == 1 {
-		items[1].note = "‹ " + in + " ›"
 	}
 	return items
 }
@@ -481,40 +479,41 @@ func (m model) groupMenuKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool
 		}
 		return m.groupFieldKey(msg, k)
 	}
+	if m.pr.choice != nil {
+		p, picked := m.pressPick(k)
+		if picked < 0 {
+			return m, nil, true
+		}
+		mm, cmd := m.moveGroupInto(g, p.groups[picked])
+		return mm, cmd, true
+	}
 	switch k {
 	case "n", "shift+n":
 		m.menuSel = 0
-		fallthrough
-	case "enter":
+	case "i", "shift+i":
+		m.menuSel = 1
+	}
+	switch k {
+	case "n", "shift+n", "i", "shift+i", "enter":
 		if m.menuSel == 0 {
 			m.pg = groupUI{editing: true, picked: time.Now(), rename: g, text: []rune(baseName(g))}
 			return m, m.keepPulsing(), true
 		}
-		return m, nil, true
-	case "i", "shift+i":
-		m.menuSel = 1
-		return m, nil, true
-	case "left", "right":
-		if m.menuSel != 1 {
-			return m, nil, true
-		}
-		d := 1
-		if k == "left" {
-			d = -1
-		}
 		// Куда можно: никуда или в группу не из своих.
-		targets := []string{""}
-		for _, x := range m.cv.allGroups() {
-			if !inGroup(x, g) {
-				targets = append(targets, x)
+		p := &propPick{}
+		for _, x := range append([]string{""}, m.cv.allGroups()...) {
+			if x != "" && inGroup(x, g) {
+				continue
 			}
+			if x == parentOf(g) {
+				p.was = len(p.groups)
+			}
+			p.groups = append(p.groups, x)
+			p.Items = append(p.Items, theme.ChoiceItem{Label: or(x, "—")})
 		}
-		to := stepIn(targets, parentOf(g), d)
-		if to == parentOf(g) {
-			return m, nil, true
-		}
-		mm, cmd := m.moveGroupInto(g, to)
-		return mm, cmd, true
+		p.Sel = p.was
+		m.pr.choice = p
+		return m, nil, true
 	case "u":
 		mm, cmd := m.undo(true)
 		return mm, cmd, true

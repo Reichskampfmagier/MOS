@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,6 +186,9 @@ func (m model) setEmph(i int) (model, tea.Cmd) {
 
 // menuHints — подсказки при открытом меню.
 func (m model) menuHints() []theme.KeyHint {
+	if m.pr.choice != nil {
+		return theme.ChoiceHints
+	}
 	if m.menu == menuMarks {
 		return m.marksHints()
 	}
@@ -230,6 +234,10 @@ func (m model) menuBox(st theme.Styles) []string {
 		lines[i] = m.menuLine(st, it, i == m.menuCursor())
 		inner = max(inner, lipgloss.Width(lines[i])+1)
 	}
+	pick := m.pickRowsProp(st, m.layout().mapH-len(items)-3)
+	for _, r := range pick {
+		inner = max(inner, lipgloss.Width(r)+1)
+	}
 	for i, it := range items { // разделитель — линия во всю ширину
 		if it.sep {
 			lines[i] = st.FrameLine(inner)
@@ -240,6 +248,10 @@ func (m model) menuBox(st theme.Styles) []string {
 	sel := lines[cur]
 	lines[cur] = sel + lipgloss.NewStyle().Background(st.Tint[theme.Inactive]).
 		Render(strings.Repeat(" ", inner-lipgloss.Width(sel)))
+	for i := range pick {
+		pick[i] = padTo(pick[i], inner)
+	}
+	lines = slices.Insert(lines, cur+1, pick...)
 	top := st.Tabs([]theme.Tab{{Name: m.menuTitle()}}, -1, inner)
 	return strings.Split(st.Panel(inner+2, top, lines, st.FrameLine(inner)), "\n")
 }

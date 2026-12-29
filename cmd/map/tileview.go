@@ -317,6 +317,9 @@ func (m model) drawSnap() drawSnap {
 		}
 		s.multi = true
 	}
+	if m.ve == nil {
+		s.objs = m.preview(s.objs)
+	}
 	if m.drw != nil {
 		d := *m.drw
 		s.draft = &d

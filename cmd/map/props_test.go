@@ -5,13 +5,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"mos/internal/theme"
 )
 
 // F у точки: name, group, points, —, text, color, text position, text
 // color, text scale, text size, —, image, image position, image scale,
 // image size. Поля — буквой,
-// значения — ←→ (буква — только курсор), разделители — мимо; меню
+// значения — списком (буква открывает его), разделители — мимо; меню
 // остаётся открытым; U в меню отменяет.
 func TestPropsPoint(t *testing.T) {
 	m := drawModel(t)
@@ -35,7 +37,7 @@ func TestPropsPoint(t *testing.T) {
 	m = typeText(t, m, "Дом")
 	m = press(t, m, enter, key('t'))
 	m = typeText(t, m, "ночлег")
-	m = press(t, m, enter, key('c'), right)
+	m = press(t, m, enter, key('c'), down, enter)
 	o, _, _ := m.selected()
 	if o.Name != "Дом" || o.Label != "ночлег" || o.Style.Color != m.st.Map.Draw[1].Name || m.menu != menuProps {
 		t.Fatalf("props %+v menu %v", o, m.menu)
@@ -45,7 +47,7 @@ func TestPropsPoint(t *testing.T) {
 	if it := m.propsMenuItems()[7]; it.note != "as point" {
 		t.Errorf("text color default %q", it.note)
 	}
-	m = press(t, m, key('o'), right, key('k'), right, right, key('s'), right, right, right)
+	m = press(t, m, key('o'), down, enter, key('k'), down, down, enter, key('s'), down, down, enter, enter, down, enter)
 	if o, _, _ = m.selected(); o.Style.TextPos != "top" || o.Style.TextColor != m.st.Map.Draw[1].Name || o.Style.TextSize != -4 {
 		t.Errorf("text style %+v", o.Style)
 	}
@@ -61,7 +63,7 @@ func TestPropsPoint(t *testing.T) {
 	// Масштаб: screen → map — метры, на экране сейчас того же размера
 	// (из вариантов — не дальше соседнего); обратно — около ×3 (шаги
 	// метров 1-2-5 грубее).
-	m = press(t, m, key('e'), right)
+	m = press(t, m, key('e'), down, enter)
 	o, _, _ = m.selected()
 	scale := float64(max(m.gfx.ch, 18)) / 18
 	px := metersAt(o.Style.TextSize, o.Pts[0][1], m.view.Zoom)
@@ -71,7 +73,7 @@ func TestPropsPoint(t *testing.T) {
 	if it := m.propsMenuItems()[8]; !strings.Contains(it.note, "map") {
 		t.Errorf("text scale %q", it.note)
 	}
-	m = press(t, m, left)
+	m = press(t, m, enter, up, enter)
 	if o, _, _ = m.selected(); o.Style.TextSize > -2 || o.Style.TextSize < -4 {
 		t.Errorf("map → screen: %d", o.Style.TextSize)
 	}
@@ -81,7 +83,7 @@ func TestPropsPoint(t *testing.T) {
 }
 
 // F у зоны: name, group, points, subtract, —, color, line, fill, hatch;
-// значения — ←→.
+// значения — списком.
 func TestPropsZone(t *testing.T) {
 	m := drawModel(t)
 	m, _ = m.addObject(object{Kind: kindZone, Parts: [][][]lonLat{{{{30, 50}, {31, 50}, {31, 51}}}}})
@@ -89,7 +91,7 @@ func TestPropsZone(t *testing.T) {
 	if n := len(m.propsMenuItems()); n != 9 {
 		t.Fatalf("zone props: %d", n)
 	}
-	m = press(t, m, key('l'), right, right, right, key('f'), right, right, key('t'))
+	m = press(t, m, key('l'), down, down, enter, key('f'), down, down, enter, key('t'))
 	o, _, _ := m.selected()
 	if o.Style.Line != "dotted" || o.Style.Fill != fillSteps[2] || !o.Style.Hatch {
 		t.Errorf("zone %+v", o.Style)
@@ -228,5 +230,34 @@ func TestOldSystemName(t *testing.T) {
 	b, err := c.marshal()
 	if err != nil || strings.Contains(string(b), "magicos") || !strings.Contains(string(b), `"mos":{"groups":["a","b"]}`) {
 		t.Errorf("saved as %s, %v", b, err)
+	}
+}
+
+// Пока двигаются по списку, вариант виден на карте, а холст и история не
+// меняются; Esc возвращает как было, Enter — одна правка.
+func TestPropsPreview(t *testing.T) {
+	m := drawModel(t)
+	m, _ = m.addObject(object{Kind: kindZone, Parts: [][][]lonLat{{{{30, 50}, {31, 50}, {31, 51}}}}})
+	m = press(t, m, tab, key('f'), key('f'))
+	drawn := func() int { return m.drawSnap().objs[0].Style.Fill }
+	steps, was, frame := len(m.hist.undo), drawn(), m.previewKey()
+	if box := ansi.Strip(strings.Join(m.menuBox(m.st), "\n")); !strings.Contains(box, " 25% ") || !strings.Contains(box, " 80% ") {
+		t.Fatalf("no list:\n%s", box)
+	}
+	m = press(t, m, down, down)
+	o, _, _ := m.selected()
+	if drawn() == was || o.Style.Fill != was || len(m.hist.undo) != steps || m.previewKey() == frame {
+		t.Fatalf("preview: drawn %d, object %d, was %d", drawn(), o.Style.Fill, was)
+	}
+	want := drawn()
+	if m = press(t, m, esc); drawn() != was || m.menu != menuProps || len(m.hist.undo) != steps {
+		t.Fatalf("esc: drawn %d, menu %v", drawn(), m.menu)
+	}
+	m = press(t, m, enter, down, down, enter)
+	if o, _, _ = m.selected(); o.Style.Fill != want || len(m.hist.undo) != steps+1 {
+		t.Fatalf("enter: %d, want %d", o.Style.Fill, want)
+	}
+	if m = press(t, m, enter, enter); len(m.hist.undo) != steps+1 { // то же самое — не правка
+		t.Error("the same value made a history step")
 	}
 }

@@ -52,6 +52,9 @@ func (m model) mouseUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 		return m, nil, true
 
 	case tea.MouseMsg:
+		if _, click := msg.(tea.MouseClickMsg); click {
+			m.pr.choice = nil // щелчок мог выделить другое: список был не о нём
+		}
 		if mm, cmd, ok := m.btnMouse(msg); ok {
 			return mm, cmd, true
 		}

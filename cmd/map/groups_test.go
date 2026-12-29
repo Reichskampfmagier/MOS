@@ -54,7 +54,7 @@ func TestGroupsTree(t *testing.T) {
 		t.Fatalf("tree %v", got)
 	}
 	// Объект 2 — в «лагерь/пала-тки»: F, G, → → (нет → лагерь → пала-тки).
-	m = press(t, m, down, down, key('f'), key('g'), right, right, esc)
+	m = press(t, m, down, down, key('f'), key('g'), down, down, enter, esc)
 	o, _, _ := m.selected()
 	if o.ID != 2 || o.Group != "лагерь/пала-тки" {
 		t.Fatalf("group: %+v", o)
@@ -82,7 +82,7 @@ func TestGroupsTree(t *testing.T) {
 // группы — со всем содержимым, U — всё назад.
 func TestGroupsRenameDelete(t *testing.T) {
 	m := groupModel(t)
-	m = press(t, m, down, down, key('f'), key('g'), right, right, esc) // объект 2 — в подгруппу
+	m = press(t, m, down, down, key('f'), key('g'), down, down, enter, esc) // объект 2 — в подгруппу
 	m = m.setCursor(treeRow{group: "лагерь"})
 	m = press(t, m, key('f'), key('n'), tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModCtrl})
 	m = typeText(t, m, "база")

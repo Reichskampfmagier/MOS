@@ -114,7 +114,7 @@ func TestMultiProps(t *testing.T) {
 		t.Fatalf("items %s", got)
 	}
 	steps := len(m.hist.undo)
-	m = press(t, m, key('c'), right)
+	m = press(t, m, key('c'), down, enter)
 	for _, id := range []int{1, 4} {
 		if c := m.cv.objs[m.objIndex(id)].Style.Color; c != m.st.Map.Draw[1].Name {
 			t.Errorf("obj %d color %q", id, c)
@@ -186,7 +186,7 @@ func TestPanelDrag(t *testing.T) {
 	}
 }
 
-// Меню группы: in ←→ — в другую группу (не в свои), наверх; name — поле.
+// Меню группы: in — в другую группу (не в свои), наверх; name — поле.
 func TestGroupMenu(t *testing.T) {
 	m := groupModel(t)
 	m = m.setCursor(treeRow{id: 1})
@@ -198,12 +198,12 @@ func TestGroupMenu(t *testing.T) {
 	if m.menu != menuGroup {
 		t.Fatal("no group menu")
 	}
-	m = press(t, m, key('i'), right) // варианты: —, склад (свои — нет)
+	m = press(t, m, key('i'), down, enter) // варианты: —, склад (свои — нет)
 	gs := strings.Join(m.cv.allGroups(), ",")
 	if !strings.Contains(gs, "склад/лагерь") || !strings.Contains(gs, "склад/лагерь/пала-тки") {
 		t.Fatalf("in: %s", gs)
 	}
-	m = press(t, m, left) // наверх
+	m = press(t, m, enter, up, enter) // наверх
 	if gs = strings.Join(m.cv.allGroups(), ","); !strings.Contains(gs, "лагерь/пала-тки") || strings.Contains(gs, "склад/лагерь") {
 		t.Errorf("top: %s", gs)
 	}

@@ -21,8 +21,8 @@ import (
 //   - поле (text, name, label) — буква или Enter: ввод прямо в строке,
 //     Enter — готово, пустое — убрать;
 //   - переключатель (hatch) — буква или Enter;
-//   - значение с вариантами (group, color, line, fill) — буква ставит
-//     курсор на строку, ←→ меняют значение.
+//   - значение с вариантами (group, color, line, fill) — буква или Enter
+//     открывает их список (proppick.go).
 // vertices — правка вершин (только у одного объекта).
 //
 // name — имя в списке objects; label — подпись точки на карте (под
@@ -137,7 +137,8 @@ type propsUI struct {
 	editing bool
 	text    []rune
 	picked  time.Time
-	options []string // варианты пути (Tab)
+	options []string  // варианты пути (Tab)
+	choice  *propPick // открытый список вариантов; nil — закрыт
 }
 
 // NameMax — длина имени, подписи и текста, в знаках.
@@ -234,17 +235,6 @@ func (m model) setProp(change func(*object)) (model, tea.Cmd) {
 	return m.commit(ch, m.sel)
 }
 
-// stepIn — значение на d шагов от cur в values; по краям — упор; cur нет
-// в списке — первое.
-func stepIn[T comparable](values []T, cur T, d int) T {
-	for i, v := range values {
-		if v == cur {
-			return values[min(max(i+d, 0), len(values)-1)]
-		}
-	}
-	return values[0]
-}
-
 // fieldOf — значение поля пункта name у объекта o.
 func fieldOf(o object, name string) string {
 	switch name {
@@ -283,6 +273,10 @@ func (m model) propsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 	m.menuSel = min(m.menuSel, max(len(items)-1, 0))
 	if len(items) > 0 && items[m.menuSel].sep {
 		m.menuSel++
+	}
+	if m.pr.choice != nil {
+		mm, cmd := m.pickKeyProp(objs, k)
+		return mm, cmd, true
 	}
 	u := &m.pr
 	if u.editing {
@@ -340,13 +334,6 @@ func (m model) propsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 	case "shift+u":
 		mm, cmd := m.undo(false)
 		return mm, cmd, true
-	case "left", "right":
-		d := 1
-		if k == "left" {
-			d = -1
-		}
-		mm, cmd := m.stepProp(objs, items[m.menuSel], d)
-		return mm, cmd, true
 	}
 	i := -1
 	for j, it := range items {
@@ -379,74 +366,8 @@ func (m model) propsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		}
 		return m.startVertexMode(), nil, true
 	}
-	return m, nil, true // значение с вариантами — только курсор: меняют ←→
-}
-
-// stepProp — значение пункта it на d шагов (←→) — всем; от значения
-// первого.
-func (m model) stepProp(objs []object, it propItem, d int) (model, tea.Cmd) {
-	o := objs[0]
-	switch it.name {
-	case "group":
-		groups := append([]string{""}, m.cv.allGroups()...)
-		g := stepIn(groups, o.Group, d)
-		return m.setProp(func(x *object) { x.Group = g })
-	case "color":
-		var names []string
-		for _, c := range m.st.Map.Draw {
-			names = append(names, c.Name)
-		}
-		cur := o.Style.Color
-		if cur == "" && len(names) > 0 {
-			cur = names[0]
-		}
-		c := stepIn(names, cur, d)
-		return m.setProp(func(x *object) { x.Style.Color = c })
-	case "line":
-		cur := o.Style.Line
-		if cur == "" {
-			cur = "solid"
-		}
-		l := stepIn(lineTypes, cur, d)
-		return m.setProp(func(x *object) { x.Style.Line = l })
-	case "fill":
-		f := stepIn(fillSteps, nearestFill(o.Style.Fill), d)
-		return m.setProp(func(x *object) { x.Style.Fill = f })
-	case "text position":
-		v := stepIn(textPositions, or(o.Style.TextPos, "bottom"), d)
-		return m.setProp(func(x *object) { x.Style.TextPos = v })
-	case "text color": // "" — как у точки
-		names := []string{""}
-		for _, c := range m.st.Map.Draw {
-			names = append(names, c.Name)
-		}
-		v := stepIn(names, o.Style.TextColor, d)
-		return m.setProp(func(x *object) { x.Style.TextColor = v })
-	case "text scale", "image scale":
-		img := it.name == "image scale"
-		cur := o.Style.TextSize
-		if img {
-			cur = o.Style.ImgSize
-		}
-		if stepIn(sizeScales, sizeScale(cur), d) == sizeScale(cur) {
-			return m, nil
-		}
-		v := m.rescale(o, cur, img)
-		if img {
-			return m.setProp(func(x *object) { x.Style.ImgSize = v })
-		}
-		return m.setProp(func(x *object) { x.Style.TextSize = v })
-	case "text size":
-		v := stepIn(sizesFor(o.Style.TextSize, textScreens), o.Style.TextSize, d)
-		return m.setProp(func(x *object) { x.Style.TextSize = v })
-	case "image position":
-		v := stepIn(imgPositions, or(o.Style.ImgPos, "center"), d)
-		return m.setProp(func(x *object) { x.Style.ImgPos = v })
-	case "image size":
-		v := stepIn(sizesFor(o.Style.ImgSize, imgScreens), o.Style.ImgSize, d)
-		return m.setProp(func(x *object) { x.Style.ImgSize = v })
-	}
-	return m, nil
+	m.pr.choice = m.newPropPick(objs, items[i])
+	return m, nil, true
 }
 
 // rescale — размер cur точки o (картинки — img, иначе текста) в другом
@@ -485,21 +406,10 @@ func or(s, def string) string {
 	return s
 }
 
-// nearestFill — ближайшее к pct положение заливки.
-func nearestFill(pct int) int {
-	best := fillSteps[0]
-	for _, f := range fillSteps {
-		if abs(f-pct) < abs(best-pct) {
-			best = f
-		}
-	}
-	return best
-}
-
 func abs(v int) int { return max(v, -v) }
 
 // propsMenuItems — пункты меню F: значения выделенных (разные — mixed); у
-// значения с вариантами под курсором — стрелки.
+// поля, которое вводят, — каретка.
 func (m model) propsMenuItems() []menuItem {
 	objs := m.propTargets()
 	items := propsFor(objs)
@@ -576,14 +486,11 @@ func (m model) propsMenuItems() []menuItem {
 			}
 		}
 		if i == m.menuSel {
-			switch {
-			case m.pr.editing:
+			if m.pr.editing {
 				mi.name, mi.field, mi.picked, mi.note = it.name+"  "+string(m.pr.text), true, m.pr.picked, ""
 				if len(m.pr.options) > 1 { // варианты пути — после каретки
 					mi.note = strings.Join(m.pr.options, "  ")
 				}
-			case it.kind == propChoice:
-				mi.note = "‹ " + mi.note + " ›"
 			}
 		}
 		out[i] = mi
@@ -605,12 +512,6 @@ func (m model) propsHints() []theme.KeyHint {
 	if m.pr.editing {
 		return []theme.KeyHint{{Key: "enter", Do: "done"}, {Key: "ctrl+⌫", Do: "clear"}, {Key: "esc", Do: "cancel"}}
 	}
-	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}}
-	items := propsFor(m.propTargets())
-	if m.menuSel < len(items) && items[m.menuSel].kind == propChoice {
-		h = append(h, theme.KeyHint{Key: "←→", Do: "change"})
-	} else {
-		h = append(h, theme.KeyHint{Key: "enter", Do: "change"})
-	}
+	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "change"}}
 	return append(h, theme.KeyHint{Key: "u", Do: "undo"}, theme.KeyHint{Key: "esc", Do: "close"})
 }

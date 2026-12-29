@@ -206,7 +206,7 @@ func (m model) wantFrame() (frame, bool) {
 		return frame{}, false
 	}
 	f := frame{cols: l.mapW, rows: min(l.mapH, theme.PlaceholderMax), v: m.view}
-	f.key = fmt.Sprint(f.cols, f.rows, g.cw, g.ch, m.st.Gray, m.st.Bg, m.st.Crosshair, f.v, m.tileGen, m.set.HideNames, m.mode, m.cvGen, m.marksFrameKey())
+	f.key = fmt.Sprint(f.cols, f.rows, g.cw, g.ch, m.st.Gray, m.st.Bg, m.st.Crosshair, f.v, m.tileGen, m.set.HideNames, m.mode, m.cvGen, m.previewKey(), m.marksFrameKey())
 	return f, true
 }
 

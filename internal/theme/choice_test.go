@@ -8,7 +8,7 @@ import (
 )
 
 func TestChoice(t *testing.T) {
-	items := []ChoiceItem{{"o", "off"}, {"", "14 days"}, {"", "30 days"}}
+	items := []ChoiceItem{{Key: "o", Label: "off"}, {Label: "14 days"}, {Label: "30 days"}}
 	for _, c := range []struct {
 		keys   string
 		picked int

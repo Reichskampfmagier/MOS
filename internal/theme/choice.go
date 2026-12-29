@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"image/color"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -15,8 +16,12 @@ type Choice struct {
 	Sel   int
 }
 
-// ChoiceItem — вариант; Key — его буква, "" — без буквы.
-type ChoiceItem struct{ Key, Label string }
+// ChoiceItem — вариант; Key — его буква, "" — без буквы; Color — свой цвет
+// подписи (вариант сам — цвет), nil — обычный.
+type ChoiceItem struct {
+	Key, Label string
+	Color      color.Color
+}
 
 // ChoiceHints — подсказки, пока список открыт.
 var ChoiceHints = []KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "choose"}, {Key: "esc", Do: "cancel"}}
@@ -57,6 +62,9 @@ func (s Styles) ChoiceLines(c Choice) []string {
 	var out []string
 	for i, it := range c.Items {
 		key, label := lipgloss.NewStyle().Foreground(s.Gray[1]), lipgloss.NewStyle().Foreground(s.Gray[2])
+		if it.Color != nil {
+			label = lipgloss.NewStyle().Foreground(it.Color)
+		}
 		if i == c.Sel {
 			key = lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3])
 			label = key
