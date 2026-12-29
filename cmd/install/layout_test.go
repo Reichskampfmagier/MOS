@@ -244,10 +244,10 @@ func TestMonolith(t *testing.T) {
 	f := &m.layout
 	f.size = [nParts]int64{100 * gib, 300 * gib, 1, 50 * gib}
 	s := f.monoSlices()
-	if len(s) != 4 || s[0].part != partRoot || s[3].part != partFree || s[0].lb != monoBottom {
+	if len(s) != 4 || s[0].part != partRoot || s[3].part != partFree || s[0].Bottom != 120 {
 		t.Fatalf("slices %+v", s)
 	}
-	if h := s[2].lb - s[2].lt; h < (monoBottom-monoTop)*0.02 {
+	if h := s[2].Bottom - s[2].Top; h < 2 {
 		t.Errorf("tiny swap slice is %.2f high", h)
 	}
 	f.size[partSwap] = 0

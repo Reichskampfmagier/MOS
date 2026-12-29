@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"mos/internal/diskpic"
 )
 
 var noon = time.Date(2026, 12, 29, 12, 0, 0, 0, time.Local)
@@ -88,19 +86,9 @@ func TestVolumes(t *testing.T) {
 61 28 0:26 /@home /home rw shared:2 - btrfs /dev/sda2 rw,subvol=/@home
 `
 	s := fake(t, nil)
-	for _, d := range []string{"/proc/self", "/sys/class/block/root/slaves/sda2", "/sys/devices/sda/sda2", "/sys/devices/sda/queue"} {
-		must(t, os.MkdirAll(s.Root+d, 0o755))
-	}
-	must(t, os.WriteFile(s.Root+"/sys/devices/sda/queue/rotational", []byte("1\n"), 0o644))
-	must(t, os.Symlink(s.Root+"/sys/devices/sda/sda2", s.Root+"/sys/class/block/sda2"))
+	must(t, os.MkdirAll(s.Root+"/proc/self", 0o755))
 	if got := sourceOf(ext4, "/home/me"); got != "/dev/nvme0n1p3" {
 		t.Errorf("home on %s", got)
-	}
-	if k := s.kindOf("/dev/mapper/root"); k != diskpic.HDD {
-		t.Errorf("root kind %s", k)
-	}
-	if k := s.kindOf("/dev/nvme0n1p3"); k != diskpic.NVMe {
-		t.Errorf("home kind %s", k)
 	}
 	must(t, os.WriteFile(s.Root+"/proc/self/mountinfo", []byte(btrfs), 0o644))
 	home, root, shared, err := s.Volumes()

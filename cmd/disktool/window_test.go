@@ -11,7 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"mos/internal/diskpic"
 	"mos/internal/disktool"
 	"mos/internal/polkit"
 )
@@ -27,8 +26,8 @@ type fake struct {
 
 func newFake() *fake {
 	return &fake{
-		v: volumes{home: disktool.Volume{Name: "/home", Kind: diskpic.NVMe, Size: 500e9, Used: 300e9, Free: 175e9},
-			root: disktool.Volume{Name: "/", Kind: diskpic.SSD, Size: 100e9, Used: 40e9, Free: 55e9}},
+		v: volumes{home: disktool.Volume{Name: "/home", Size: 500e9, Used: 300e9, Free: 175e9},
+			root: disktool.Volume{Name: "/", Size: 100e9, Used: 40e9, Free: 55e9}},
 		home: []disktool.Item{{Kind: disktool.Trash, Name: "trash", Size: 3e9}, {Kind: disktool.Yay, Name: "yay builds", Size: 2e9},
 			{Kind: disktool.Cache, Name: "firefox", Size: 1e9, Busy: true}, {Kind: disktool.Cache, Name: "orphans", Size: 1e9}},
 		root: []disktool.Item{{Kind: disktool.Packages, Name: "old packages", Size: 4e9},

@@ -2,20 +2,16 @@ package disktool
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
-
-	"mos/internal/diskpic"
 )
 
 // Volume — раздел, на котором лежит /home или /.
 type Volume struct {
 	Name string // «/home», «/» или «/ + /home»
-	Kind diskpic.Kind
-	Size int64 // сколько всего, как в df
+	Size int64  // сколько всего, как в df
 	Used int64
 	Free int64 // сколько достанется человеку: часть ext4 держит для root
 }
@@ -33,9 +29,7 @@ func (s Sys) Volumes() (home, root Volume, shared bool, err error) {
 	if home, err = volume("/home", s.Home); err != nil {
 		return
 	}
-	rootDev, homeDev := sourceOf(string(b), "/"), sourceOf(string(b), s.Home)
-	root.Kind, home.Kind = s.kindOf(rootDev), s.kindOf(homeDev)
-	if shared = rootDev == homeDev; shared {
+	if shared = sourceOf(string(b), "/") == sourceOf(string(b), s.Home); shared {
 		root.Name = "/ + /home"
 		home = root
 	}
@@ -84,36 +78,4 @@ func unescape(p string) string {
 		b.WriteByte(p[i])
 	}
 	return b.String()
-}
-
-// kindOf — тип диска, на котором лежит устройство dev: сквозь шифрование и
-// разделы. Не узнать — ssd.
-func (s Sys) kindOf(dev string) diskpic.Kind {
-	if real, err := filepath.EvalSymlinks(s.path(dev)); err == nil {
-		dev = real
-	}
-	name := filepath.Base(dev)
-	for range 8 { // dm поверх dm — не бесконечно
-		low, _ := filepath.Glob(s.path("/sys/class/block/" + name + "/slaves/*"))
-		if len(low) == 0 {
-			break
-		}
-		name = filepath.Base(low[0])
-	}
-	if strings.HasPrefix(name, "nvme") {
-		return diskpic.NVMe
-	}
-	at, err := filepath.EvalSymlinks(s.path("/sys/class/block/" + name))
-	if err != nil {
-		return diskpic.SSD
-	}
-	for _, d := range []string{at, filepath.Dir(at)} { // раздел или сам диск
-		if b, err := os.ReadFile(filepath.Join(d, "queue/rotational")); err == nil {
-			if strings.TrimSpace(string(b)) == "1" {
-				return diskpic.HDD
-			}
-			break
-		}
-	}
-	return diskpic.SSD
 }

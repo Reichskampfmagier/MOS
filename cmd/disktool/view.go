@@ -210,12 +210,11 @@ func (m model) summaryBody(w int) []line {
 	rows := func(u disktool.Usage) (out []line) {
 		for _, r := range u.Rows {
 			name, c := theme.Safe(r.Name), st.Gray[3]
-			mark := "  "
 			if r.Temp {
-				c, mark = st.Color(theme.Paused), theme.GlyphBusy+" "
+				c = st.Color(theme.Paused)
 			}
 			nameW := w - labelIn - sizeW
-			out = append(out, line{fg(c, mark+pad(disktool.Short(name, nameW), nameW)) +
+			out = append(out, line{fg(c, strings.Repeat(" ", labelIn)+pad(disktool.Short(name, nameW), nameW)) +
 				fg(st.Gray[2], fmt.Sprintf("%*s", sizeW, disktool.Human(r.Size))), -1})
 		}
 		return out

@@ -13,13 +13,14 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"mos/internal/diskpic"
 	"mos/internal/disktool"
+	"mos/internal/monolith"
 	"mos/internal/theme"
 )
 
-// Миниатюры справа: сначала /home, правее /. Корпус — по типу диска
-// (internal/diskpic), внутри куски по размеру, от каждого линия к подписи.
+// Миниатюры справа: сначала /home, правее /. Каждая — монолит, как в
+// установщике (internal/monolith): срезы по размеру, свободное сверху, от
+// каждого среза линия к подписи.
 // Зелёный — обычные файлы, оранжевый — то, что можно очистить, красный с × —
 // выбранное для очистки, серый пунктир — свободно.
 
@@ -130,8 +131,8 @@ type picPlan struct {
 	ok     bool
 }
 
-func diskCols(k diskpic.Kind, rows, cw, ch int) int {
-	return int(math.Ceil(k.Width() / diskpic.H * float64(rows*ch) / float64(cw)))
+func diskCols(rows, cw, ch int) int {
+	return int(math.Ceil(monolith.W / monolith.H * float64(rows*ch) / float64(cw)))
 }
 
 // plan — миниатюры высотой до h строк справа от текста.
@@ -144,11 +145,11 @@ func (m model) plan(h int) picPlan {
 	for _, labels := range []bool{true, false} {
 		for rows := min(h, maxPicRows); rows >= minPicRows; rows-- {
 			w := 0
-			for i, d := range m.disks() {
+			for i := range m.disks() {
 				if i > 0 {
 					w += picGap
 				}
-				w += diskCols(d.Kind, rows, cw, ch)
+				w += diskCols(rows, cw, ch)
 				if labels {
 					w += gutter + labelCols
 				}
@@ -193,31 +194,33 @@ func (m model) picSpecs() []theme.PicSpec {
 func (m model) picSpec(i int, ps []piece, p picPlan) theme.PicSpec {
 	st, d := m.st, m.disks()[i]
 	cw, ch := cellSize()
-	cols := diskCols(d.Kind, p.rows, cw, ch)
+	cols := diskCols(p.rows, cw, ch)
 	wide := cols
 	if p.labels {
 		wide += gutter
 	}
-	cells := make([]diskpic.Cell, len(ps))
+	slices := stack(d, ps)
 	for j, x := range ps {
-		cells[j] = diskpic.Cell{Frac: float64(x.size) / float64(max(d.Used+d.Free, 1)), C: m.lit(x.kind),
-			Fill: x.kind == pcFiles || x.kind == pcTemp, Dash: x.kind == pcFree, Cross: x.kind == pcChosen}
+		s := &slices[j]
+		s.C, s.Dash, s.Cross = m.lit(x.kind), x.kind == pcFree, x.kind == pcChosen
+		if x.kind != pcFree {
+			s.Alpha = 0.34
+		}
 	}
-	key := fmt.Sprintf("%d %dx%d@%dx%d %d %v %v %v", i, wide, p.rows, cw, ch, d.Kind, cells, st.Bg, p.labels)
+	key := fmt.Sprintf("%dx%d@%dx%d %v %v %v", wide, p.rows, cw, ch, slices, st.Bg, p.labels)
 	return theme.PicSpec{Key: key, Cols: wide, Rows: p.rows, Draw: func() []byte {
 		t := max(1, math.Round(float64(ch)/18))
 		img := theme.NewPicture(wide*cw, p.rows*ch)
-		at := diskpic.DrawOn(img, st, cols*cw, p.rows*ch, t, d.Kind, cells)
+		monolith.Draw(img, st, cols*cw, p.rows*ch, t, slices)
 		if p.labels {
-			body := float64(cols*cw) + float64(cw)/2 // за корпусом
+			turn := float64(cols*cw) + float64(cw)/2 // за монолитом
+			at := monolith.Anchors(cols*cw, p.rows*ch, slices)
 			for j, row := range labelRows(at, p.rows, ch) {
 				y := (float64(row) + 0.5) * float64(ch)
 				c := st.Gray[2]
-				img.Line(at[j].X, at[j].Y, body, at[j].Y, t, 0, c)
-				img.Line(body, at[j].Y, float64(wide*cw)-2*t, y, t, t/2, c)
-				if d.Kind == diskpic.HDD { // линия начинается внутри сектора
-					img.Ring(at[j].X, at[j].Y, t, 2*t, c)
-				}
+				img.Line(at[j].X, at[j].Y, turn, at[j].Y, t, 0, c)
+				img.Line(turn, at[j].Y, float64(wide*cw)-2*t, y, t, t/2, c)
+				img.Ring(at[j].X, at[j].Y, t, 2*t, c) // линия начинается внутри среза
 			}
 		}
 		var b bytes.Buffer
@@ -226,9 +229,18 @@ func (m model) picSpec(i int, ps []piece, p picPlan) theme.PicSpec {
 	}}
 }
 
+// stack — срезы раздела d под куски ps, первый — внизу.
+func stack(d disktool.Volume, ps []piece) []monolith.Slice {
+	fracs := make([]float64, len(ps))
+	for i, x := range ps {
+		fracs[i] = float64(x.size) / float64(max(d.Used+d.Free, 1))
+	}
+	return monolith.Stack(fracs)
+}
+
 // labelRows — строки подписей: напротив своих кусков, но не ближе строки
 // друг к другу.
-func labelRows(at []diskpic.Point, rows, ch int) []int {
+func labelRows(at []monolith.Point, rows, ch int) []int {
 	order := make([]int, len(at))
 	for i := range order {
 		order[i] = i
@@ -248,16 +260,11 @@ func labelRows(at []diskpic.Point, rows, ch int) []int {
 func (m model) picLines(i int, ps []piece, p picPlan) []string {
 	d := m.disks()[i]
 	cw, ch := cellSize()
-	cols := diskCols(d.Kind, p.rows, cw, ch)
+	cols := diskCols(p.rows, cw, ch)
 	spec := m.picSpec(i, ps, p)
 	labels := make([]string, p.rows)
 	if p.labels {
-		// Где куски, знает рисование: повторяем его на пустой картинке.
-		cells := make([]diskpic.Cell, len(ps))
-		for j, x := range ps {
-			cells[j] = diskpic.Cell{Frac: float64(x.size) / float64(max(d.Used+d.Free, 1)), C: m.st.Bg}
-		}
-		at := diskpic.DrawOn(theme.NewPicture(1, 1), m.st, cols*cw, p.rows*ch, 1, d.Kind, cells)
+		at := monolith.Anchors(cols*cw, p.rows*ch, stack(d, ps))
 		for j, row := range labelRows(at, p.rows, ch) {
 			labels[row] = m.label(ps[j])
 		}

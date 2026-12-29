@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"mos/internal/diskpic"
 	"mos/internal/theme"
 )
 
@@ -95,7 +94,7 @@ type spaceForm struct {
 }
 
 // kindOf — тип диска di: от него зависит картинка.
-func (f *spaceForm) kindOf(di int) diskpic.Kind { return f.disks[di].kind }
+func (f *spaceForm) kindOf(di int) diskKind { return f.disks[di].kind }
 
 // rowRef — строка списка: диск и кусок; seg -1 — строка самого диска.
 type rowRef struct{ disk, seg int }
@@ -459,7 +458,7 @@ func (m model) diskRow(r rowRef, cur bool, w int) string {
 	var s theme.State
 	if r.seg < 0 {
 		size := humanSize(d.size)
-		name := d.name + "  " + f.kindOf(r.disk).String()
+		name := d.name + "  " + kindNames[f.kindOf(r.disk)]
 		model := trunc(d.model, max(w-4-len(name)-2-len(size)-1, 0))
 		text = pad(name+"  "+model, w-4-len(size)) + size
 		if cur {

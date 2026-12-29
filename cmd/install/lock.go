@@ -8,7 +8,6 @@ import (
 	"math"
 	"strings"
 
-	"mos/internal/diskpic"
 	"mos/internal/theme"
 )
 
@@ -123,10 +122,10 @@ func drawLock(st theme.Styles, w, h int, t float64, line color.Color, dials []co
 	y := func(v float64) float64 { return oy + math.Round(v*k) }
 	// box — контур прямоугольника толщиной t, внутри x0..x1, y0..y1.
 	box := func(x0, y0, x1, y1 float64, c color.Color) {
-		diskpic.FillRect(p, x0, y0, x1, y0+t, c)
-		diskpic.FillRect(p, x0, y1-t, x1, y1, c)
-		diskpic.FillRect(p, x0, y0, x0+t, y1, c)
-		diskpic.FillRect(p, x1-t, y0, x1, y1, c)
+		fillRect(p, x0, y0, x1, y0+t, c)
+		fillRect(p, x0, y1-t, x1, y1, c)
+		fillRect(p, x0, y0, x0+t, y1, c)
+		fillRect(p, x1-t, y0, x1, y1, c)
 	}
 
 	// Дужка: полоса из двух линий — две полуокружности и четыре ножки до
@@ -138,8 +137,8 @@ func drawLock(st theme.Styles, w, h int, t float64, line color.Color, dials []co
 		p.Fill(cx-rp-t, cy-rp-t, cx+rp+t, cy, line, func(px, py float64) float64 {
 			return theme.Edge(math.Abs(math.Hypot(px-cx, py-cy)-(rp-t/2)), t/2)
 		})
-		diskpic.FillRect(p, cx-rp, cy, cx-rp+t, top, line)
-		diskpic.FillRect(p, cx+rp-t, cy, cx+rp, top, line)
+		fillRect(p, cx-rp, cy, cx-rp+t, top, line)
+		fillRect(p, cx+rp-t, cy, cx+rp, top, line)
 	}
 	// Полоса закрыта снизу корпусом; сверху между линиями — пусто.
 
@@ -162,8 +161,14 @@ func drawLock(st theme.Styles, w, h int, t float64, line color.Color, dials []co
 			cc := theme.Mix(st.Shade(c), c, math.Pow(math.Sin(math.Pi*v), 1.5))
 			a := math.Round(y0 + in + float64(j)*ch)
 			b := math.Round(y0 + in + float64(j+1)*ch - max(1, math.Round(ch*0.3)))
-			diskpic.FillRect(p, x0+in, a, x1-in, b, cc)
+			fillRect(p, x0+in, a, x1-in, b, cc)
 		}
 	}
 	return p
+}
+
+// fillRect — залитый прямоугольник с гладкими краями.
+func fillRect(p *theme.Picture, x0, y0, x1, y1 float64, c color.Color) {
+	cov := func(v, a, b float64) float64 { return min(max(min(v-a, b-v)+0.5, 0), 1) }
+	p.Fill(x0-1, y0-1, x1+1, y1+1, c, func(px, py float64) float64 { return cov(px, x0, x1) * cov(py, y0, y1) })
 }
