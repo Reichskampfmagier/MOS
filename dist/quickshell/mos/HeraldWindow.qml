@@ -50,7 +50,7 @@ Scope {
 	readonly property var named: ({
 		[Qt.Key_Up]: "up", [Qt.Key_Down]: "down", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
 		[Qt.Key_Return]: "enter", [Qt.Key_Enter]: "enter", [Qt.Key_Escape]: "esc",
-		[Qt.Key_Backspace]: "backspace", [Qt.Key_Tab]: "tab", [Qt.Key_Backtab]: "tab"
+		[Qt.Key_Backspace]: "backspace"
 	})
 	function keyOf(e) {
 		if (named[e.key])
@@ -112,13 +112,12 @@ Scope {
 		return out.concat([{ t: " " + right, c: fg, bg: bg }])
 	}
 
-	// choices — варианты в строку: буква, название; выбранный — на светлом.
-	function choices(app, sel) {
+	// choices — варианты ответа в строку: буква, название. Enter открывает их списком.
+	function choices(app) {
 		const out = [{ t: "    ", c: Theme.gray1 }]
-		model.permChoices(app).forEach((p, i) => {
+		model.permChoices(app).forEach(p => {
 			const key = Object.keys(model.permLetters).find(k => model.permLetters[k] === p)
-			const bg = i === sel ? Theme.gray3 : undefined
-			out.push({ t: " " + key, c: i === sel ? Theme.bg : Theme.gray1, bg: bg }, { t: " " + p + " ", c: i === sel ? Theme.bg : Theme.gray3, bg: bg }, { t: "  ", c: Theme.gray1 })
+			out.push({ t: " " + key, c: Theme.gray1 }, { t: " " + p + "   ", c: Theme.gray3 })
 		})
 		return out
 	}
@@ -213,8 +212,8 @@ Scope {
 							HeraldText { segs: w.line(item.modelData, item.on, frame.innerCols) }
 
 							HeraldText {
-								visible: item.on && item.modelData.kind === "ask"
-								segs: visible ? w.choices(item.modelData.app, w.model.choice) : []
+								visible: item.on && item.modelData.kind === "ask" && !w.model.menu
+								segs: visible ? w.choices(item.modelData.app) : []
 							}
 
 							// Весь текст выбранного уведомления.

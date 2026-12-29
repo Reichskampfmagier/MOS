@@ -204,7 +204,6 @@ QtObject {
 	property int sel: 0        // выбранная строка вкладки
 	property bool asking: false // вопрос «delete?» у выбранной строки
 	property var menu: null    // открытый выбор: {items: [{key, label, value}], sel}
-	property int choice: 0     // выбранный ответ в строке вопроса о разрешении
 
 	// notes — строки вкладки notifications: сначала вопросы о разрешении, потом история.
 	readonly property var notes: Object.keys(perms).filter(a => perms[a] === "ask").sort()
@@ -227,7 +226,6 @@ QtObject {
 		if (i < 0) {
 			asking = false
 			menu = null
-			choice = 0
 		}
 		sel = i >= 0 ? i : Math.max(Math.min(old, rows.length - 1), 0)
 	}
@@ -238,7 +236,7 @@ QtObject {
 		parked = []
 		missed = 0
 		tab = 0
-		sel = choice = 0
+		sel = 0
 		asking = false
 		menu = null
 		dodging = false
@@ -266,7 +264,7 @@ QtObject {
 		if (tab === 1) {
 			out.push(["f", "change"])
 		} else if (row && row.kind === "ask") {
-			out.push(["←→", "move"], ["enter", "choose"])
+			out.push(["enter", "choose"])
 		} else if (row) {
 			if (canAct(row))
 				out.push(["f", row.action || "go to window"])
@@ -274,7 +272,7 @@ QtObject {
 			if (perm(row.app) !== "off")
 				out.push(["m", soundOf(row.app) ? "mute" : "unmute"])
 		}
-		return out.concat([["shift+m", quiet ? "end quiet" : "quiet"], ["tab", tab === 0 ? "settings" : "notifications"], ["esc", "close"]])
+		return out.concat([["shift+m", quiet ? "end quiet" : "quiet"], tab === 0 ? ["→", "settings"] : ["←", "notifications"], ["esc", "close"]])
 	}
 
 	function soundOf(app) { return ["sound", "errors"].includes(perm(app)) }
@@ -300,7 +298,7 @@ QtObject {
 	}
 
 	// key — клавиша в открытом окне: "up", "down", "left", "right", "enter",
-	// "esc", "tab", латинская буква места на клавиатуре, "" — любая другая;
+	// "esc", латинская буква места на клавиатуре, "" — любая другая;
 	// shift — с Shift.
 	function key(k, shift) {
 		if (k === "backspace")
@@ -321,13 +319,15 @@ QtObject {
 		}
 		if (k === "esc")
 			hide()
-		else if (k === "tab") {
-			tab = 1 - tab
-			sel = choice = 0
-		} else if (k === "up" || k === "down") {
+		else if (k === "left" || k === "right") {
+			const to = k === "left" ? 0 : 1
+			if (tab !== to) {
+				tab = to
+				sel = 0
+			}
+		} else if (k === "up" || k === "down")
 			sel = Math.max(0, Math.min(rows.length - 1, sel + (k === "up" ? -1 : 1)))
-			choice = 0
-		} else if (k === "m" && shift)
+		else if (k === "m" && shift)
 			quiet = !quiet
 		else if (tab === 1) {
 			if (k === "f" || k === "enter")
@@ -352,18 +352,10 @@ QtObject {
 	}
 
 	function askKey(k) {
-		const c = permChoices(row.app)
-		if (k === "left" || k === "right")
-			choice = (choice + (k === "left" ? c.length - 1 : 1)) % c.length
-		else if (k === "enter")
-			answer(c[choice])
-		else if (c.includes(permLetters[k]))
-			answer(permLetters[k])
-	}
-
-	function answer(p) {
-		setPerm(row.app, p)
-		choice = 0
+		if (k === "f" || k === "enter")
+			openMenu()
+		else if (permChoices(row.app).includes(permLetters[k]))
+			setPerm(row.app, permLetters[k])
 	}
 
 	function noteKey(k) {

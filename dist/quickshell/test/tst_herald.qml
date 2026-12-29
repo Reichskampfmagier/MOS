@@ -40,7 +40,7 @@ TestCase {
 		compare(titles(h.notes), "b,a")
 	}
 	function test_deny_erases_and_drops() {
-		send("spam", "a"); h.show(); keys("right right enter")
+		send("spam", "a"); h.show(); keys("enter down down enter")
 		compare(h.perm("spam"), "off")
 		h.hide(); send("spam", "b")
 		compare(h.history.length, 0); compare(h.popups.length, 0)
@@ -167,8 +167,16 @@ TestCase {
 		keys("down f"); compare(acted, null); verify(h.open)
 		keys("up f"); compare(acted.title, "act"); verify(!h.open)
 	}
+	function test_arrows_switch_tabs() {
+		send("new", "x"); allow("a"); send("a", "1"); h.show()
+		keys("left"); compare(h.tab, 0)
+		keys("right"); compare(h.tab, 1, "и со строки вопроса"); compare(h.perm("new"), "ask")
+		keys("right"); compare(h.tab, 1); keys("left"); compare(h.tab, 0)
+		keys("down x right"); compare(h.tab, 0, "стрелка только снимает вопрос"); verify(!h.asking)
+		keys("up enter right"); compare(h.tab, 0, "сначала закрыть выбор"); keys("down enter"); compare(h.perm("new"), "silent")
+	}
 	function test_settings() {
-		send("zed", "1"); h.show(); keys("tab")
+		send("zed", "1"); h.show(); keys("right")
 		compare(h.row.kind, "show"); keys("f down enter"); compare(h.showFor, 10)
 		keys("f up up up enter"); compare(h.showFor, 0)
 		keys("down enter o"); compare(h.perm("zed"), "off"); compare(h.history.length, 0)
@@ -181,5 +189,5 @@ TestCase {
 		send("constructor", "x"); compare(h.perm("constructor"), "ask")
 		send("", "x"); compare(h.perm("unknown"), "ask")
 	}
-	function test_empty_window() { h.show(); keys("f x enter m up down tab down down f esc esc"); verify(!h.open) }
+	function test_empty_window() { h.show(); keys("f x enter m up down right down down f esc esc"); verify(!h.open) }
 }
