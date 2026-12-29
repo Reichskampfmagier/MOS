@@ -71,6 +71,7 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **disktool** | System control | Disk space: what takes it up, cleaning and low-space warnings | Ready | Command `disktool` |
 | **clip** | System control | Clipboard history | Ready | `Win+V` |
 | **herald** | System control | Notifications: history, permissions for programs and a quiet mode | Ready | `Win+N` |
+| **gatekeeper** | System control | Password window for programs that need administrator rights | Ready | Appears by itself |
 | **layouttool** | System control | Keyboard layouts | Ready | Command `layouttool` |
 | **monitortool** | System control | Monitors, their arrangement and workspaces | Ready | Command `monitortool` |
 | **defapp** | System control | Which application opens which type of file | Ready | Command `defapp` |
@@ -80,7 +81,6 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **Lagezentrum** | Standalone | Knowledge base | In progress | From launch |
 | **supercommander** | Standalone | Large file manager | Planned | — |
 | **skyline** | System control | On-screen bar: workspaces, time and system state | Planned | — |
-| **gatekeeper** | System control | Password window for programs that need administrator rights | Planned | — |
 | **astropath** | System control | Finding, installing and removing programs from pacman and the AUR | Planned | — |
 | **Eco** | System control | Power limit for the processor and graphics card | Planned | — |
 | **archangel** | System control | Managing and creating services | Planned | — |
