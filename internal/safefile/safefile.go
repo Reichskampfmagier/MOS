@@ -77,7 +77,10 @@ func resolve(path string) (string, error) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if _, lerr := os.Lstat(path); lerr == nil {
+	if fi, lerr := os.Lstat(path); lerr == nil {
+		if fi.Mode()&fs.ModeSymlink == 0 { // файл только что создало другое окно
+			return filepath.EvalSymlinks(path)
+		}
 		return "", fmt.Errorf("%s: %w", path, ErrDangling)
 	}
 	return filepath.Abs(path) // файла ещё нет
