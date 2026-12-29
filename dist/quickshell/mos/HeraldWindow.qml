@@ -105,8 +105,13 @@ Scope {
 			const back = r.kind === "ask" || r.perm === "ask" ? (lit ? Theme.alertStrong : Theme.alertTint) : undefined
 			return [{ t: "  ", c: Theme.gray1, bg: back }, { t: glyph, c: gc, bg: back }, { t: " " + left, c: Theme.gray3, bg: back }, { t: " " + right, c: look ? gc : Theme.gray1, bg: back }]
 		}
-		const bg = Theme.gray3, fg = Theme.bg
-		const out = [{ t: "› ", c: fg, bg: bg }, { t: glyph, c: r.kind === "note" && !r.urgent || r.perm === "silent" ? fg : gc, bg: bg }, { t: " " + left, c: fg, bg: bg }]
+		// Уведомления — список, в нём инверсия; настройка — тихий фон, а
+		// инверсия — когда из неё раскрыт список: тогда курсор › уже в нём.
+		const open = m.menu !== null
+		const inverse = open || m.tab === 0
+		const bg = inverse ? Theme.gray3 : Theme.inactiveTint, fg = inverse ? Theme.bg : Theme.gray3
+		const plain = inverse && (r.kind === "note" && !r.urgent || r.perm === "silent")
+		const out = [{ t: open ? "  " : "› ", c: fg, bg: bg }, { t: glyph, c: plain ? fg : gc, bg: bg }, { t: " " + left, c: fg, bg: bg }]
 		if (chip)
 			out.push({ t: chip, c: Theme.gray3, bg: Theme.inactiveBgOn })
 		return out.concat([{ t: " " + right, c: fg, bg: bg }])
@@ -238,10 +243,12 @@ Scope {
 									required property var modelData
 									required property int index
 									readonly property bool cur: w.model.menu !== null && index === w.model.menu.sel
+									readonly property string key: modelData.key ? modelData.key + " " : ""
+									readonly property var bg: cur ? Theme.inactiveTint : undefined
 									segs: [
-										{ t: "    ", c: Theme.gray1 },
-										{ t: " " + (modelData.key ? modelData.key + " " : ""), c: cur ? Theme.bg : Theme.gray1, bg: cur ? Theme.gray3 : undefined },
-										{ t: w.model.pad(modelData.label, 14), c: cur ? Theme.bg : Theme.gray2, bg: cur ? Theme.gray3 : undefined }
+										{ t: cur ? "    › " : "      ", c: Theme.gray3, bg: bg },
+										{ t: key, c: cur ? Theme.gray3 : Theme.gray1, bg: bg },
+										{ t: w.model.pad(modelData.label, frame.innerCols - 6 - key.length), c: cur ? Theme.gray3 : Theme.gray2, bg: bg }
 									]
 								}
 							}

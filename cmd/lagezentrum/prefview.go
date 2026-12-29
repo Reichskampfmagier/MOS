@@ -242,6 +242,9 @@ func (m model) prefItem(st theme.Styles, it pref, cur, near bool, w int) string 
 			line = name.Render(" "+mark+" "+it.name+"  ") + st.Chip(theme.Alert, m.prefs.ask)
 		}
 	}
+	if near && m.prefs.list { // раскрыт список этого пункта
+		return st.Origin(line, w)
+	}
 	return line + name.Render(spaces(w-lipgloss.Width(line)))
 }
 

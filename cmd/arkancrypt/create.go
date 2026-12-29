@@ -269,6 +269,9 @@ func (m createModel) View() tea.View {
 			if i == m.field && !m.working && m.auth == nil {
 				s += fg(st.Blink(m.now, m.picked), theme.GlyphCaret)
 			}
+			if i == m.field && !m.working {
+				s = st.RowOn(theme.Inactive, s, min(w, theme.RowW))
+			}
 			lines = append(lines, s)
 		}
 		lines = append(lines, "  "+st.Dim.Render("no recovery key yet · forgotten password = lost data"))

@@ -425,6 +425,7 @@ func (m model) usersBlock(w int) []string {
 			if f.ask {
 				l += " " + st.Chip(theme.Alert, "delete?")
 			}
+			l = st.RowOn(theme.Active, l, w)
 		} else {
 			l = "  " + st.Glyph(theme.Active) + " " + st.Row.Render(name)
 		}

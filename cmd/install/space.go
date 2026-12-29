@@ -499,6 +499,10 @@ func (m model) diskRow(r rowRef, cur bool, w int) string {
 	l := lead + text
 	if cur && f.ask != askNone {
 		l += " " + st.Chip(theme.Alert, askText[f.ask])
+		w += len(askText[f.ask]) + 3
+	}
+	if cur {
+		l = st.RowOn(s, l, w)
 	}
 	return l
 }

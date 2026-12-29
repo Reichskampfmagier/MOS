@@ -235,8 +235,8 @@ func (m model) menuBox(st theme.Styles) []string {
 		lines[i] = m.menuLine(st, it, i == m.menuCursor())
 		inner = max(inner, lipgloss.Width(lines[i])+1)
 	}
-	pick := m.pickRowsProp(st, m.layout().mapH-len(items)-3)
-	for _, r := range pick {
+	room := m.layout().mapH - len(items) - 3
+	for _, r := range m.pickRowsProp(st, 0, room) {
 		inner = max(inner, lipgloss.Width(r)+1)
 	}
 	for i, it := range items { // разделитель — линия во всю ширину
@@ -244,15 +244,14 @@ func (m model) menuBox(st theme.Styles) []string {
 			lines[i] = st.FrameLine(inner)
 		}
 	}
-	// Фон выбранного пункта — до рамки.
+	// Фон выбранного пункта — до рамки; раскрыт его список — инверсия.
 	cur := m.menuCursor()
-	sel := lines[cur]
-	lines[cur] = sel + lipgloss.NewStyle().Background(st.Tint[theme.Inactive]).
-		Render(strings.Repeat(" ", inner-lipgloss.Width(sel)))
-	for i := range pick {
-		pick[i] = padTo(pick[i], inner)
+	if m.pr.choice != nil {
+		lines[cur] = st.Origin(lines[cur], inner)
+	} else {
+		lines[cur] = st.RowOn(theme.Inactive, lines[cur], inner)
 	}
-	lines = slices.Insert(lines, cur+1, pick...)
+	lines = slices.Insert(lines, cur+1, m.pickRowsProp(st, inner, room)...)
 	top := st.Tabs([]theme.Tab{{Name: m.menuTitle()}}, -1, inner)
 	return strings.Split(st.Panel(inner+2, top, lines, st.FrameLine(inner)), "\n")
 }

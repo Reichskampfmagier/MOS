@@ -3,10 +3,8 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mos/internal/theme"
 )
@@ -184,24 +182,18 @@ func (m model) previewKey() string {
 	return ""
 }
 
-// pickRows — строки списка для меню шириной inner; не больше room: длинный
+// pickRowsProp — строки списка для меню шириной inner (0 — для замера); не больше room: длинный
 // (группы, размеры в метрах) прокручивается за курсором.
-func (m model) pickRowsProp(st theme.Styles, room int) []string {
+func (m model) pickRowsProp(st theme.Styles, inner, room int) []string {
 	p := m.pr.choice
 	if p == nil {
 		return nil
 	}
-	rows := st.ChoiceLines(p.Choice)
+	rows := st.ChoiceLines(p.Choice, inner)
 	room = max(room, 3)
 	if len(rows) > room {
 		top := min(max(p.Sel-room/2, 0), len(rows)-room)
 		rows = rows[top : top+room]
 	}
-	for i := range rows {
-		rows[i] = strings.Repeat(" ", 6) + rows[i] // под именем пункта
-	}
 	return rows
 }
-
-// padTo — r, дополненная пробелами до n.
-func padTo(r string, n int) string { return r + strings.Repeat(" ", max(n-lipgloss.Width(r), 0)) }

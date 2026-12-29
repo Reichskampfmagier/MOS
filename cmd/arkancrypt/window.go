@@ -135,7 +135,7 @@ func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 		text = m.keyRows(st, tw, ih)
 		long = nil // ключ — целиком, что бы ни случилось
 	case m.choosing:
-		text = m.restoreRows(st, ih-len(long))
+		text = m.restoreRows(st, tw, ih-len(long))
 	case m.settings:
 		text = m.settingsRows(st, tw)
 		if m.form != formNone {

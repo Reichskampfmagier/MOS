@@ -144,10 +144,15 @@ func render(m model) string {
 			if (r.kind == rFPS && r.tab == tabRecord) || r.kind == rBuffer {
 				add(strings.Repeat(" ", labelIn) + estimate(st, m))
 			}
-			add(rowView(st, m, r, i == m.cursor, w))
-			if m.choice != nil && m.choice.row == r {
-				for _, l := range st.ChoiceLines(m.choice.Choice) {
-					add(strings.Repeat(" ", 2*labelIn) + l)
+			l := rowView(st, m, r, i == m.cursor, w)
+			open := m.choice != nil && m.choice.row == r
+			if open {
+				l = st.Origin(l, w)
+			}
+			add(l)
+			if open {
+				for _, l := range st.ChoiceLines(m.choice.Choice, w) {
+					add(l)
 				}
 			}
 			if r.line {

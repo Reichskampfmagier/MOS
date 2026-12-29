@@ -138,10 +138,10 @@ func (m model) body(st theme.Styles, w int) []string {
 		bw := fit(max(widest(m.topLines(st, 0), m.execLines(st, 0)), ExecMinW))
 		body = slices.Concat(m.topLines(st, bw), []string{sepLine(st, bw)}, m.execLines(st, bw))
 	} else {
-		block := m.blockLines(st)
+		block := m.blockLines(st, 0)
 		bw := fit(widest(m.topLines(st, 0), m.listLines(st, 0), block))
 		sep := sepLine(st, bw)
-		body = slices.Concat(m.topLines(st, bw), []string{sep}, m.listLines(st, bw), []string{sep}, block)
+		body = slices.Concat(m.topLines(st, bw), []string{sep}, m.listLines(st, bw), []string{sep}, m.blockLines(st, bw))
 	}
 	if m.auth != nil {
 		body = append(body, m.authLine(st))
@@ -221,7 +221,7 @@ func (m model) actionLine(st theme.Styles, a power.Action, cursor bool, w int) s
 	if !cursor {
 		return "  " + st.Row.Render(name)
 	}
-	return st.Cursor.Render(theme.GlyphCursor) + st.Highlight(theme.Inactive).Render(" "+name+" ")
+	return st.RowOn(theme.Inactive, st.Cursor.Render(theme.GlyphCursor)+st.Selected.Render(" "+name+" "), w)
 }
 
 // ExecMinW — самая узкая ширина экрана выполнения: чтобы шкале было где
@@ -494,9 +494,9 @@ var allFields = []field{fConfirm, fWhen, fUpdate, fOnError, fAutosleep}
 
 // blockLines — блок выбранного: строка action (выбранное и confirm
 // справа) и строки параметров. Строка под курсором — с подсветкой фона,
-// одной длины у всех строк блока; confirm — зелёный: он выполняет
+// до края блока (w; 0 — для замера); confirm — зелёный: он выполняет
 // действие. Без выбора — только «action: none».
-func (m model) blockLines(st theme.Styles) []string {
+func (m model) blockLines(st theme.Styles, w int) []string {
 	o := m.opts
 	lw := 0
 	for _, f := range allFields {
@@ -543,6 +543,13 @@ func (m model) blockLines(st theme.Styles) []string {
 		}
 		if f == fConfirm && m.busy {
 			l += "  " + lipgloss.NewStyle().Foreground(st.Color(theme.Progress)).Render("working…")
+		}
+		if cur {
+			state := theme.Inactive
+			if f == fConfirm {
+				state = theme.Active
+			}
+			l = st.RowOn(state, l, w)
 		}
 		out = append(out, l)
 	}

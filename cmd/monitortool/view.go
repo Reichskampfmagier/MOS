@@ -188,7 +188,7 @@ func (m *model) tableLines(w int) ([]string, int) {
 			for _, c := range columns[:m.col] {
 				x += c.w
 			}
-			under := m.underLines(min(x, w-34))
+			under := m.underLines(min(x, w-34), w)
 			if len(under) > 0 && m.menu != nil {
 				at += 1 + m.menu.sel
 			}
@@ -222,14 +222,14 @@ func (m *model) monRow(i int, mon monitor, nameW, w int, cur bool) string {
 	if cur {
 		bg = st.Highlight(state(c))
 		text, dim = bg, bg.Foreground(st.Gray[1])
-		lead, glyph = st.Cursor.Render(theme.GlyphCursor)+bg.Render(" "), st.GlyphOn(state(c))
+		lead, glyph = st.CursorOn(state(c))+bg.Render(" "), st.GlyphOn(state(c))
 	}
 	r := lead + glyph + text.Render(fmt.Sprintf(" %d ", i+1)+pad(mon.Name, nameW))
 	if c.On {
 		for col, v := range m.cells(i) {
-			cell, v := pad(v, columns[col].w), ansi.Truncate(v, columns[col].w-1, "…")
+			cell := pad(ansi.Truncate(v, columns[col].w-1, "…"), columns[col].w)
 			if cur && col == m.col && m.adv < 0 && m.move == nil && m.keep == nil {
-				r += st.List.Cursor.Render(v) + bg.Render(strings.Repeat(" ", columns[col].w-lipgloss.Width(v)))
+				r += st.List.Cursor.Render(cell)
 			} else {
 				r += dim.Render(cell)
 			}
@@ -272,33 +272,37 @@ func (m *model) stackLines(w int) ([]string, int) {
 			}
 			at = len(out)
 			hl := st.Highlight(theme.Inactive)
-			l := st.Cursor.Render(theme.GlyphCursor) + hl.Render("   "+pad(columns[col].name, valCol)+v)
-			out = append(out, l+hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(l), 0))))
+			l := st.CursorOn(theme.Inactive) + hl.Render("   "+pad(columns[col].name, valCol)+v)
+			l += hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(l), 0)))
+			if m.menu != nil {
+				l = st.Origin(l, w)
+			}
+			out = append(out, l)
 			if m.menu != nil {
 				at += 1 + m.menu.sel
-				out = append(out, m.underLines(6)...)
+				out = append(out, m.underLines(6, w)...)
 			}
 		}
 		if m.adv >= 0 {
 			at = len(out) + m.adv
-			out = append(out, m.underLines(4)...)
+			out = append(out, m.underLines(4, w)...)
 		}
 	}
 	return out, at
 }
 
 // underLines — что раскрыто под строкой: список значений или advanced.
-func (m *model) underLines(x int) []string {
+func (m *model) underLines(x, w int) []string {
 	switch {
 	case m.menu != nil:
-		return m.menuLines(x)
+		return m.menuLines(x, w)
 	case m.adv >= 0:
-		return m.advLines()
+		return m.advLines(w)
 	}
 	return nil
 }
 
-func (m *model) menuLines(x int) []string {
+func (m *model) menuLines(x, w int) []string {
 	st := m.st
 	tw := 0
 	for _, o := range m.menu.items {
@@ -314,7 +318,7 @@ func (m *model) menuLines(x int) []string {
 		text := " " + pad(o.text, tw) + " "
 		if i == m.menu.sel {
 			hl := st.Highlight(g)
-			out = append(out, in+st.Cursor.Render(theme.GlyphCursor)+hl.Render(" ")+st.GlyphOn(g)+hl.Render(text)+hl.Foreground(st.Gray[1]).Render(o.note+" "))
+			out = append(out, st.RowOn(g, in+st.Cursor.Render(theme.GlyphCursor)+hl.Render(" ")+st.GlyphOn(g)+hl.Render(text)+hl.Foreground(st.Gray[1]).Render(o.note+" "), w))
 			continue
 		}
 		out = append(out, in+"  "+st.Glyph(g)+st.Row.Render(text)+st.Dim.Render(o.note))
@@ -322,25 +326,25 @@ func (m *model) menuLines(x int) []string {
 	return out
 }
 
-func (m *model) advLines() []string {
+func (m *model) advLines(w int) []string {
 	st := m.st
 	var out []string
 	for i, it := range m.advItems() {
 		buttons := st.Button(theme.Inactive, "off", !it.on) + " " + st.Button(theme.Active, "on", it.on)
-		out = append(out, m.buttonRow(it.name, buttons, it.note, i == m.adv, 4))
+		out = append(out, m.buttonRow(it.name, buttons, it.note, i == m.adv, 4, w))
 	}
 	return out
 }
 
-// buttonRow — подпись, кнопки и пояснение; in — отступ.
-func (m *model) buttonRow(name, buttons, note string, cur bool, in int) string {
+// buttonRow — подпись, кнопки и пояснение; in — отступ, w — ширина.
+func (m *model) buttonRow(name, buttons, note string, cur bool, in, w int) string {
 	st := m.st
 	if !cur {
 		return strings.Repeat(" ", in) + st.Header.Render(pad(name, valCol-labelIn)) + buttons + "  " + st.Dim.Render(note)
 	}
 	hl := st.Highlight(theme.Inactive)
-	return strings.Repeat(" ", in-2) + st.Cursor.Render(theme.GlyphCursor) + hl.Render(" "+pad(name, valCol-labelIn)) + buttons +
-		hl.Foreground(st.Gray[1]).Render("  "+note+" ")
+	return st.RowOn(theme.Inactive, strings.Repeat(" ", in-2)+st.Cursor.Render(theme.GlyphCursor)+hl.Render(" "+pad(name, valCol-labelIn))+buttons+
+		hl.Foreground(st.Gray[1]).Render("  "+note+" "), w)
 }
 
 // deskLines — меню рабочих столов; второе — строка, где курсор.
@@ -352,7 +356,7 @@ func (m *model) deskLines(w int) ([]string, int) {
 		note = "each monitor has its own workspaces"
 	}
 	mode := st.Button(theme.Active, "shared", !m.ws.Fixed) + " " + st.Button(theme.Active, "fixed", m.ws.Fixed)
-	out := []string{m.buttonRow("mode", mode, note, m.drow == deskMode, labelIn)}
+	out := []string{m.buttonRow("mode", mode, note, m.drow == deskMode, labelIn, w)}
 	at := 0
 	if !m.ws.Fixed {
 		for b := range blocks(TenDesk) {
@@ -371,10 +375,15 @@ func (m *model) deskLines(w int) ([]string, int) {
 		} else {
 			val = st.Row.Render(val)
 		}
-		out = append(out, m.buttonRow("block", val, note, m.drow == deskSize, labelIn))
-		if m.drow == deskSize && m.menu != nil {
+		row := m.buttonRow("block", val, note, m.drow == deskSize, labelIn, w)
+		open := m.drow == deskSize && m.menu != nil
+		if open {
+			row = st.Origin(row, w)
+		}
+		out = append(out, row)
+		if open {
 			at = len(out) + m.menu.sel
-			out = append(out, m.menuLines(8)...)
+			out = append(out, m.menuLines(8, w)...)
 		}
 		share := s.share(m.ws)
 		for n, i := range s.places().order() {
@@ -387,11 +396,15 @@ func (m *model) deskLines(w int) ([]string, int) {
 			}
 			at = len(out)
 			hl := st.Highlight(theme.Active)
-			l := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" ") + st.GlyphOn(theme.Active) + hl.Render(pad(name, nameW)+val)
-			out = append(out, l+hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(l), 0))))
+			l := st.CursorOn(theme.Active) + hl.Render(" ") + st.GlyphOn(theme.Active) + hl.Render(pad(name, nameW)+val)
+			l += hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(l), 0)))
+			if m.menu != nil {
+				l = st.Origin(l, w)
+			}
+			out = append(out, l)
 			if m.menu != nil {
 				at += 1 + m.menu.sel
-				out = append(out, m.menuLines(8)...)
+				out = append(out, m.menuLines(8, w)...)
 			}
 		}
 	}

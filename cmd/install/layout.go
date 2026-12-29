@@ -502,6 +502,9 @@ func (m model) layoutRow(cur bool, in int, s theme.State, gc color.Color, body, 
 	if cur && ask != "" {
 		l += " " + st.Chip(theme.Alert, ask)
 	}
+	if cur {
+		l = st.RowOn(theme.Inactive, l, w)
+	}
 	return l
 }
 

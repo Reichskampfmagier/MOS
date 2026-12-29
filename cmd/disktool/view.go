@@ -228,10 +228,15 @@ func (m model) autoBody(w int) []line {
 		if r.root && !autoRows[i-1].root {
 			out = append(out, m.rule(w), m.title("/"))
 		}
-		out = append(out, line{m.autoLine(r, i, w), i})
-		if m.choice != nil && m.tab == tabAuto && i == m.cursor {
-			for _, l := range m.st.ChoiceLines(*m.choice) {
-				out = append(out, line{strings.Repeat(" ", 2*labelIn) + l, -1})
+		l := m.autoLine(r, i, w)
+		open := m.choice != nil && m.tab == tabAuto && i == m.cursor
+		if open {
+			l = m.st.Origin(l, w)
+		}
+		out = append(out, line{l, i})
+		if open {
+			for _, l := range m.st.ChoiceLines(*m.choice, w) {
+				out = append(out, line{l, -1})
 			}
 		}
 	}

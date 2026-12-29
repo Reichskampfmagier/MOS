@@ -214,14 +214,17 @@ func (m model) menuRows(st theme.Styles, w int) []string {
 		name = ansi.Truncate(name, max(w-16, 1), "…")
 		line := slotKey(i) + " " + theme.Glyph(theme.Inactive) + " " + name
 		if i == m.menu.sel {
-			line = inverse(st).Render(theme.GlyphCursor + " " + line + " ")
+			line = st.Cursor.Render(theme.GlyphCursor) + st.Selected.Render(" "+line)
 		} else if ok {
 			line = "  " + st.Header.Render(slotKey(i)) + " " + st.Glyph(theme.Inactive) + " " + st.Row.Render(name)
 		} else {
 			line = "  " + st.Header.Render(slotKey(i)) + "   " + st.Dim.Render(name)
 		}
 		if i == m.menu.ask {
-			line += " " + st.Chip(theme.Inactive, "replace?")
+			line += "  " + st.Chip(theme.Inactive, "replace?")
+		}
+		if i == m.menu.sel {
+			line = st.RowOn(theme.Inactive, line, w)
 		}
 		out = append(out, line)
 	}

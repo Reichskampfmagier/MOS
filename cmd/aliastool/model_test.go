@@ -241,12 +241,14 @@ func TestFieldCaret(t *testing.T) {
 	}
 }
 
-// Фон выбранной строки — до конца содержимого, а не до края терминала.
-func TestHighlightNotFullWidth(t *testing.T) {
+// Фон выбранной строки — до одного и того же края, какой бы короткой она ни
+// была, но не до края широкого терминала.
+func TestHighlightWidth(t *testing.T) {
 	m := testModel(t)
+	m.width = 200
 	for _, ln := range strings.Split(ansi.Strip(m.View().Content), "\n") {
-		if strings.Contains(ln, theme.GlyphCursor) && strings.HasSuffix(ln, strings.Repeat(" ", 10)) {
-			t.Errorf("фон тянется до края терминала: %q", ln)
+		if strings.HasPrefix(ln, theme.GlyphCursor) && ansi.StringWidth(ln) != theme.RowW {
+			t.Errorf("%d: %q", ansi.StringWidth(ln), ln)
 		}
 	}
 }

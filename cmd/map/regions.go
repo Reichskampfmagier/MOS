@@ -742,7 +742,11 @@ func (m model) regionLine(st theme.Styles, r regionRow, sel bool, w int) string 
 		}
 	}
 	glyph := fg(st.Color(state)) // идёт процесс — мигает (стили кадра уже Pulse)
-	left := bg.Render(" "+strings.Repeat("  ", r.a.Depth)) + fg(st.Gray[1]).Render(fold+" ") + glyph.Render(theme.Glyph(state)+" ")
+	lead := " "
+	if sel {
+		lead = theme.GlyphCursor
+	}
+	left := fg(st.Gray[3]).Render(lead+strings.Repeat("  ", r.a.Depth)) + fg(st.Gray[1]).Render(fold+" ") + glyph.Render(theme.Glyph(state)+" ")
 	right := fg(st.Gray[1]).Render(note + " ")
 	if sel && m.rg.ask != "" {
 		q := m.rg.ask

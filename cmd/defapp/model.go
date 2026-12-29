@@ -648,15 +648,15 @@ func (m model) listRows(st theme.Styles, w int, add func(string)) {
 			chip = " " + m.st.Chip(theme.Alert, "delete?")
 		}
 		// Вопрос виден всегда: место под него отнимается у длинной строки.
-		add(selectedLine(st, texts[i], min(full, w-3-lipgloss.Width(chip))) + chip)
+		add(selectedLine(st, texts[i], chip, w))
 	}
 }
 
-// selectedLine — выбранная строка: курсор и фон шириной full.
-func selectedLine(st theme.Styles, text string, full int) string {
-	text = ansi.Truncate(text, max(full, 1), "…")
-	return st.Cursor.Render(theme.GlyphCursor) +
-		st.Highlight(theme.Inactive).Render(" "+text+strings.Repeat(" ", max(full-lipgloss.Width(text), 0))+" ")
+// selectedLine — выбранная строка шириной w: курсор, фон от края до края и
+// вопрос chip после текста.
+func selectedLine(st theme.Styles, text, chip string, w int) string {
+	text = ansi.Truncate(text, max(w-3-lipgloss.Width(chip), 1), "…")
+	return st.RowOn(theme.Inactive, st.Cursor.Render(theme.GlyphCursor)+st.Selected.Render(" "+text+" ")+chip, min(w, theme.RowW))
 }
 
 // pickRows — строки приложений в виде выбора, с окном по высоте экрана.
@@ -677,6 +677,6 @@ func (m model) pickRows(st theme.Styles, w int, add func(string)) {
 			add("  " + st.Row.Render(name(i)))
 			continue
 		}
-		add(selectedLine(st, name(i), min(full, w-3)))
+		add(selectedLine(st, name(i), "", w))
 	}
 }

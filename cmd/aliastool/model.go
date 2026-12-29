@@ -529,10 +529,8 @@ func (m model) listRows(st theme.Styles, w int, add func(string)) {
 			chip = " " + m.st.Chip(theme.Alert, "delete?")
 		}
 		// Вопрос виден всегда: место под него отнимается у длинной команды.
-		full = min(full, max(w-3-lipgloss.Width(chip), 1))
-		text = ansi.Truncate(text, full, "…")
+		text = ansi.Truncate(text, max(w-3-lipgloss.Width(chip), 1), "…")
 		hl := st.Highlight(theme.Inactive)
-		add(st.Cursor.Render(theme.GlyphCursor) +
-			hl.Render(" "+text+strings.Repeat(" ", full-lipgloss.Width(text))+" ") + chip)
+		add(st.RowOn(theme.Inactive, st.Cursor.Render(theme.GlyphCursor)+hl.Render(" "+text+" ")+chip, min(w, theme.RowW)))
 	}
 }

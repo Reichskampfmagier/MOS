@@ -468,9 +468,7 @@ func (m model) menuRow(st theme.Styles, w int, it menuOption, sel bool) string {
 		text = it.key + " " + glyph + " " + it.name
 	}
 	if sel {
-		hl := st.Highlight(theme.Inactive)
-		pad := max(w-2-ansi.StringWidth(text), 0)
-		return "  " + hl.Render(text+strings.Repeat(" ", pad))
+		return st.RowOn(theme.Inactive, st.Cursor.Render(theme.GlyphCursor)+st.Selected.Render(" "+text), w)
 	}
 	return "  " + st.Row.Render(text)
 }

@@ -454,14 +454,16 @@ func TestFieldCaret(t *testing.T) {
 	}
 }
 
-// Фон выбранной строки — до конца содержимого, а не до края терминала.
-func TestHighlightNotFullWidth(t *testing.T) {
+// Фон выбранной строки — до одного и того же края, какой бы короткой она ни
+// была, но не до края широкого терминала.
+func TestHighlightWidth(t *testing.T) {
 	m := testModel(t)
+	m.width = 200
 	check := func(md model, where string) {
 		t.Helper()
 		for _, ln := range strings.Split(ansi.Strip(md.View().Content), "\n") {
-			if strings.Contains(ln, theme.GlyphCursor) && strings.HasSuffix(ln, strings.Repeat(" ", 10)) {
-				t.Errorf("%s: фон тянется до края терминала: %q", where, ln)
+			if strings.HasPrefix(ln, theme.GlyphCursor) && ansi.StringWidth(ln) != theme.RowW {
+				t.Errorf("%s, %d: %q", where, ansi.StringWidth(ln), ln)
 			}
 		}
 	}

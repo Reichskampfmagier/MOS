@@ -168,7 +168,7 @@ func (m model) leftLines(w int) []string {
 		switch {
 		case m.cursor == i:
 			hl := st.Highlight(s)
-			out = append(out, st.Cursor.Render(theme.GlyphCursor)+hl.Render(" ")+st.GlyphOn(s)+hl.Render(" "+name))
+			out = append(out, st.CursorOn(s)+hl.Render(" ")+st.GlyphOn(s)+hl.Render(" "+name))
 		case m.untouched(i):
 			out = append(out, "  "+st.Dim.Render(theme.Glyph(s)+" "+name))
 		default:

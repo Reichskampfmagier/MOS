@@ -359,7 +359,7 @@ func (m model) chooseKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 // restoreRows — список бэкапов: новые сверху, у каждого — когда сделан (из
 // имени файла: «arkancrypt-» и «.tar.zst» есть у всех) и размер. Не влезают —
 // окно n строк вокруг выбранного.
-func (m model) restoreRows(st theme.Styles, n int) []string {
+func (m model) restoreRows(st theme.Styles, w, n int) []string {
 	out := []string{"  " + st.Header.Render("restore from ~"), ""}
 	n = max(n-len(out), 1)
 	first := min(max(m.pick-n/2, 0), max(len(m.backups)-n, 0))
@@ -377,7 +377,11 @@ func (m model) restoreRows(st theme.Styles, n int) []string {
 		if i == m.pick {
 			cur, name = fg(st.Gray[3], theme.GlyphCursor)+" ", st.Selected
 		}
-		out = append(out, cur+name.Render(pad(short(b), nameW))+st.Dim.Render("  "+humanSize(uint64(b.Size))))
+		row := cur + name.Render(pad(short(b), nameW)) + st.Dim.Render("  "+humanSize(uint64(b.Size)))
+		if i == m.pick {
+			row = st.RowOn(theme.Inactive, row, w)
+		}
+		out = append(out, row)
 	}
 	return out
 }

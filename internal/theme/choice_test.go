@@ -26,18 +26,17 @@ func TestChoice(t *testing.T) {
 			t.Errorf("%s: %d %v", c.keys, picked, done)
 		}
 	}
-	var got []string
-	for _, l := range New().ChoiceLines(Choice{Items: items}) {
-		got = append(got, ansi.Strip(l))
+	list := func(c Choice) string {
+		var got []string
+		for _, l := range New().ChoiceLines(c, 20) {
+			got = append(got, ansi.Strip(l))
+		}
+		return strings.Join(got, "|")
 	}
-	if g := strings.Join(got, "|"); g != " o off     |   14 days |   30 days " {
+	if g := list(Choice{Items: items}); g != "    › o off         |        14 days|        30 days" {
 		t.Errorf("%q", g)
 	}
-	got = nil
-	for _, l := range New().ChoiceLines(Choice{Items: items[1:], Marks: true, Now: 1}) {
-		got = append(got, ansi.Strip(l))
-	}
-	if g := strings.Join(got, "|"); g != " "+GlyphInactive+" 14 days | "+GlyphActive+" 30 days " {
+	if g := list(Choice{Items: items[1:], Marks: true, Now: 1}); g != "    › "+GlyphInactive+" 14 days     |      "+GlyphActive+" 30 days" {
 		t.Errorf("%q", g)
 	}
 }

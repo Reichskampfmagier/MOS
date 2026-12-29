@@ -254,7 +254,11 @@ func (m model) settingsView(st theme.Styles, w, h int) (string, []bigText) {
 			}
 			v += val.Render(" " + strconv.Itoa(m.set.vol) + "%")
 		}
-		rows = append(rows, cursor+label.Width(labelW).Render(settingNames[i])+v)
+		row := cursor + label.Width(labelW).Render(settingNames[i]) + v
+		if i == m.set.sel {
+			row = st.RowOn(theme.Inactive, row, w)
+		}
+		rows = append(rows, row)
 	}
 	if s := m.notice(); s != "" {
 		rows = append(rows, "", st.Error.Render(ansi.Truncate(s, w, "…")))

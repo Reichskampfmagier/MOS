@@ -157,7 +157,7 @@ func (m model) render() string {
 }
 
 // listRows — строки списка, n штук начиная с верхней видимой. Фон под
-// курсором — от него до конца самой длинной строки, с полем справа.
+// курсором — от края до края (theme.RowW).
 func (m model) listRows(st theme.Styles, w, n int, add func(string)) {
 	// Ширина колонок — по самой широкой ячейке.
 	var colW [5]int
@@ -198,7 +198,7 @@ func (m model) listRows(st theme.Styles, w, n int, add func(string)) {
 			// Вопрос виден всегда: место под него отнимается у строки.
 			room := w - 5 - lipgloss.Width(chip) // курсор, глиф и поля
 			if room < 1 {
-				add(st.Cursor.Render(theme.GlyphCursor) + strings.TrimPrefix(chip, " "))
+				add(st.RowOn(state, st.Cursor.Render(theme.GlyphCursor)+strings.TrimPrefix(chip, " "), min(w, theme.RowW)))
 				continue
 			}
 			text = ansi.Truncate(text, room, "…")
@@ -206,6 +206,6 @@ func (m model) listRows(st theme.Styles, w, n int, add func(string)) {
 			chip = " " + m.st.Chip(theme.Busy, "busy · "+theme.Safe(strings.Join(users, ", ")))
 		}
 		hl := st.Highlight(state)
-		add(st.Cursor.Render(theme.GlyphCursor) + hl.Render(" ") + st.GlyphOn(state) + hl.Render(" "+text+" ") + chip)
+		add(st.RowOn(state, st.Cursor.Render(theme.GlyphCursor)+hl.Render(" ")+st.GlyphOn(state)+hl.Render(" "+text+" ")+chip, min(w, theme.RowW)))
 	}
 }

@@ -502,7 +502,7 @@ func (m model) setupView(st theme.Styles) string {
 			return left + "  " + st.Row.Render(s) + st.Dim.Render(desc)
 		}
 		hl := st.Highlight(theme.Inactive)
-		r := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" "+s) + hl.Foreground(st.Gray[1]).Render(desc)
+		r := st.CursorOn(theme.Inactive) + hl.Render(" "+s) + hl.Foreground(st.Gray[1]).Render(desc)
 		return left + r + hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(r), 0)))
 	}
 

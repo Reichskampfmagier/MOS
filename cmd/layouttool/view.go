@@ -69,7 +69,7 @@ func (m model) render() string {
 		buttons := st.Button(theme.Inactive, "off", !on) + " " + st.Button(theme.Active, "on", on)
 		if m.cursor == row && m.add == nil {
 			hl := st.Highlight(theme.Inactive)
-			r := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" "+pad(name, valCol-labelIn)) + buttons
+			r := st.CursorOn(theme.Inactive) + hl.Render(" "+pad(name, valCol-labelIn)) + buttons
 			add(r + hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(r), 0))))
 		} else {
 			add(indent + fg(st.Gray[1]).Render(pad(name, valCol-labelIn)) + buttons)

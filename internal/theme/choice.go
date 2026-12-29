@@ -54,39 +54,43 @@ func (c *Choice) Press(k string) (picked int, done bool) {
 	return -1, false
 }
 
-// ChoiceLines — раскрытый список, по строке на вариант: выбранный —
-// инверсией.
-func (s Styles) ChoiceLines(c Choice) []string {
-	wide := 0
+// ChoiceIndent — отступ вариантов от края строки, с колонкой курсора.
+const ChoiceIndent = 6
+
+// ChoiceLines — варианты строками шириной w: под курсором — › и тихий фон
+// от края до края. Строку над списком рисует Origin.
+func (s Styles) ChoiceLines(c Choice, w int) []string {
 	keys := false
 	for _, it := range c.Items {
-		wide = max(wide, lipgloss.Width(it.Label))
 		keys = keys || it.Key != ""
 	}
+	fg := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 	var out []string
 	for i, it := range c.Items {
-		key, label := lipgloss.NewStyle().Foreground(s.Gray[1]), lipgloss.NewStyle().Foreground(s.Gray[2])
-		if it.Color != nil {
-			label = lipgloss.NewStyle().Foreground(it.Color)
-		}
+		key, label, lead := fg(s.Gray[1]), fg(s.Gray[2]), strings.Repeat(" ", ChoiceIndent)
 		if i == c.Sel {
-			key = lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3])
-			label = key
+			key, label = fg(s.Gray[3]), s.Selected
+			lead = strings.Repeat(" ", ChoiceIndent-2) + s.Cursor.Render(GlyphCursor) + " "
 		}
-		k := " "
+		if it.Color != nil {
+			label = fg(it.Color)
+		}
+		row := lead
 		if keys {
-			k += it.Key + strings.Repeat(" ", 2-lipgloss.Width(it.Key))
+			row += key.Render(it.Key + strings.Repeat(" ", 2-lipgloss.Width(it.Key)))
 		}
 		if c.Marks {
 			state := Inactive
 			if i == c.Now {
 				state = Active
 			}
-			k = key.Render(k) + key.Foreground(s.Color(state)).Render(Glyph(state)) + key.Render(" ")
-		} else {
-			k = key.Render(k)
+			row += s.Glyph(state) + " "
 		}
-		out = append(out, k+label.Render(it.Label+strings.Repeat(" ", wide-lipgloss.Width(it.Label)+1)))
+		row += label.Render(it.Label)
+		if i == c.Sel {
+			row = s.RowOn(Inactive, row, w)
+		}
+		out = append(out, row)
 	}
 	return out
 }

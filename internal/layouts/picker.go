@@ -138,7 +138,7 @@ func Row(st theme.Styles, l Layout, state theme.State, lw, w int, cursor bool) s
 		return "  " + st.Glyph(state) + " " + st.Row.Render(label) + "  " + st.Header.Render(l.Desc)
 	}
 	hl := st.Highlight(state)
-	r := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" ") + st.GlyphOn(state) +
+	r := st.CursorOn(state) + hl.Render(" ") + st.GlyphOn(state) +
 		hl.Render(" "+label+"  ") + hl.Foreground(st.Gray[1]).Render(l.Desc)
 	r = ansi.Truncate(r, w, "…")
 	return r + hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(r), 0)))
