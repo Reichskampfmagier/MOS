@@ -644,26 +644,8 @@ func (m *model) deskKey(k string) tea.Cmd {
 			m.ws.Fixed = fixed
 			return m.commitDesks()
 		case deskSize:
-			i := slices.Index(blockSizes, m.ws.Size)
-			switch k {
-			case "left":
-				i = max(i-1, 0)
-			case "right":
-				i = min(i+1, len(blockSizes)-1)
-			default:
-				i = (i + 1) % len(blockSizes)
-			}
-			if n := blocks(blockSizes[i]); n < m.cur().on() {
-				if k == "enter" {
-					m.ws.Size = blockSizes[0] // по кругу мимо недоступного
-					return m.commitDesks()
-				}
-				m.fail(fmt.Sprintf("blocks of %d: %d monitors at most", blockSizes[i], n))
-				return nil
-			}
-			if m.ws.Size != blockSizes[i] {
-				m.ws.Size = blockSizes[i]
-				return m.commitDesks()
+			if k == "enter" {
+				m.openSizes()
 			}
 		default:
 			if k == "enter" {
@@ -672,6 +654,27 @@ func (m *model) deskKey(k string) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// openSizes — выбрать размер блока. Мониторов больше, чем блоков, —
+// такой размер не выбрать.
+func (m *model) openSizes() {
+	var items []option
+	for _, size := range blockSizes {
+		o := option{text: strconv.Itoa(size), now: size == m.ws.Size, pick: func(m *model) tea.Cmd {
+			if m.ws.Size == size {
+				return nil
+			}
+			m.ws.Size = size
+			return m.commitDesks()
+		}}
+		if n := blocks(size); n < m.cur().on() {
+			o.note = fmt.Sprintf("%d monitors at most", n)
+			o.no = fmt.Sprintf("blocks of %d: %d monitors at most", size, n)
+		}
+		items = append(items, o)
+	}
+	m.show(items)
 }
 
 // openBlocks — выбрать блок столов для монитора i.

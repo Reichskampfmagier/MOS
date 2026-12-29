@@ -169,7 +169,7 @@ func TestDesks(t *testing.T) {
 		}
 	}
 	m := demo(1)
-	press(&m, "d", "right", "down", "right", "right") // fixed, блок 20
+	press(&m, "d", "right", "down", "right", "enter", "down", "down", "enter") // fixed, блок 20 (→ у него ничего не меняет)
 	if m.ws != (desks{true, 20}) {
 		t.Fatalf("%+v", m.ws)
 	}
@@ -203,6 +203,7 @@ func TestScreens(t *testing.T) {
 	show("move", 2, 100, 50, "m", "right", "up")
 	show("shared", 1, 100, 50, "d")
 	show("fixed", 2, 100, 50, "d", "right", "down", "down", "down", "enter")
+	show("block", 2, 100, 50, "d", "right", "down", "enter")
 	show("off", 1, 100, 50, "x")
 	show("narrow", 1, 50, 40, "down", "down")
 	show("low", 1, 100, 14, "enter")

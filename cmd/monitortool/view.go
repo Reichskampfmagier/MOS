@@ -360,15 +360,22 @@ func (m *model) deskLines(w int) ([]string, int) {
 		}
 	} else {
 		size := m.ws.sizeFor(s.on())
-		var bs []string
-		for _, n := range blockSizes {
-			bs = append(bs, st.Button(theme.Active, strconv.Itoa(n), n == size))
-		}
 		note = "workspaces per monitor"
 		if size != m.ws.Size {
 			note = fmt.Sprintf("%d is back with fewer monitors", m.ws.Size)
 		}
-		out = append(out, m.buttonRow("block", strings.Join(bs, " "), note, m.drow == deskSize, labelIn))
+		// Значение — под подписями кнопок «shared fixed».
+		val := " " + pad(strconv.Itoa(size), 3)
+		if m.drow == deskSize {
+			val = st.Highlight(theme.Inactive).Render(val)
+		} else {
+			val = st.Row.Render(val)
+		}
+		out = append(out, m.buttonRow("block", val, note, m.drow == deskSize, labelIn))
+		if m.drow == deskSize && m.menu != nil {
+			at = len(out) + m.menu.sel
+			out = append(out, m.menuLines(8)...)
+		}
 		share := s.share(m.ws)
 		for n, i := range s.places().order() {
 			cur := m.drow == deskMons+n
@@ -408,6 +415,8 @@ func (m *model) hints() []theme.KeyHint {
 		return h("↑↓", "select", "enter", "choose", "esc", "cancel")
 	case m.move != nil:
 		return h("←↑↓→", "side", "shift+←↑↓→", "align", "enter", "apply", "esc", "cancel")
+	case m.deskMenu && m.drow == deskSize:
+		return h("↑↓", "select", "enter", "change", "esc", "back", "q", "quit")
 	case m.deskMenu && m.drow >= deskMons:
 		return h("↑↓", "select", "enter", "block", "esc", "back", "q", "quit")
 	case m.deskMenu:
