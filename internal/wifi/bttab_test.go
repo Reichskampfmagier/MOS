@@ -183,7 +183,7 @@ func TestBTList(t *testing.T) {
 	keys := knownDev("/keys", "Keys")
 	keys.Kind, keys.Connected, keys.Battery = "keyboard", true, 80
 	m, _, _ := btOpen(t, btSnap(btDev("/1", ""), btDev("/sp", "Speaker"), ears, keys, btDev("/2", "")))
-	want := []string{" Keys", " Ears", "  nearby", " Speaker", " 2 unnamed"}
+	want := []string{" Keys", " Ears", "  nearby:", " Speaker", " 2 unnamed"}
 	at := 0
 	s := btText(m)
 	for _, w := range want {

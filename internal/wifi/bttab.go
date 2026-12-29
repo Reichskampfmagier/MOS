@@ -24,7 +24,7 @@ import (
 //
 //	 Keys      ● connected      keyboard    80%
 //	 Ears      ○                headphones
-//	  nearby
+//	  nearby:
 //	 Speaker   ○                speaker
 //	 12 unnamed
 //
@@ -135,7 +135,7 @@ type btRow struct {
 	path  dbus.ObjectPath
 	dev   bluez.Device
 	n     int  // сколько безымянных (строка btUnnamed)
-	first bool // первая из найденных рядом: перед ней — «nearby»
+	first bool // первая из найденных рядом: перед ней — «nearby:»
 }
 
 // rows — знакомые (подключённые — первыми), потом найденные рядом, в конце —
@@ -182,7 +182,7 @@ func (b btData) rows() []btRow {
 	return append(known, near...)
 }
 
-// split — между знакомыми и найденными есть строка «nearby».
+// split — между знакомыми и найденными есть строка «nearby:».
 func (b btData) split() bool {
 	return slices.ContainsFunc(b.rows(), func(r btRow) bool { return r.first })
 }
@@ -778,7 +778,7 @@ func btLines(st theme.Styles, in listInput, w int) []string {
 	var out []string
 	for i := in.offset; i < min(len(rows), in.offset+in.visible); i++ {
 		if rows[i].first {
-			out = append(out, dim("nearby"))
+			out = append(out, dim("nearby:"))
 		}
 		out = append(out, btLine(st, b, rows[i], nameW, w, i == in.cursor))
 	}

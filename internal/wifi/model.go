@@ -310,7 +310,7 @@ func (m model) visibleRows() int {
 		n--
 	}
 	if m.tab == tabBT && m.bt.split() {
-		n-- // «nearby»
+		n-- // «nearby:»
 	}
 	return max(1, n-len(m.menuOpen())-len(secretLines(m.st, m.secret, 0, time.Time{})))
 }
