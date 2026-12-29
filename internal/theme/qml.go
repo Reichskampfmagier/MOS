@@ -81,6 +81,8 @@ func QML() string {
 		prop(stateNames[s]+"BgOn", p.ButtonBgOn[s])
 		prop(stateNames[s]+"Tint", p.Tint[s]) // фон чипа (Chip)
 	}
+	b.WriteString("\n\t// Фон строки «требует внимания», пока горит; погасла — alertTint.\n")
+	prop("alertStrong", p.Strong[Alert])
 	b.WriteString("}\n")
 	return b.String()
 }

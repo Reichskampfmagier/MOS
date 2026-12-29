@@ -1,0 +1,178 @@
+// Правила herald (HeraldModel.qml). Запускает go test ./internal/shelltest.
+import QtQuick
+import QtTest
+import "../mos"
+
+TestCase {
+	id: t
+	name: "Herald"
+	property var h: null
+	property real now: 1e12
+	property int beeps: 0
+	property var acted: null
+
+	Component { id: comp; HeraldModel { clock: () => t.now; onBeep: t.beeps++; onAct: n => t.acted = n } }
+
+	function init() { now = 1e12; beeps = 0; acted = null; h = createTemporaryObject(comp, t) }
+	function allow(app, p) { h.setPerm(app, p || "sound") }
+	function send(app, title, more) { h.receive(Object.assign({ app: app, title: title, body: "" }, more || {})) }
+	function keys(s) { for (const k of s.split(" ")) k === "M" ? h.key("m", true) : h.key(k, false) }
+	function titles(l) { return l.map(p => p.title).join(",") }
+
+	function test_first_time_asks() {
+		send("firefox", "a"); send("firefox", "b")
+		compare(h.popups.length, 1)
+		compare(h.popups[0].kind, "ask")
+		h.tick(1e6)
+		compare(h.popups.length, 1, "вопрос сам не закрывается")
+		compare(h.notes.length, 1, "ждущее в списке не видно")
+		compare(h.notes[0].waiting, 2)
+		compare(beeps, 0)
+	}
+	function test_allow_reveals_waiting() {
+		send("firefox", "a"); send("firefox", "b")
+		h.show(); keys("s")
+		compare(h.perm("firefox"), "sound")
+		compare(titles(h.notes), "b,a")
+	}
+	function test_deny_erases_and_drops() {
+		send("spam", "a"); h.show(); keys("right right enter")
+		compare(h.perm("spam"), "off")
+		h.hide(); send("spam", "b")
+		compare(h.history.length, 0); compare(h.popups.length, 0)
+	}
+	function test_question_does_not_return() {
+		send("firefox", "a"); h.show(); h.hide(); send("firefox", "b")
+		compare(h.popups.length, 0)
+	}
+	function test_own_allowed_sound_on_errors() {
+		send("mnt", "done"); compare(h.popups.length, 1); compare(beeps, 0)
+		send("mnt", "bad", { urgent: true }); compare(beeps, 1)
+		h.tick(6000); compare(titles(h.popups), "bad", "ошибка висит")
+	}
+	function test_only_three_shown_and_overflow_waits() {
+		allow("a")
+		for (const x of "12345") send("a", x)
+		compare(titles(h.shown), "5,4,3"); compare(h.more, 2)
+		h.tick(6000)
+		compare(titles(h.shown), "2,1", "то, что не было видно, время не теряет")
+	}
+	function test_repeat_merges() {
+		allow("a"); send("a", "x"); h.tick(5000); send("a", "x")
+		compare(h.history.length, 1); compare(h.history[0].count, 2)
+		compare(h.popups.length, 1); compare(h.popups[0].left, 6000)
+		send("a", "y"); send("a", "x")
+		compare(h.history.length, 3, "складываются только подряд")
+	}
+	function test_dodging_stops_time() {
+		allow("a"); send("a", "x"); h.dodging = true; h.tick(60000)
+		compare(h.popups.length, 1)
+		h.dodging = false; h.tick(6000); compare(h.popups.length, 0)
+	}
+	function test_window_marks_seen() {
+		allow("a"); send("mnt", "bad", { urgent: true }); h.toggle()
+		compare(h.popups.length, 0)
+		send("a", "new"); compare(h.popups.length, 0); compare(h.notes.length, 2)
+		h.toggle(); compare(h.popups.length, 0); verify(!h.open)
+	}
+	function test_quiet_then_summary() {
+		allow("a"); h.quiet = true; send("a", "1"); send("a", "2")
+		send("mnt", "bad", { urgent: true })
+		compare(titles(h.popups), "bad", "ошибка MOS видна и в тишине"); compare(beeps, 0)
+		h.quiet = false
+		compare(h.popups[0].kind, "missed"); compare(h.popups[0].count, 2)
+		h.tick(6000); compare(titles(h.popups), "bad")
+	}
+	function test_recording_is_quiet_and_overlaps() {
+		allow("a"); send("a", "0"); h.quiet = true; h.recording = true
+		compare(h.popups.length, 0); h.recording = false; compare(h.popups.length, 0)
+		h.quiet = false; compare(h.popups[0].count, 1)
+	}
+	function test_guard_hides_everything() {
+		send("mnt", "bad", { urgent: true }); h.guarded = true
+		compare(h.popups.length, 0)
+		send("mnt", "bad2", { urgent: true }); send("new", "x"); compare(h.popups.length, 0)
+		h.toggle(); verify(!h.open)
+		allow("a"); send("a", "x"); send("a", "x")
+		h.guarded = false
+		compare(h.popups[0].kind, "missed"); compare(h.popups[0].count, 2)
+		compare(h.popups.length, 4, "ошибки и вопрос возвращаются сами")
+	}
+	function test_guard_closes_window() { h.show(); h.guarded = true; verify(!h.open) }
+	function test_question_survives_quiet() {
+		send("new", "x"); h.recording = true; compare(h.popups.length, 0)
+		send("other", "x"); h.recording = false
+		compare(h.popups.length, 2); verify(h.popups.every(p => p.kind === "ask"))
+	}
+	function test_own_error_returns_into_quiet() {
+		h.recording = true; h.guarded = true; send("mnt", "bad", { urgent: true })
+		h.guarded = false; compare(titles(h.popups), "bad")
+	}
+	function test_missed_line_survives() {
+		allow("a"); h.quiet = true; send("a", "1"); send("a", "2"); h.quiet = false
+		h.guarded = true; h.guarded = false; compare(h.popups[0].count, 2)
+		send("a", "3"); compare(h.popups.map(p => p.kind).join(","), "note,missed")
+	}
+	function test_missed_counts_repeats() {
+		allow("a"); send("a", "x"); send("a", "x"); send("a", "x"); h.quiet = true; h.quiet = false
+		compare(h.popups[0].count, 3)
+	}
+	function test_repeat_keeps_selection() {
+		allow("a"); send("b", "other"); allow("b"); send("a", "x"); h.show(); keys("x")
+		send("a", "x"); verify(h.asking); compare(h.row.title, "x")
+		keys("enter"); compare(titles(h.history), "other")
+	}
+	function test_unknown_key_drops_question() {
+		allow("a"); send("a", "x"); h.show(); keys("x"); h.key("", false); verify(!h.asking); verify(h.open)
+	}
+	function test_mute_never_lifts_ban_and_restores() {
+		allow("a"); send("a", "x"); h.setPerm("a", "off"); h.show(); keys("m"); compare(h.perm("a"), "off")
+		h.hide(); h.setPerm("mnt", "sound"); send("mnt", "x"); h.show(); keys("m m"); compare(h.perm("mnt"), "sound")
+	}
+	function test_day_limit() {
+		allow("a"); send("a", "old"); now += h.day - 1; h.prune(); compare(h.history.length, 1)
+		now += 1; h.prune(); compare(h.history.length, 0)
+	}
+	function test_delete_needs_enter() {
+		allow("a"); send("a", "1"); send("a", "2"); h.show()
+		keys("x x"); compare(h.history.length, 2); verify(h.asking)
+		keys("esc"); verify(!h.asking); verify(h.open)
+		keys("x down"); verify(!h.asking); compare(h.sel, 0)
+		keys("x enter"); compare(titles(h.history), "1")
+	}
+	function test_selection_follows_row() {
+		allow("a"); send("a", "1"); send("a", "2"); h.show(); keys("down x")
+		send("a", "3"); compare(h.row.title, "1"); verify(h.asking)
+		keys("enter"); compare(titles(h.history), "3,2")
+	}
+	function test_vanished_row_drops_question() {
+		allow("a"); send("a", "old"); now += 1000; send("a", "new"); h.show(); keys("down x")
+		now += h.day - 500; h.prune()
+		verify(!h.asking); compare(titles(h.history), "new")
+	}
+	function test_mute() {
+		allow("a"); send("a", "1"); h.show(); keys("m"); compare(h.perm("a"), "silent")
+		keys("m"); compare(h.perm("a"), "sound")
+		keys("M"); verify(h.quiet); keys("M"); verify(!h.quiet)
+	}
+	function test_act() {
+		allow("a"); send("a", "plain"); send("a", "act", { action: "open" }); h.show()
+		keys("down f"); compare(acted, null); verify(h.open)
+		keys("up f"); compare(acted.title, "act"); verify(!h.open)
+	}
+	function test_settings() {
+		send("zed", "1"); h.show(); keys("tab")
+		compare(h.row.kind, "show"); keys("f down enter"); compare(h.showFor, 10)
+		keys("f up up up enter"); compare(h.showFor, 0)
+		keys("down enter o"); compare(h.perm("zed"), "off"); compare(h.history.length, 0)
+		keys("f esc"); verify(h.open); keys("backspace"); verify(!h.open)
+		allow("a"); send("a", "stay"); h.tick(1e9); compare(h.popups.length, 1, "until closed")
+	}
+	function test_foreign_text() {
+		allow("a"); send("a", "x\u202ey\n z", { body: "b".repeat(5000) })
+		compare(h.history[0].title, "x?y z"); compare(h.history[0].body.length, h.maxBody)
+		send("constructor", "x"); compare(h.perm("constructor"), "ask")
+		send("", "x"); compare(h.perm("unknown"), "ask")
+	}
+	function test_empty_window() { h.show(); keys("f x enter m up down tab down down f esc esc"); verify(!h.open) }
+}

@@ -77,4 +77,7 @@ Singleton {
 	readonly property color offBg: "#190709"
 	readonly property color offBgOn: "#330F12"
 	readonly property color offTint: "#110506"
+
+	// Фон строки «требует внимания», пока горит; погасла — alertTint.
+	readonly property color alertStrong: "#260B0E"
 }
