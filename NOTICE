@@ -1,0 +1,49 @@
+MOS
+Copyright (C) 2026 Reichskampfmagier
+https://github.com/Reichskampfmagier/MOS
+
+MOS is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License, version 3, as published by the Free Software
+Foundation. The full text is in the LICENSE file. MOS comes with ABSOLUTELY NO
+WARRANTY; see sections 15 and 16 of the license.
+
+
+Additional terms
+----------------
+
+The following terms supplement the license under its section 7. They apply to
+all material in this repository written for MOS.
+
+1. Attribution (section 7b). Copies and modified versions must keep this file
+   and the copyright notice above.
+
+2. Origin (section 7c). Modified versions must be marked in a reasonable way as
+   different from the original, and must not be presented as the original MOS or
+   as the work of its author.
+
+3. Names and logos (section 7e). The license grants no rights under trademark
+   law to use the names and logos of MOS, Lagezentrum and arkancrypt.
+
+
+Third-party material
+--------------------
+
+The terms above do not apply to the following; it remains under its own terms.
+
+Included in this repository:
+- Country and region outlines (internal/geo) are derived from Natural Earth,
+  which is in the public domain.
+- Screenshots and recordings in assets/ show maps and imagery:
+  map data (C) OpenStreetMap contributors, available under the Open Database
+  License (https://www.openstreetmap.org/copyright); satellite imagery by Esri,
+  Vantor, Earthstar Geographics, and the GIS User Community.
+
+Downloaded by the programs while they run, not included here:
+- Map data and tiles: OpenStreetMap contributors (extracts by Geofabrik), and
+  Natural Earth.
+- Satellite imagery: Esri World Imagery; Copernicus Sentinel data.
+- IP geolocation: IP to Country Lite by DB-IP (https://db-ip.com), available
+  under the Creative Commons Attribution 4.0 International License.
+
+The Go libraries that MOS is built with are listed in go.mod; each is under its
+own license.
