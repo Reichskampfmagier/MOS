@@ -93,7 +93,10 @@ func (s system) nextAuth() polkit.Request {
 	return s.agent.Next()
 }
 
-// clean — самой очистки ещё нет.
-func (s system) clean([]disktool.Item) (int64, error) {
-	return 0, errors.New("cleaning is not built in yet")
+// clean очищает шаг: строку /home — сама программа, системное — помощник.
+func (s system) clean(items []disktool.Item) (int64, error) {
+	if !items[0].Root() {
+		return s.sys.CleanHome(items[0])
+	}
+	return 0, errors.New("system cleaning is not built in yet")
 }
