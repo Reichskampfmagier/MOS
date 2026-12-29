@@ -28,19 +28,19 @@ import (
 //	  full screen          Shift+Print       all monitors
 //	  ───────────────────────────────────────────────────────────────────
 //	  folder               ~/Pictures/Screenshots  default · 1.2 GB
-//	  auto-clean           off   on   030 days
+//	  auto-clean           30 days
 //
 // Вкладка recording:
 //
 //	› recording            start / stop         ● HDMI-A-1 3:12
-//	  monitor              focused  HDMI-A-1  HDMI-A-2  all
+//	  monitor              focused
 //	  audio                off   on   on the first monitor by number
 //	  ───────────────────────────────────────────────────────────────────
 //	  1 hour ≈ 9.0 GB per monitor
 //	  fps                  060
 //	  bitrate              20000 kbit/s
 //	  folder               ~/Videos/Recordings  default · 4.1 GB
-//	  auto-clean           off   on   030 days
+//	  auto-clean           30 days
 //	  ───────────────────────────────────────────────────────────────────
 //	  focused key          Mod4+Ctrl+Print   the focused monitor
 //	  all monitors key     Mod4+Shift+Print  every monitor
@@ -57,7 +57,7 @@ import (
 //	  fps                  060
 //	  bitrate              10000 kbit/s
 //	  folder               ~/Videos/InstantReplays  default · 2.0 GB
-//	  auto-clean           off   on   030 days
+//	  auto-clean           30 days
 //	  ───────────────────────────────────────────────────────────────────
 //	  save key             Mod4+Print        all replays
 //	  ↑↓ select · enter on/off · ←→ 1-3 tabs · q quit
@@ -145,6 +145,11 @@ func render(m model) string {
 				add(strings.Repeat(" ", labelIn) + estimate(st, m))
 			}
 			add(rowView(st, m, r, i == m.cursor, w))
+			if m.choice != nil && m.choice.row == r {
+				for _, l := range st.ChoiceLines(m.choice.Choice) {
+					add(strings.Repeat(" ", 2*labelIn) + l)
+				}
+			}
 			if r.line {
 				add(strings.Repeat(" ", labelIn) + st.FrameLine(w-labelIn))
 			}
@@ -375,14 +380,9 @@ func cursorBg(st theme.Styles, selected bool) (bg lipgloss.Style, cur string, te
 	return bg, cur, text
 }
 
-// toggle — кнопки «off on» (theme.Button); faded — выбранная кнопка гаснет
-// (правится эта ячейка).
-func toggle(st theme.Styles, bg lipgloss.Style, on, faded bool) string {
-	b := st.Button
-	if faded {
-		b = st.ButtonFaded
-	}
-	return b(theme.Off, "off", !on) + bg.Render(" ") + b(theme.Active, "on", on)
+// toggle — кнопки «off on» (theme.Button).
+func toggle(st theme.Styles, bg lipgloss.Style, on bool) string {
+	return st.Button(theme.Off, "off", !on) + bg.Render(" ") + st.Button(theme.Active, "on", on)
 }
 
 // rowView — строка r вкладки.
@@ -396,7 +396,6 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 	if f != nil && f.row != r {
 		f = nil
 	}
-	blink := func(i int) bool { return f != nil && i == f.cell && !theme.BlinkOn(m.now, f.picked) }
 	v := values(r, m.snap)
 	if f != nil {
 		v = f.v
@@ -422,7 +421,7 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 	}
 
 	switch r.kind {
-	case rKey, rFolder, rFPS, rBitrate, rBuffer, rRecord:
+	case rKey, rFolder, rFPS, rBitrate, rBuffer, rRecord, rRecOutput, rClean:
 		line += bg.Render(" ") // чтобы значения стояли под подписями кнопок «off on»
 	}
 	switch r.kind {
@@ -451,7 +450,11 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 			line += dim.Render(tail) + bg.Foreground(st.Gray[2]).Render(human(m.snap.sizes[r.tab.kind()])) + dim.Render(restarts)
 		}
 	case rClean:
-		line += toggle(st, bg, v[0] == 1, blink(0)) + num(1, cells[1])
+		cl := *cleanOf(r.tab, &c)
+		if cl.Off {
+			val = bg.Foreground(st.Gray[1])
+		}
+		line += val.Render(cleanName(cl))
 	case rRecord:
 		rec, since := m.snap.recording()
 		act := "start"
@@ -469,29 +472,20 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 			line += dim.Render(strings.Join(recordTargets(c.Record.Output, m.snap.outputs), " · "))
 		}
 	case rRecAudio:
-		line += toggle(st, bg, c.Record.Audio, false) + dim.Render("   on the first monitor by number")
+		line += toggle(st, bg, c.Record.Audio) + dim.Render("   on the first monitor by number")
 	case rSign:
-		line += toggle(st, bg, !c.Record.NoSign, false) + dim.Render("   "+theme.GlyphProgress+" rec on the screen")
+		line += toggle(st, bg, !c.Record.NoSign) + dim.Render("   "+theme.GlyphProgress+" rec on the screen")
 	case rSound:
 		tail := "   on the first monitor by number"
 		if selected && len(m.snap.running()) > 0 {
 			tail = "   restarts the buffer"
 		}
-		line += toggle(st, bg, c.Replay.Sound, false) + dim.Render(tail)
+		line += toggle(st, bg, c.Replay.Sound) + dim.Render(tail)
 	case rRecOutput:
-		for i, o := range cells[0].options {
-			if i > 0 {
-				line += bg.Render(" ")
-			}
-			b := st.Button
-			if blink(0) && i == v[0] {
-				b = st.ButtonFaded
-			}
-			line += b(theme.Inactive, o, i == v[0])
-		}
+		line += val.Render(outputName(c.Record.Output))
 	case rMonitor:
 		u := m.snap.state.Replay[r.output]
-		line += toggle(st, bg, u.Enabled, false)
+		line += toggle(st, bg, u.Enabled)
 		connected := false
 		for _, o := range m.snap.outputs {
 			connected = connected || o.Name == r.output

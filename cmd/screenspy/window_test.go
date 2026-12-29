@@ -154,7 +154,7 @@ func TestTabsAndSummary(t *testing.T) {
 	m := newModel(newFake())
 	out := frame(m)
 	for _, want := range []string{"screenspy · HDMI-A-1 · HDMI-A-2", "● HDMI-A-2 · 01m 00s", "○ idle",
-		"7.3 GB on disk · replay 160 MB in RAM", "area → clipboard", "Print", "/pics · 1.2 GB", "auto-clean", "030 days"} {
+		"7.3 GB on disk · replay 160 MB in RAM", "area → clipboard", "Print", "/pics · 1.2 GB", "auto-clean", "30 days"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("frame lacks %q:\n%s", want, out)
 		}
@@ -209,7 +209,7 @@ func TestRecordAsk(t *testing.T) {
 // Выбор «all» в окне — запись всех мониторов из окна.
 func TestRecordAllFromWindow(t *testing.T) {
 	f := newFake()
-	m := keys(newModel(f), "2", "down", "enter", "left", "enter") // focused → (влево по кругу) all
+	m := keys(newModel(f), "2", "down", "enter", "up", "enter") // focused → (вверх по кругу) all
 	if f.snap.conf.Record.Output != screenspy.AllOutputs {
 		t.Fatalf("output = %q", f.snap.conf.Record.Output)
 	}
@@ -265,13 +265,32 @@ func TestBufferRestartsRunning(t *testing.T) {
 func TestCleanRow(t *testing.T) {
 	f := newFake()
 	// screenshots: area, edit, full, folder, auto-clean.
-	keys(newModel(f), "down", "down", "down", "down", "enter", "right", "7", "enter")
-	if c := f.snap.conf.Shots.Clean; c.Off || c.Days != 7 {
+	row := []any{"down", "down", "down", "down"}
+	m := keys(newModel(f), append(row, "enter")...)
+	if out := frame(m); !strings.Contains(out, "o off") || !strings.Contains(out, "60 days") {
+		t.Fatalf("no list:\n%s", out)
+	}
+	keys(m, "down", "enter")
+	if c := f.snap.conf.Shots.Clean; c.Off || c.Days != 60 {
 		t.Fatalf("clean = %+v", c)
 	}
-	keys(newModel(f), "down", "down", "down", "down", "enter", "up", "enter")
+	keys(newModel(f), append(row, "f", "o")...)
+	if c := f.snap.conf.Shots.Clean; !c.Off || c.Days != 60 {
+		t.Fatalf("clean = %+v", c)
+	}
+	keys(newModel(f), append(row, "enter", "down", "esc")...)
 	if !f.snap.conf.Shots.Clean.Off {
-		t.Fatal("clean not switched off")
+		t.Fatal("esc chose a value")
+	}
+	// Число из прежних версий остаётся в списке, пока не выберут другое.
+	f.snap.conf.Shots.Clean = screenspy.Clean{Days: 7}
+	m = keys(newModel(f), append(row, "enter")...)
+	if out := frame(m); strings.Count(out, " 7 days") != 2 {
+		t.Fatalf("own number is lost:\n%s", out)
+	}
+	keys(m, "enter")
+	if c := f.snap.conf.Shots.Clean; c.Off || c.Days != 7 {
+		t.Fatalf("clean = %+v", c)
 	}
 }
 
@@ -359,10 +378,10 @@ func refresh(m model) model {
 // с которым правку открыли.
 func TestMonitorGoneWhileChoosing(t *testing.T) {
 	f := newFake()
-	m := keys(newModel(f), "2", "down", "enter", "left") // all
+	m := keys(newModel(f), "2", "down", "enter", "up") // all
 	f.snap.outputs = f.snap.outputs[:1]
 	m = refresh(m)
-	if out := frame(m); !strings.Contains(out, "HDMI-A-2  all") && !strings.Contains(out, "HDMI-A-2   all") {
+	if out := frame(m); strings.Count(out, "HDMI-A-2") != 2 { // в сводке повтора и в списке
 		t.Errorf("options changed under the choice:\n%s", out)
 	}
 	keys(m, "enter")

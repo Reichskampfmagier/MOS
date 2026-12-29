@@ -58,6 +58,7 @@ type model struct {
 	textRow row
 	capture bool      // ждём новое сочетание клавиш
 	ask     string    // вопрос у строки под курсором; "" — нет
+	choice  *picker   // открытый список вариантов; nil — закрыт
 	picked  time.Time // когда начали правку папки или ввод клавиши (мигание)
 	busy    string    // идёт долгое действие: «starting…», «stopping…»; пока идёт — другого не начать
 	busyTab tab       // чьё оно: записи, повтора или noTab
@@ -94,7 +95,7 @@ func (m *model) show(s snapshot, err error) {
 	}
 	i := slices.Index(m.rows(), was)
 	if ok && i < 0 {
-		m.ask, m.capture = "", false
+		m.ask, m.capture, m.choice = "", false, nil
 	}
 	if i < 0 {
 		i = min(m.cursor, len(m.rows())-1)
@@ -225,6 +226,8 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.textKey(msg, k)
 	case m.field != nil:
 		return m.fieldKey(k)
+	case m.choice != nil:
+		return m.choiceKey(k)
 	}
 	switch k {
 	case "q", "esc", "backspace": // вне полей Backspace — то же, что Esc
@@ -337,6 +340,9 @@ func (m model) act() (tea.Model, tea.Cmd) {
 		return m, nil
 	case rFolder:
 		m.text, m.textRow, m.picked = []rune(folderValue(r, m.snap.conf)), r, time.Now()
+		return m, nil
+	}
+	if m.choice = newPicker(r, m.snap); m.choice != nil {
 		return m, nil
 	}
 	if layout(r, m.snap) != nil {
@@ -456,6 +462,19 @@ func (m model) fieldKey(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// choiceKey — клавиша в открытом списке вариантов.
+func (m model) choiceKey(k string) (tea.Model, tea.Cmd) {
+	p := *m.choice
+	picked, done := p.Press(k)
+	if m.choice = &p; done {
+		m.choice = nil
+	}
+	if picked < 0 {
+		return m, nil
+	}
+	return m.save(func(c *screenspy.Settings) error { p.set[picked](c); return nil }, nil)
+}
+
 // saveField — сохранить строку; параметры повтора перезапускают
 // работающие повторы.
 func (m model) saveField() (tea.Model, tea.Cmd) {
@@ -548,13 +567,13 @@ func (m model) hints() []theme.KeyHint {
 		return []theme.KeyHint{
 			{Key: "enter", Do: "save"}, {Key: "empty", Do: "default"}, {Key: "esc", Do: "cancel"},
 		}
+	case m.choice != nil:
+		return theme.ChoiceHints
+	case m.field != nil && len(m.field.cells) == 1:
+		return []theme.KeyHint{{Key: "↑↓ 0-9", Do: "value"}, {Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"}}
 	case m.field != nil:
-		value := "↑↓ 0-9"
-		if m.field.cur().kind != cNum {
-			value = "↑↓"
-		}
 		return []theme.KeyHint{
-			{Key: "←→", Do: "field"}, {Key: value, Do: "value"},
+			{Key: "←→", Do: "field"}, {Key: "↑↓ 0-9", Do: "value"},
 			{Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"},
 		}
 	}
@@ -570,6 +589,8 @@ func (m model) hints() []theme.KeyHint {
 		hs = append(hs, theme.KeyHint{Key: "f", Do: do})
 	case r.toggle():
 		hs = append(hs, theme.KeyHint{Key: "enter", Do: "on/off"})
+	case r.kind == rRecOutput || r.kind == rClean:
+		hs = append(hs, theme.KeyHint{Key: "enter", Do: "change"})
 	case r.kind == rKey:
 		hs = append(hs, theme.KeyHint{Key: "enter", Do: "change key"})
 		if m.snap.conf.Key(r.action) != screenspy.DefaultKeys[r.action] {

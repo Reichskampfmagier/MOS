@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"mos/internal/screenspy"
+	"mos/internal/theme"
 )
 
 // tab — вкладка окна. Номер совпадает с разделом screenspy.Kind (папка,
@@ -29,7 +30,7 @@ type rowKind int
 const (
 	rKey       rowKind = iota // горячая клавиша действия
 	rFolder                   // папка
-	rClean                    // автоочистка папки: off / on, дни
+	rClean                    // автоочистка папки: off или через сколько дней
 	rRecord                   // действие: начать или остановить запись (с вопросом)
 	rRecOutput                // монитор записи: focused или имя
 	rRecAudio                 // звук записи
@@ -137,49 +138,30 @@ func tabRows(t tab, s snapshot) []row {
 	return append(rows, row{kind: rKey, tab: t, action: screenspy.ReplaySave})
 }
 
-// cellKind — ячейка правки.
-type cellKind int
-
-const (
-	cNum    cellKind = iota // число
-	cToggle                 // off / on
-	cChoice                 // один из вариантов (Button-ряд)
-)
-
-// cell — ячейка строки, которую правят.
+// cell — ячейка строки, которую правят: число.
 type cell struct {
-	kind     cellKind
-	digits   int // cNum: сколько разрядов
+	digits   int // сколько разрядов
 	min, max int
-	step     int      // cNum: шаг ↑↓
-	pre      string   // тусклое перед ячейкой
-	post     string   // тусклое после (единица)
-	options  []string // cChoice
-	name     string   // что это — в линии вкладок, пока правится
+	step     int    // шаг ↑↓
+	pre      string // тусклое перед ячейкой
+	post     string // тусклое после (единица)
+	name     string // что это — в линии вкладок, пока правится
 }
 
 // layout — ячейки строки r (у строк, которые правятся в строке).
 func layout(r row, s snapshot) []cell {
 	switch r.kind {
 	case rFPS:
-		return []cell{{kind: cNum, digits: 3, min: screenspy.MinFPS, max: screenspy.MaxFPS, step: 1, name: "frames per second"}}
+		return []cell{{digits: 3, min: screenspy.MinFPS, max: screenspy.MaxFPS, step: 1, name: "frames per second"}}
 	case rBitrate:
-		return []cell{{kind: cNum, digits: 5, min: screenspy.MinBitrate, max: screenspy.MaxBitrate, step: 1000,
+		return []cell{{digits: 5, min: screenspy.MinBitrate, max: screenspy.MaxBitrate, step: 1000,
 			post: " kbit/s", name: "video bitrate"}}
 	case rBuffer:
 		n := "how much is kept for saving"
 		return []cell{
-			{kind: cNum, digits: 2, max: screenspy.MaxSeconds / 60, step: 1, post: "m", name: n},
-			{kind: cNum, digits: 2, max: 59, step: 1, pre: " ", post: "s", name: n},
+			{digits: 2, max: screenspy.MaxSeconds / 60, step: 1, post: "m", name: n},
+			{digits: 2, max: 59, step: 1, pre: " ", post: "s", name: n},
 		}
-	case rClean:
-		return []cell{
-			{kind: cToggle, name: "auto-clean: old files go to trash"},
-			{kind: cNum, digits: 3, min: 1, max: screenspy.MaxCleanDays, step: 1, pre: "  ", post: " days",
-				name: "files older than this go to trash"},
-		}
-	case rRecOutput:
-		return []cell{{kind: cChoice, options: recOptions(s), name: "monitor to record from this window"}}
 	}
 	return nil
 }
@@ -187,24 +169,90 @@ func layout(r row, s snapshot) []cell {
 // focusedOption — вариант «монитор с фокусом» у записи.
 const focusedOption = "focused"
 
-// recOptions — варианты монитора записи из окна: с фокусом, подключённые,
-// выбранный раньше (если он сейчас отключён) и все.
-func recOptions(s snapshot) []string {
-	opts := []string{focusedOption}
-	for _, o := range s.outputs {
-		opts = append(opts, o.Name)
-	}
-	if o := s.conf.Record.Output; o != "" && o != screenspy.AllOutputs && !slices.Contains(opts, o) {
-		opts = append(opts, o)
-	}
-	return append(opts, screenspy.AllOutputs)
+// CleanDays — из чего выбирают автоочистку: 0 — выключена. Как в disktool.
+var CleanDays = []int{0, 14, 30, 60}
+
+// picker — открытый выбор строки row (theme.Choice): что ставит каждый
+// вариант. Варианты — те, с которыми выбор открыли: мониторы за это время
+// могли отключиться.
+type picker struct {
+	theme.Choice
+	row row
+	set []func(*screenspy.Settings)
 }
 
-func b2i(b bool) int {
-	if b {
-		return 1
+func (p *picker) add(key, label string, now bool, set func(*screenspy.Settings)) {
+	if now {
+		p.Sel = len(p.Items)
 	}
-	return 0
+	p.Items = append(p.Items, theme.ChoiceItem{Key: key, Label: label})
+	p.set = append(p.set, set)
+}
+
+// newPicker — выбор у строки r; nil — у неё не выбирают.
+func newPicker(r row, s snapshot) *picker {
+	p := &picker{row: r}
+	switch r.kind {
+	case rRecOutput:
+		// С фокусом, подключённые, выбранный раньше (если он сейчас
+		// отключён) и все.
+		now := s.conf.Record.Output
+		names := []string{""}
+		for _, o := range s.outputs {
+			names = append(names, o.Name)
+		}
+		if now != screenspy.AllOutputs && !slices.Contains(names, now) {
+			names = append(names, now)
+		}
+		for _, o := range append(names, screenspy.AllOutputs) {
+			key := ""
+			if o == screenspy.AllOutputs {
+				key = "a"
+			}
+			p.add(key, outputName(o), o == now, func(c *screenspy.Settings) { c.Record.Output = o })
+		}
+	case rClean:
+		c := *cleanOf(r.tab, &s.conf)
+		days := CleanDays
+		if !slices.Contains(days, c.Days) { // своё число из файла настроек или прежних версий
+			days = slices.Sorted(slices.Values(append([]int{c.Days}, days...)))
+		}
+		for _, d := range days {
+			key := ""
+			if d == 0 {
+				key = "o"
+			}
+			p.add(key, cleanName(screenspy.Clean{Off: d == 0, Days: d}), !c.Off && d == c.Days || c.Off && d == 0,
+				func(s *screenspy.Settings) {
+					cl := cleanOf(r.tab, s)
+					if cl.Off = d == 0; d > 0 {
+						cl.Days = d
+					}
+				})
+		}
+	default:
+		return nil
+	}
+	return p
+}
+
+// outputName — монитор записи: пусто — тот, что с фокусом.
+func outputName(o string) string {
+	if o == "" {
+		return focusedOption
+	}
+	return o
+}
+
+// cleanName — автоочистка словами.
+func cleanName(c screenspy.Clean) string {
+	switch {
+	case c.Off:
+		return "off"
+	case c.Days == 1:
+		return "1 day"
+	}
+	return fmt.Sprintf("%d days", c.Days)
 }
 
 // cleanOf — автоочистка вкладки в настройках c (для правки).
@@ -234,11 +282,6 @@ func values(r row, s snapshot) []int {
 		return []int{c.Replay.Bitrate}
 	case rBuffer:
 		return []int{c.Replay.Seconds / 60, c.Replay.Seconds % 60}
-	case rClean:
-		cl := cleanOf(r.tab, &c)
-		return []int{b2i(!cl.Off), cl.Days}
-	case rRecOutput:
-		return []int{max(slices.Index(recOptions(s), c.Record.Output), 0)}
 	}
 	return nil
 }
@@ -246,8 +289,7 @@ func values(r row, s snapshot) []int {
 // errBuffer — буфер вне пределов.
 var errBuffer = fmt.Errorf("buffer: %d s to %d min", screenspy.MinSeconds, screenspy.MaxSeconds/60)
 
-// apply кладёт значения правки f в настройки c. Вариант — из списка, с
-// которым правку открыли: мониторы за это время могли отключиться.
+// apply кладёт значения правки f в настройки c.
 func (f *field) apply(c *screenspy.Settings) error {
 	r, v := f.row, f.v
 	switch r.kind {
@@ -269,15 +311,6 @@ func (f *field) apply(c *screenspy.Settings) error {
 			return errBuffer
 		}
 		c.Replay.Seconds = sec
-	case rClean:
-		cl := cleanOf(r.tab, c)
-		cl.Off, cl.Days = v[0] == 0, clamp(v[1], 1, screenspy.MaxCleanDays)
-	case rRecOutput:
-		o := f.cells[0].options[v[0]]
-		if o == focusedOption {
-			o = ""
-		}
-		c.Record.Output = o
 	}
 	return nil
 }
@@ -286,8 +319,7 @@ func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
 
 // field — строка, которую правят: ←→ — ячейка, ↑↓ — значение, цифры —
 // как на табло в clock (первая встаёт в правый разряд, следующие сдвигают
-// влево). У варианта и ←→ (если ячейка одна), и ↑↓ меняют выбор. Enter —
-// сохранить, Esc — отменить.
+// влево). Enter — сохранить, Esc — отменить.
 type field struct {
 	row    row
 	cells  []cell
@@ -304,10 +336,6 @@ func newField(r row, s snapshot) *field {
 func (f *field) cur() cell { return f.cells[f.cell] }
 
 func (f *field) move(d int) {
-	if len(f.cells) == 1 && f.cur().kind == cChoice {
-		f.step(d)
-		return
-	}
 	c := clamp(f.cell+d, 0, len(f.cells)-1)
 	if c != f.cell {
 		f.picked = time.Now()
@@ -318,22 +346,11 @@ func (f *field) move(d int) {
 func (f *field) step(d int) {
 	f.typed = false
 	c := f.cur()
-	switch c.kind {
-	case cToggle:
-		f.v[f.cell] = 1 - f.v[f.cell]
-	case cChoice:
-		n := len(c.options)
-		f.v[f.cell] = ((f.v[f.cell]+d)%n + n) % n
-	default:
-		f.v[f.cell] = clamp(f.v[f.cell]+d*max(c.step, 1), c.min, c.max)
-	}
+	f.v[f.cell] = clamp(f.v[f.cell]+d*max(c.step, 1), c.min, c.max)
 }
 
 func (f *field) digit(d int) {
 	c := f.cur()
-	if c.kind != cNum {
-		return
-	}
 	v := d
 	if f.typed {
 		p := 1
