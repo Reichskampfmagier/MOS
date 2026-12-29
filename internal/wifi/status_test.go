@@ -207,6 +207,6 @@ func TestRender(t *testing.T) {
 
 // renderBlock — кадр без списка: только то, что проверяют тесты верхнего блока.
 func renderBlock(st theme.Styles, now time.Time, s status, d diag, hasDiag bool, width int) string {
-	return render(screen{st: st, now: now, s: s, d: d, hasDiag: hasDiag, width: width, radio: true,
+	return render(screen{tabs: tabNames[:tabBT], st: st, now: now, s: s, d: d, hasDiag: hasDiag, width: width, radio: true,
 		hints: radioHints(s), list: listInput{s: s}})
 }

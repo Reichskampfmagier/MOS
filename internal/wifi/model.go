@@ -50,6 +50,8 @@ type backend interface {
 	vpnStop(name string) error                   // и снять автозапуск
 	vpnAdd(c wg.Config) error
 	vpnDelete(name string) error
+
+	btEnable() error // включить службу bluetooth (bttab.go)
 }
 
 type (
@@ -140,6 +142,7 @@ type model struct {
 	vmap *vpnMap  // карта на вкладке vpn (vpnmapcell.go)
 
 	vpn vpnData // вкладка vpn (vpntab.go)
+	bt  btData  // вкладка bluetooth (bttab.go)
 
 	help     bool // h зажата: подсказки сеткой (если строкой не влезли)
 	releases bool // терминал сообщает об отпускании клавиш
@@ -164,7 +167,7 @@ func newModel(w backend) model {
 			return func() tea.Msg { p, err := w.readSecret(name); return secretMsg{gen: gen, pass: p, err: err} }
 		},
 		working: map[dbus.ObjectPath]job{}, errs: map[dbus.ObjectPath]string{}, notes: map[dbus.ObjectPath]string{},
-		vpn: newVPNData(), jobs: &sync.WaitGroup{},
+		vpn: newVPNData(), bt: newBTData(nil), jobs: &sync.WaitGroup{},
 	}
 }
 
@@ -216,6 +219,12 @@ func (m model) paths() []dbus.ObjectPath {
 		}
 		return p
 	}
+	if m.tab == tabBT {
+		for _, r := range m.bt.rows() {
+			p = append(p, r.path)
+		}
+		return p
+	}
 	if m.tab == tabKnown {
 		for _, r := range m.known() {
 			p = append(p, r.path)
@@ -253,8 +262,8 @@ func (m model) input() listInput {
 	in := listInput{
 		s: s, d: m.diag, hasDiag: m.hasDiag, rows: m.rows(), cursor: m.cursor, offset: m.offset,
 		visible: m.visibleRows(), field: m.field, errs: m.errs, notes: m.notes, now: m.now,
-		scanning: m.scanning() && m.tab != tabVPN, tab: m.tab, known: m.known(), ask: m.ask, askAct: m.askAct, clock: time.Now(),
-		menu: m.menuOpen(), secret: m.secret, vpn: m.vpn,
+		scanning: m.scanning() && m.tab != tabVPN && m.tab != tabBT, tab: m.tab, known: m.known(), ask: m.ask, askAct: m.askAct, clock: time.Now(),
+		menu: m.menuOpen(), secret: m.secret, vpn: m.vpn, bt: m.bt,
 	}
 	if m.menu != nil {
 		in.mSel = m.menu.sel
@@ -300,6 +309,9 @@ func (m model) visibleRows() int {
 	if m.vpn.auth != nil && m.vpn.authFor != authForAdd {
 		n--
 	}
+	if m.tab == tabBT && m.bt.split() {
+		n-- // «nearby»
+	}
 	return max(1, n-len(m.menuOpen())-len(secretLines(m.st, m.secret, 0, time.Time{})))
 }
 
@@ -307,7 +319,11 @@ func (m model) Init() tea.Cmd {
 	if m.mini { // ни пароля системы, ни VPN
 		return tea.Batch(tea.RequestBackgroundColor, m.next(), scanAfter(m.scanGen))
 	}
-	return tea.Batch(tea.RequestBackgroundColor, m.next(), scanAfter(m.scanGen), m.waitAuth(), m.vpnLoad())
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, m.next(), scanAfter(m.scanGen), m.waitAuth(), m.vpnLoad()}
+	if m.bt.c != nil {
+		cmds = append(cmds, m.btWait(), m.btWaitAsk())
+	}
+	return tea.Batch(cmds...)
 }
 
 // waitAuth ждёт, когда polkit попросит пароль системы.
@@ -371,7 +387,7 @@ func (s status) blinking() bool { return s.kind == kConnecting || s.kind == kDis
 // animating — нужен ли таймер мигания: мигает состояние, строка
 // подключения или место ввода в поле.
 func (m model) animating() bool {
-	if m.status().blinking() || m.field != nil || m.vpn.animating() || m.vmap.revealing() {
+	if m.status().blinking() || m.field != nil || m.vpn.animating() || m.tab == tabBT && m.bt.animating() || m.vmap.revealing() {
 		return true
 	}
 	for _, r := range m.rows() {
@@ -404,11 +420,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.quit {
 		return m, cmd
 	}
-	if !m.loaded {
+	if !m.ready() {
 		return m, tea.Batch(cmd, m.tick())
 	}
 	if m.antennaShown() {
-		cmd = tea.Batch(cmd, m.ant.sync(m.st, m.status(), m.diag, m.hasDiag))
+		cmd = tea.Batch(cmd, m.syncAntenna())
 	}
 	r, ok := m.vpn.current()
 	m.vmap.step(m.vmap.spec(m.st, r, ok, m.now), m.mapShown(), time.Now())
@@ -419,6 +435,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, tea.Batch(cmd, m.tick()) // после step: раскрытию тоже нужен таймер кадров
+}
+
+// ready — есть что показать: снимок для открытой вкладки пришёл.
+func (m model) ready() bool { return m.loaded && (m.tab != tabBT || m.bt.loaded) }
+
+func (m model) syncAntenna() tea.Cmd {
+	s, d, ok := m.top()
+	return m.ant.sync(m.st, s, d, ok)
 }
 
 // mapShown — видна ли карта: вкладка vpn без формы добавления, терминал
@@ -446,6 +470,9 @@ func (m model) contentW() int {
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if mm, cmd, ok := m.vpnUpdate(msg); ok {
+		return mm, cmd
+	}
+	if mm, cmd, ok := m.btUpdate(msg); ok {
 		return mm, cmd
 	}
 	switch msg := msg.(type) {
@@ -590,6 +617,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v := m.secret; v != nil && v.pass == nil && v.err == "" && !v.open {
 			a.what = strings.TrimSuffix(askText[map[revealKind]string{showPassword: "p", showQR: "g"}[v.kind]], "?")
 			v.auth = a
+		} else if m.bt.enabling && m.bt.auth == nil {
+			a.what = "turn on bluetooth service"
+			m.bt.auth = a
 		} else if m.vpn.authFor != "" && m.vpn.auth == nil && !m.leaving {
 			a.what = "delete " + m.vpn.authFor
 			if m.vpn.authFor == authForAdd {
@@ -745,6 +775,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.tab == tabVPN && m.vpn.add != nil {
 		return m.addKey(msg, k)
 	}
+	if m.tab == tabBT && m.bt.query != nil {
+		return m.btQueryKey(msg, k)
+	}
 	if k == "backspace" {
 		k = "esc" // вне полей ввода Backspace — то же, что Esc
 	}
@@ -757,6 +790,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.vpn.ask != "" {
 		return m.vpnAskKey(k)
+	}
+	if m.bt.ask != "" {
+		return m.btAskKey(k)
 	}
 	if m.devs != nil {
 		return m.devKey(k)
@@ -788,6 +824,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	case "enter":
+		if m.tab == tabBT {
+			return m.btKey(k)
+		}
 		if m.cursor < 0 {
 			return m.radioEnter(s)
 		}
@@ -803,8 +842,13 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.rowEnter(s, rows[m.cursor])
 		}
 	case "d":
-		return m.openDevs(), nil
+		if m.tab != tabBT {
+			return m.openDevs(), nil
+		}
 	case "c", "f", "p", "g", "t", "x":
+		if m.tab == tabBT {
+			return m.btKey(k)
+		}
 		if m.tab == tabVPN && k == "x" {
 			return m.vpnAskDelete()
 		}
@@ -821,6 +865,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "r":
+		if m.tab == tabBT {
+			return m.btKey(k)
+		}
 		if m.cursor < 0 && s.kind == kFailed {
 			return m.retry()
 		}
@@ -848,11 +895,28 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // строку новой вкладки, на radio — остаётся. Вернулись к сетям вокруг, а
 // авторескан за это время пропускали, — сканируем сразу.
 func (m *model) switchTab(k string) tea.Cmd {
+	n := len(m.tabs())
 	d := 1
 	if k == "left" {
-		d = int(nTabs) - 1
+		d = n - 1
 	}
-	m.tab = tab((int(m.tab) + d) % int(nTabs))
+	return m.openTab(tab((int(m.tab) + d) % n))
+}
+
+// tabs — имена вкладок этого окна.
+func (m model) tabs() []string {
+	switch {
+	case m.mini:
+		return tabNames[:tabKnown]
+	case m.bt.c == nil:
+		return tabNames[:tabBT]
+	}
+	return tabNames[:]
+}
+
+// openTab открывает вкладку t.
+func (m *model) openTab(t tab) tea.Cmd {
+	m.tab = t
 	m.offset, m.sel = 0, ""
 	if m.cursor >= 0 {
 		m.cursor = 0
@@ -861,12 +925,13 @@ func (m *model) switchTab(k string) tea.Cmd {
 		}
 	}
 	m.follow()
+	air := m.btAir()
 	if m.tab != tabAvailable || !m.stale {
-		return nil
+		return air
 	}
 	m.stale = false
 	m.scanGen++
-	return tea.Batch(m.rescan(), scanAfter(m.scanGen))
+	return tea.Batch(air, m.rescan(), scanAfter(m.scanGen))
 }
 
 // menuKey — клавиша при открытом меню (CLAUDE.md): ↑/↓ — выбрать пункт,
@@ -1022,6 +1087,9 @@ func (m model) activeAuth() *authField {
 	if v := m.secret; v != nil && v.auth != nil {
 		return v.auth
 	}
+	if m.bt.auth != nil {
+		return m.bt.auth
+	}
 	return m.vpn.auth
 }
 
@@ -1029,6 +1097,8 @@ func (m model) activeAuth() *authField {
 func (m *model) closeAuth() {
 	if v := m.secret; v != nil && v.auth != nil {
 		v.auth = nil
+	} else if m.bt.auth != nil {
+		m.bt.auth = nil
 	} else {
 		m.vpn.auth = nil
 	}
@@ -1040,6 +1110,11 @@ func (m *model) dropAuth() {
 	if v := m.secret; v != nil && v.auth != nil {
 		m.hideSecret()
 		m.follow()
+		return
+	}
+	if a := m.bt.auth; a != nil {
+		a.refuse()
+		m.bt.auth = nil
 		return
 	}
 	m.vpn.dropAuth()
@@ -1105,6 +1180,10 @@ func (m model) exit() (tea.Model, tea.Cmd) {
 	}
 	m.hideSecret()
 	m.vpn.wipe()
+	if a := m.bt.auth; a != nil {
+		a.refuse()
+		m.bt.auth = nil
+	}
 	if m.embedded { // окно ещё откроют снова: не закрываемся, картинки оставляем
 		return m, func() tea.Msg { return DoneMsg{} }
 	}
@@ -1265,6 +1344,9 @@ func (m model) hints() []theme.KeyHint {
 	if m.tab == tabVPN && (m.vpn.add != nil || m.vpn.ask != "") {
 		return m.vpnHints()
 	}
+	if m.tab == tabBT {
+		return m.btHints()
+	}
 	if m.secret != nil {
 		return []theme.KeyHint{{Key: "any key", Do: "hide"}}
 	}
@@ -1344,10 +1426,10 @@ func (m model) View() tea.View {
 	switch {
 	case m.quit:
 		v = tea.NewView("") // пустой кадр — блок стирается, как в mnt
-	case !m.loaded:
+	case !m.ready():
 		v = tea.NewView("") // снимок придёт через миг
 	default:
-		s := m.status()
+		s, d, hasDiag := m.top()
 		var mc mapCell
 		if m.mapShown() {
 			r, ok := m.vpn.current()
@@ -1358,8 +1440,8 @@ func (m model) View() tea.View {
 			list.cursor = -2 // курсора нет нигде: ни на radio, ни в списке
 		}
 		v = tea.NewView(render(screen{
-			st: m.st, now: m.now, s: s, d: m.diag, hasDiag: m.hasDiag, width: m.width, height: m.height, window: m.window, mini: m.mini, embedded: m.embedded,
-			av: m.ant.view(m.st, s, m.diag, m.hasDiag, m.now), list: list, radio: m.cursor < 0 && !m.blurred && m.devs == nil,
+			st: m.st, now: m.now, s: s, d: d, hasDiag: hasDiag, tabs: m.tabs(), width: m.width, height: m.height, window: m.window, mini: m.mini, embedded: m.embedded,
+			av: m.ant.view(m.st, s, d, hasDiag, m.now), list: list, radio: m.cursor < 0 && !m.blurred && m.devs == nil,
 			hints: m.hints(), help: m.help, listErr: m.tabErr(), vpn: m.vpn, mc: mc, leaving: m.leaving,
 		}))
 	}
@@ -1372,6 +1454,9 @@ func (m model) View() tea.View {
 func (m model) tabErr() string {
 	if m.tab == tabVPN {
 		return m.vpn.err
+	}
+	if m.tab == tabBT {
+		return m.bt.note
 	}
 	return m.listErr
 }

@@ -17,7 +17,7 @@ import (
 
 // Список под верхним блоком. Вкладки — в линии-разделителе над ним,
 // ←/→ переключают: available — сети вокруг, known — известные (known.go),
-// vpn — подключения WireGuard (vpntab.go).
+// vpn — подключения WireGuard (vpntab.go), bluetooth — устройства (bttab.go).
 
 // tab — вкладка списка.
 type tab int
@@ -26,10 +26,11 @@ const (
 	tabAvailable tab = iota
 	tabKnown
 	tabVPN
+	tabBT
 	nTabs
 )
 
-var tabNames = [nTabs]string{"available", "known", "vpn"}
+var tabNames = [nTabs]string{"available", "known", "vpn", "bluetooth"}
 
 // netRow — строка вкладки available: сеть вокруг.
 type netRow struct {
@@ -276,6 +277,7 @@ type listInput struct {
 	clock  time.Time       // сейчас — для «3d ago»
 
 	vpn vpnData // вкладка vpn
+	bt  btData  // вкладка bluetooth
 
 	devs []devRow // выбор адаптера вместо списка; nil — закрыт
 	dSel int      // выбранный адаптер
@@ -302,6 +304,11 @@ func (in listInput) count() int {
 			return 0 // вместо списка — добавление
 		}
 		return len(in.vpn.confs)
+	case tabBT:
+		if in.bt.query != nil || in.bt.auth != nil {
+			return 0 // вместо списка — вопрос
+		}
+		return len(in.bt.rows())
 	}
 	n := len(in.rows)
 	if in.hiddenRow() {
@@ -318,6 +325,8 @@ func listLines(st theme.Styles, in listInput, w int) []string {
 		return deviceLines(st, in.devs, in.dSel, w)
 	case in.tab == tabVPN:
 		return vpnLines(st, in, w)
+	case in.tab == tabBT:
+		return btLines(st, in, w)
 	case in.tab == tabKnown:
 		return knownLines(st, in, w, dim)
 	case in.s.off():

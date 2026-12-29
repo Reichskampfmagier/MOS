@@ -339,7 +339,7 @@ func qrScreen(st theme.Styles, v *secretView, sc screen) string {
 		for len(rows) < h {
 			rows = append(rows, "")
 		}
-		return st.Panel(w, windowTop(st, title, w-2), rows[:min(len(rows), h)], st.FrameLabel(w-2, " "+hints+" "))
+		return st.Panel(w, windowTop(st, "wifi", title, w-2), rows[:min(len(rows), h)], st.FrameLabel(w-2, " "+hints+" "))
 	}
 	label := lipgloss.NewStyle().Foreground(st.Gray[1])
 	in := strings.Repeat(" ", labelIn)

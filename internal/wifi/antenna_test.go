@@ -193,7 +193,7 @@ func TestAntennaSync(t *testing.T) {
 // С графикой ячейка — заполнители, строки не шире окна.
 func TestRenderWithGraphics(t *testing.T) {
 	s := derive(snap("connected"), nil)
-	out := render(screen{st: theme.New(), now: time.UnixMilli(0), s: s, width: 120, radio: true,
+	out := render(screen{tabs: tabNames[:tabBT], st: theme.New(), now: time.UnixMilli(0), s: s, width: 120, radio: true,
 		av: antView{graphics: true, id: antID}, list: listInput{s: s}})
 	for i, l := range strings.Split(out, "\n") {
 		if w := ansi.StringWidth(l); w > blockW {

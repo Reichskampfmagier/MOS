@@ -123,6 +123,31 @@ var bigGlyphs = map[string][BigGlyphH]string{
 	GlyphError:    {"  █  ", "  █  ", "  ▄  "},
 }
 
+// BigDigitW — ширина крупной цифры вместе с просветом после неё.
+const BigDigitW = 4
+
+var bigDigits = map[rune][BigGlyphH]string{
+	'0': {"█▀█ ", "█ █ ", "▀▀▀ "}, '1': {"▀█  ", " █  ", "▀▀▀ "}, '2': {"▀▀█ ", "█▀▀ ", "▀▀▀ "}, '3': {"▀▀█ ", " ▀█ ", "▀▀▀ "},
+	'4': {"█ █ ", "▀▀█ ", "  ▀ "}, '5': {"█▀▀ ", "▀▀█ ", "▀▀▀ "}, '6': {"█▀▀ ", "█▀█ ", "▀▀▀ "}, '7': {"▀▀█ ", "  █ ", "  ▀ "},
+	'8': {"█▀█ ", "█▀█ ", "▀▀▀ "}, '9': {"█▀█ ", "▀▀█ ", "▀▀▀ "},
+}
+
+// BigDigits — код крупно: строки знаков, по BigDigitW на цифру. Не цифра —
+// обычным знаком посередине.
+func BigDigits(code string) [BigGlyphH][]rune {
+	var out [BigGlyphH][]rune
+	for _, r := range Safe(code) {
+		d, ok := bigDigits[r]
+		if !ok {
+			d = [BigGlyphH]string{"    ", " " + string(r) + "  ", "    "}
+		}
+		for i := range out {
+			out[i] = append(out[i], []rune(d[i])...)
+		}
+	}
+	return out
+}
+
 // BigGlyph — глиф g крупно: BigGlyphH строк по BigGlyphW знаков. Для
 // глифа без крупного вида — сам глиф по центру.
 func BigGlyph(g string) [BigGlyphH]string {

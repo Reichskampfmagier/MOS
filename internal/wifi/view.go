@@ -51,6 +51,7 @@ type screen struct {
 	width    int // 0 — неизвестна
 	height   int // 0 — неизвестна
 	window   bool
+	tabs     []string
 	mini     bool // только available; вместо vpn — адрес
 	embedded bool // внутри другой программы: без заголовка, подсказок и отступа снизу
 	av       antView
@@ -67,7 +68,7 @@ type screen struct {
 // render рисует окно шириной не больше width. В узком терминале антенна
 // скрывается.
 func render(sc screen) string {
-	base, s := sc.st, sc.s
+	base, s, bt := sc.st, sc.s, sc.list.tab == tabBT
 	st := base.Pulse(sc.now) // мигающее — по часам
 	if v := sc.list.secret; v != nil && v.qr != nil {
 		return qrScreen(st, v, sc)
@@ -111,7 +112,7 @@ func render(sc screen) string {
 	// Заголовок: «wifi · wlan0». В окне — в верхней линии рамки, во
 	// встроенном — у хозяина.
 	if !sc.window && !sc.embedded {
-		title := strings.Repeat(" ", labelIn) + value.Render("wifi")
+		title := strings.Repeat(" ", labelIn) + value.Render(sc.title())
 		if s.device != "" {
 			title += label.Render(" · " + theme.Safe(s.device))
 		}
@@ -133,6 +134,11 @@ func render(sc screen) string {
 	if sc.mini {
 		left[3] = reading("address:", addressValue(st, s))
 	}
+	if bt {
+		for i, r := range btReadings(st, sc.list.bt) {
+			left[i+1] = reading(r[0], r[1])
+		}
+	}
 	for i, l := range left {
 		if antenna {
 			l = pad(l, leftW) + " " + antennaCell(st, s, sc.av, i, antW)
@@ -142,12 +148,9 @@ func render(sc screen) string {
 
 	// Линия между верхним блоком и списком: вкладки слева, справа —
 	// сканирование или ошибка.
-	tabs := make([]theme.Tab, nTabs)
-	for i, n := range tabNames {
+	tabs := make([]theme.Tab, len(sc.tabs))
+	for i, n := range sc.tabs {
 		tabs[i] = theme.Tab{Name: n}
-	}
-	if sc.mini {
-		tabs = tabs[:tabKnown]
 	}
 	note := ""
 	switch {
@@ -155,6 +158,8 @@ func render(sc screen) string {
 		note = fg(st.Color(theme.Progress)).Render(" closing when vpn is done… ")
 	case sc.listErr != "":
 		note = fg(st.Color(theme.Error)).Render(" " + theme.GlyphError + " " + theme.Safe(sc.listErr) + " ")
+	case bt && s.on() && sc.list.bt.snap.Adapter.Discovering:
+		note = fg(st.Color(theme.Progress)).Render(" searching… ")
 	case s.on() && sc.list.scanning:
 		note = fg(st.Color(theme.Progress)).Render(" scanning… ")
 	}
@@ -266,12 +271,20 @@ func windowPanel(st theme.Styles, sc screen, rows []string, hints string) string
 	for len(rows) < h {
 		rows = append(rows, "")
 	}
-	return st.Panel(w, windowTop(st, theme.Safe(sc.s.device), iw), rows[:min(len(rows), h)], st.FrameLabel(iw, " "+hints+" "))
+	return st.Panel(w, windowTop(st, sc.title(), theme.Safe(sc.s.device), iw), rows[:min(len(rows), h)], st.FrameLabel(iw, " "+hints+" "))
+}
+
+// title — чьё окно сейчас: на вкладке bluetooth всё — про Bluetooth.
+func (sc screen) title() string {
+	if sc.list.tab == tabBT {
+		return "bluetooth"
+	}
+	return "wifi"
 }
 
 // windowTop — верхняя линия рамки шириной w: «wifi · <note>».
-func windowTop(st theme.Styles, note string, w int) string {
-	top := st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: "wifi"}}, 0)
+func windowTop(st theme.Styles, title, note string, w int) string {
+	top := st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: title}}, 0)
 	if note != "" {
 		note = ansi.Truncate("· "+note, max(w-lipgloss.Width(top)-2, 0), "…")
 		top += lipgloss.NewStyle().Foreground(st.Gray[1]).Render(note + " ")

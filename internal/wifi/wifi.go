@@ -10,6 +10,7 @@ package wifi
 import (
 	"time"
 
+	"mos/internal/bluez"
 	"mos/internal/theme"
 )
 
@@ -27,6 +28,8 @@ type Options struct {
 	// Embedded — внутри другой программы: выход (q, Esc) не закрывает
 	// программу, а присылает DoneMsg; кадр берут из View().Content.
 	Embedded bool
+	// Bluetooth — открыть сразу вкладку bluetooth (команда bluetooth).
+	Bluetooth bool
 }
 
 // Width — ширина окна с антенной в знаках: уже — антенна прячется.
@@ -50,6 +53,17 @@ func New(o Options) (Model, error) {
 	}
 	m := newModel(w)
 	m.window, m.mini, m.embedded = o.Window, o.Mini, o.Embedded
+	if o.Mini {
+		return m, nil
+	}
+	c, err := bluez.Watch()
+	if err != nil {
+		return model{}, err
+	}
+	m.bt = newBTData(c)
+	if o.Bluetooth {
+		m.tab = tabBT
+	}
 	return m, nil
 }
 
@@ -66,7 +80,13 @@ func (m Model) Finish() {
 	case <-done:
 	case <-time.After(finishWait()):
 	}
+	if m.bt.c != nil {
+		m.bt.c.Close() // компьютер снова не виден
+	}
 }
+
+// ShowBluetooth — сообщение окну: открыть вкладку bluetooth.
+func ShowBluetooth() any { return showTabMsg{} }
 
 // Hints — подсказки клавиш для того, что сейчас под курсором.
 func (m Model) Hints() []theme.KeyHint { return m.hints() }

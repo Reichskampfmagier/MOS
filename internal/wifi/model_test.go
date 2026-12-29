@@ -33,6 +33,8 @@ type fake struct {
 	vpnCalls []string // start name [others] | stop name | add name | delete name
 	added    []wg.Config
 	vpnErr   error
+
+	btEnables int
 }
 
 func (f *fake) next() stateMsg                   { select {} }
@@ -96,6 +98,7 @@ func (f *fake) vpnDelete(name string) error {
 	f.vpnCalls = append(f.vpnCalls, "delete "+name)
 	return f.vpnErr
 }
+func (f *fake) btEnable() error { f.btEnables++; return f.err }
 func (f *fake) forget(k dbus.ObjectPath) error {
 	f.forgets = append(f.forgets, string(k))
 	return f.err

@@ -10,6 +10,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"mos/internal/polkit"
+	"mos/internal/radio"
 )
 
 // Wi-Fi ведёт iwd; утилита читает и меняет его состояние только по D-Bus.
@@ -275,7 +276,7 @@ func watch() (*watcher, error) {
 		conn.Close()
 		return nil, err
 	}
-	if w.polkit, err = polkit.New(conn, "/org/mos/wifi/polkit", showAction, vpnAddAction, vpnDeleteAction); err != nil {
+	if w.polkit, err = polkit.New(conn, "/org/mos/wifi/polkit", showAction, vpnAddAction, vpnDeleteAction, pkexecAction); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -300,7 +301,7 @@ func watch() (*watcher, error) {
 			w.poke()
 		}
 	}()
-	go watchRfkill(w.poke)
+	go radio.Watch(w.poke)
 	go w.loop()
 	w.poke()
 	return w, nil

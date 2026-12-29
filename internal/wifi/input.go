@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"mos/internal/bluez"
 	"mos/internal/theme"
 )
 
@@ -126,5 +127,9 @@ func (m *model) paste(s string) {
 		a.paste(s)
 	case m.tab == tabVPN && m.vpn.add != nil && !m.vpn.add.saving && !m.vpn.add.opening:
 		m.vpn.add.paste(s)
+	case m.tab == tabBT && m.bt.query != nil && m.bt.query.Kind == bluez.AskEnter:
+		if text, err := pasteText(s, m.bt.text, btCheck(*m.bt.query)); err == nil {
+			m.bt.text = text
+		}
 	}
 }

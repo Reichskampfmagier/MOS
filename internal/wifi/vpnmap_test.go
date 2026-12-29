@@ -151,7 +151,7 @@ func TestRenderWithMap(t *testing.T) {
 	m := vpnTab(t, vpnFake(), "nl")
 	m.width = blockW + mapGap + 40
 	in := m.input()
-	out := render(screen{st: theme.New(), now: time.UnixMilli(0), s: m.status(), width: m.width,
+	out := render(screen{tabs: tabNames[:tabBT], st: theme.New(), now: time.UnixMilli(0), s: m.status(), width: m.width,
 		list: in, hints: m.hints(), vpn: m.vpn, mc: mapCell{id: mapID, cols: 40}})
 	lines := strings.Split(strings.TrimSuffix(out, theme.GapIn(0, 0)), "\n")
 	full := blockW + mapGap + 40

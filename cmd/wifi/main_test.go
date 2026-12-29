@@ -31,7 +31,7 @@ func TestSignalFinishes(t *testing.T) {
 				syscall.Kill(syscall.Getpid(), sig) // ещё один — пока доводим до конца
 				time.Sleep(50 * time.Millisecond)
 				finished.Store(true)
-			}, tea.WithInput(strings.NewReader("")), tea.WithOutput(io.Discard))
+			}, nil, tea.WithInput(strings.NewReader("")), tea.WithOutput(io.Discard))
 		}()
 		<-w.ready
 		syscall.Kill(syscall.Getpid(), sig)
