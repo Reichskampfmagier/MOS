@@ -122,6 +122,17 @@ func TestAutoHome(t *testing.T) {
 	}
 }
 
+// На диске с noatime нужный кэш не отличить от забытого: ничего не удаляется.
+func TestCachesWithoutReads(t *testing.T) {
+	s := fake(t, nil)
+	s.Reads = func(string) bool { return false }
+	put(t, s.Cache+"/old/a", 40, 31)
+	must(t, os.Chtimes(s.Cache+"/old", noon.AddDate(0, 0, -31), noon.AddDate(0, 0, -31)))
+	if n, err := s.AutoHome(Auto{Caches: 30}); n != 0 || err == nil || !there(s.Cache+"/old/a") {
+		t.Errorf("freed %d, %v", n, err)
+	}
+}
+
 // journalctl судит по первой записи: файл, начатый давно, а законченный
 // недавно, должен остаться.
 func TestLogsKeepFresh(t *testing.T) {

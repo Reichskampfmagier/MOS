@@ -18,6 +18,8 @@ func fake(t *testing.T, progs map[string]func(args []string) (string, error)) Sy
 	home := filepath.Join(root, "home/me")
 	s := Sys{Root: root, Home: home, Cache: filepath.Join(home, ".cache"), Data: filepath.Join(home, ".local/share"),
 		Now: func() time.Time { return noon },
+		// Какой диск под /tmp у того, кто собирает, тестам не важно.
+		Reads: func(string) bool { return true },
 		Run: func(name string, args ...string) ([]byte, error) {
 			f, ok := progs[name]
 			if !ok {

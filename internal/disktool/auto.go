@@ -40,10 +40,15 @@ func (s Sys) AutoRoot(a Auto) (freed int64, err error) {
 	return freed, err
 }
 
+// recordsReads — диск под dir помнит, когда файлы читали.
+func recordsReads(dir string) bool {
+	var fs unix.Statfs_t
+	return unix.Statfs(dir, &fs) == nil && fs.Flags&unix.ST_NOATIME == 0
+}
+
 // cleanUnused убирает кэши, которые программы не трогали days дней.
 func (s Sys) cleanUnused(days int) (freed int64, err error) {
-	var fs unix.Statfs_t
-	if err := unix.Statfs(s.Cache, &fs); err != nil || fs.Flags&unix.ST_NOATIME != 0 {
+	if !s.Reads(s.Cache) {
 		// Система не помнит, когда файлы читали: нужный кэш не отличить.
 		return 0, errors.New("unused caches: this disk does not record when files are read")
 	}

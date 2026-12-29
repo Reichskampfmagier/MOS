@@ -29,6 +29,7 @@ type Sys struct {
 	Do    func(name string, args ...string) error           // изменить: ждём, сколько нужно
 	Busy  func() bool                                       // pacman работает
 	Now   func() time.Time
+	Reads func(dir string) bool // диск под dir помнит, когда файлы читали (не noatime)
 }
 
 // runLimit — дольше ответа чужой программы не ждём: зависла. Меняющие
@@ -44,7 +45,7 @@ func System() Sys {
 		c.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=", "PATH=/usr/bin")
 		return c
 	}
-	s := Sys{Root: "/", Now: time.Now, Busy: power.PacmanBusy}
+	s := Sys{Root: "/", Now: time.Now, Busy: power.PacmanBusy, Reads: recordsReads}
 	s.Run = func(name string, args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), runLimit)
 		defer cancel()

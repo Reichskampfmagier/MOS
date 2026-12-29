@@ -94,10 +94,10 @@ func (lv *live) run(cmd tea.Cmd) {
 }
 
 // pump — отдавать модели сообщения Neovim, пока не выполнится ok (не
-// дольше 3 секунд).
+// дольше 10 секунд: части тестов идут разом, и компьютер занят).
 func (lv *live) pump(what string, ok func(m model) bool) {
 	lv.t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for !ok(lv.m) {
 		select {
 		case msg := <-lv.msgs:
