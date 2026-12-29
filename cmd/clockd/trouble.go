@@ -1,6 +1,11 @@
 package main
 
-import "sync"
+import (
+	"sync"
+	"time"
+
+	"mos/internal/notify"
+)
 
 // trouble — что у службы не так: окно часов показывает это строкой, иначе
 // о беде знал бы только журнал.
@@ -11,16 +16,26 @@ type trouble struct {
 	wake    string // спящий компьютер не разбудить
 
 	changed func() // сказать окнам, что стало иначе
+	// tell — сказать человеку: окно часов обычно закрыто. still — неполадка ещё есть.
+	tell func(text string, still func() bool)
 }
 
-// set меняет одну из строк; окнам — только если она и правда сменилась.
+// set меняет одну из строк; окнам — только если она и правда сменилась,
+// человеку — один раз, пока неполадка не прошла.
 func (t *trouble) set(field *string, text string) {
 	t.mu.Lock()
-	same := *field == text
+	same, news := *field == text, *field == "" && text != ""
 	*field = text
 	t.mu.Unlock()
 	if !same {
 		t.changed()
+	}
+	if news {
+		t.tell(text, func() bool {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			return *field != ""
+		})
 	}
 }
 
@@ -34,4 +49,21 @@ func (t *trouble) String() string {
 		}
 	}
 	return ""
+}
+
+// tellWait — сколько ждать, пока уведомления станет кому показать: служба
+// запускается раньше графического слоя. Переменные — для тестов.
+var tellWait, tellStep = 2 * time.Minute, time.Second
+
+// tellTrouble — неполадка ошибкой на экран, не задерживая службу. Прошла, пока
+// ждали, — говорить уже не о чем.
+func tellTrouble(text string, still func() bool) {
+	go func() {
+		for end := time.Now().Add(tellWait); !notify.Shown() && time.Now().Before(end); {
+			time.Sleep(tellStep)
+		}
+		if still() {
+			notify.Error("clock", text)
+		}
+	}()
 }

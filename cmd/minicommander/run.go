@@ -7,6 +7,9 @@ import (
 	"sync"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
+	"mos/internal/notify"
 	"mos/internal/theme"
 )
 
@@ -92,8 +95,10 @@ type applyMsg func(*model)
 
 // opDoneMsg — итог операции.
 type opDoneMsg struct {
-	op    *operation
-	apply func(*model)
+	op       *operation
+	apply    func(*model)
+	files    int  // сколько файлов скопировано
+	canceled bool // отменили
 }
 
 const (
@@ -126,20 +131,22 @@ func (m *model) runOp(what string, fn func(*job) func(*model)) {
 	bg.mu.Unlock()
 	bg.wg.Add(1)
 	go func() {
-		apply := fn(&job{ctx: ctx, op: op})
+		j := &job{ctx: ctx, op: op}
+		apply := fn(j)
+		canceled := ctx.Err() != nil
 		cancel()
 		bg.mu.Lock()
 		bg.op = nil
 		bg.mu.Unlock()
 		bg.wg.Done()
-		send(opDoneMsg{op: op, apply: apply})
+		send(opDoneMsg{op: op, apply: apply, files: j.files, canceled: canceled})
 	}()
 }
 
 // opDone — операция кончилась: итог в модель. Просили выйти, когда она
 // кончится, — выход, но только если сказать больше нечего: ошибка, вопрос и
-// совпадения имён важнее.
-func (m *model) opDone(msg opDoneMsg) {
+// совпадения имён важнее. Ответ — что не вышло у этой операции.
+func (m *model) opDone(msg opDoneMsg) (failure string) {
 	m.op = nil
 	leave := m.leave
 	m.leave = stay
@@ -147,11 +154,14 @@ func (m *model) opDone(msg opDoneMsg) {
 		m.dropQuestion() // спрашивали об операции, а её больше нет
 		m.deaf = time.Now().Add(enterGuard)
 	}
-	if leave != stay {
-		m.err = ""
-	}
+	was := m.err
+	m.err = ""
 	if msg.apply != nil {
 		msg.apply(m)
+	}
+	failure = m.err
+	if failure == "" && leave == stay {
+		m.err = was
 	}
 	if m.clipDirty {
 		m.clipDirty = false
@@ -160,6 +170,38 @@ func (m *model) opDone(msg opDoneMsg) {
 	if leave != stay && m.err == "" && m.confirm == "" && len(m.pend.collide) == 0 {
 		m.leaveNow(leave)
 	}
+	return failure
+}
+
+// opPast — как назвать кончившуюся операцию.
+var opPast = map[string]string{
+	"copy": "copied", "move": "moved", "paste": "pasted", "trash": "moved to trash",
+	"delete": "deleted", "restore": "restored", "undo": "undone",
+}
+
+// tellOp — сказать о конце операции уведомлением, если окно не в фокусе: об
+// ошибке всегда, об удаче — если операция была долгой. Ждёт решения о
+// совпадениях имён — она ещё не кончилась.
+func (m model) tellOp(msg opDoneMsg, failure string) tea.Cmd {
+	msg.op.mu.Lock()
+	what := opPast[msg.op.what]
+	msg.op.mu.Unlock()
+	switch {
+	case !m.blurred:
+		return nil
+	case failure != "":
+		return func() tea.Msg { notify.Error("minicommander", failure); return nil }
+	case msg.canceled || len(m.pend.collide) > 0 || time.Since(msg.op.start) < notify.Long:
+		return nil
+	}
+	switch msg.files {
+	case 0:
+	case 1:
+		what += " · 1 file"
+	default:
+		what += fmt.Sprintf(" · %d files", msg.files)
+	}
+	return func() tea.Msg { notify.Info("minicommander", what, ""); return nil }
 }
 
 // leaving — как выйти из программы.

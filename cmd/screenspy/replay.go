@@ -171,13 +171,9 @@ func killUnit(conn *dbus.Conn, unit string, sig syscall.Signal) error {
 		Call("org.freedesktop.systemd1.Manager.KillUnit", 0, unit, "main", int32(sig)).Err
 }
 
-// saved — файл сохранён: уведомление. Повтор — из скрипта после сохранения
-// (gsrType «replay»), запись — из runRecord («regular»).
-func saved(path, gsrType string) error {
-	what := "recording"
-	if gsrType == "replay" {
-		what = "replay"
-	}
-	notify.Info("screenspy", what+" saved", screenspy.Short(path))
+// saved — повтор сохранён: уведомление. Зовёт скрипт после сохранения; о
+// записи скажет recorded.
+func saved(path string) error {
+	notify.Info("screenspy", "replay saved", screenspy.Short(path))
 	return nil
 }

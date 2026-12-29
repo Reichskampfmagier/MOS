@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ func runRecord(output string) error {
 	case !written:
 		return errors.New("nothing was recorded")
 	}
-	return saved(file, "regular")
+	return keepRecorded(output, file)
 }
 
 // minFree — сколько места на диске запись всегда оставляет. Переменная — для
@@ -117,18 +118,10 @@ func recordToggle(all bool) error {
 		return err
 	}
 	if running := recording(st); len(running) > 0 {
-		told := make(chan struct{}) // уведомление может ждать секунды, остановка — нет
-		go func() {
-			defer close(told)
-			notify.Info("screenspy", "stopping…", joinOutputs(running))
-		}()
-		err := recordStopAll(running)
-		<-told
-		return err
+		return recordStopAll(running)
 	}
-	if saving := stopping(st); len(saving) > 0 {
-		notify.Info("screenspy", "still saving…", joinOutputs(saving))
-		return nil
+	if len(stopping(st)) > 0 {
+		return nil // «recording saved» появится, когда допишется
 	}
 	outs, err := screenspy.Outputs()
 	if err != nil {
@@ -198,17 +191,21 @@ func recordUnits(outs []string) ([]string, error) {
 
 // recordStartAll — запустить записи по порядку (первый — со звуком).
 // systemctl отвечает, когда рекордеры проработали readyAfter или упали,
-// поэтому «recording started» — только о тех, что и правда пишут. О сбое
-// скажет сама служба (OnFailure=, failed).
+// и тогда о сбое скажет сама служба (OnFailure=, failed). Об идущей записи
+// говорит знак на экране; знак выключен — announce, до начала съёмки.
 func recordStartAll(outs []string) error {
 	units, err := recordUnits(outs)
 	if err != nil {
 		return err
 	}
+	ok, end := announce()
+	if !ok {
+		return nil // эту запись уже начинают: второе нажатие подряд
+	}
+	defer end()
 	_ = systemctl(append([]string{"reset-failed"}, units...)...) // прошлый сбой уже не новость
 	startErr := systemctl(append([]string{"start"}, units...)...)
 	if startErr == nil {
-		notify.Info("screenspy", "recording started", joinOutputs(outs))
 		return nil
 	}
 	st, err := readState()
@@ -222,9 +219,6 @@ func recordStartAll(outs []string) error {
 			failed, why = append(failed, o), u.Status
 		}
 	}
-	if on := recording(st); len(on) > 0 {
-		notify.Info("screenspy", "recording started", joinOutputs(on))
-	}
 	switch {
 	case len(failed) > 0:
 		return shownError{errors.New(strings.TrimSuffix("recording failed on "+joinOutputs(failed)+": "+why, ": "))}
@@ -235,7 +229,7 @@ func recordStartAll(outs []string) error {
 }
 
 // recordStopAll — остановить записи. Остановка ждёт, пока файл дописан;
-// «recording saved» покажет сама служба (runRecord).
+// «recording saved» покажет служба после неё (OnSuccess=, recorded).
 func recordStopAll(outs []string) error {
 	units, err := recordUnits(outs)
 	if err != nil {
@@ -249,6 +243,11 @@ func joinOutputs(outs []string) string { return strings.Join(outs, " · ") }
 // failed — служба записи или повтора упала (OnFailure= у неё): уведомление с
 // причиной. Окна может не быть, а человек уверен, что запись идёт.
 func failed(unit string) error {
+	// Остальные мониторы могли закончить раньше: о них сказать в любом случае.
+	return errors.Join(tellFailure(unit), recorded())
+}
+
+func tellFailure(unit string) error {
 	conn, err := userbus.Connect()
 	if err != nil {
 		return err
@@ -259,5 +258,77 @@ func failed(unit string) error {
 		return err
 	}
 	notify.Error("screenspy", text)
+	return nil
+}
+
+// flashFor — сколько «recording…» видно перед съёмкой без знака.
+const flashFor = time.Second
+
+// announce — знак выключен: сказать о записи до её начала, чтобы сообщение
+// не попало в видео. ok — можно начинать; false — это уже делает другой
+// запуск. end — запись началась или не вышла.
+func announce() (ok bool, end func()) {
+	s, err := screenspy.Load()
+	if err != nil || !s.Record.NoSign {
+		return true, func() {}
+	}
+	lock, err := os.OpenFile(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "mos-record.lock"), os.O_CREATE|os.O_RDWR|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		lock = nil // без замка: предупредить важнее
+	} else if errors.Is(unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK) {
+		lock.Close()
+		return false, nil
+	}
+	notify.Flash("screenspy", "recording…", flashFor)
+	return true, func() { lock.Close() }
+}
+
+// recordedDir — готовые записи, о которых ещё не сказали: файл с именем
+// монитора, в нём — путь записи.
+func recordedDir() string { return filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "mos-recorded") }
+
+// keepRecorded — запись монитора output дописана в file. Говорить рано: пока
+// служба не кончилась, действует тишина.
+func keepRecorded(output, file string) error {
+	if err := os.MkdirAll(recordedDir(), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(recordedDir(), output), []byte(file), 0o600)
+}
+
+// hushEnds — за сколько после конца записи herald снимает тишину.
+// Переменная — для тестов.
+var hushEnds = 500 * time.Millisecond
+
+// recorded — запись монитора закончилась (OnSuccess= у службы). Говорит
+// последняя из записей и обо всех сразу.
+func recorded() error {
+	st, err := readState()
+	if err != nil {
+		return err
+	}
+	if len(recording(st)) > 0 || len(stopping(st)) > 0 {
+		return nil
+	}
+	// Закончиться одновременно могли две: папка достаётся одной.
+	mine := fmt.Sprintf("%s.%d", recordedDir(), os.Getpid())
+	if err := os.Rename(recordedDir(), mine); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer os.RemoveAll(mine)
+	done, err := os.ReadDir(mine)
+	if err != nil {
+		return err
+	}
+	var files []string
+	for _, f := range done {
+		if b, err := os.ReadFile(filepath.Join(mine, f.Name())); err == nil {
+			files = append(files, screenspy.Short(string(b)))
+		}
+	}
+	time.Sleep(hushEnds)
+	notify.Info("screenspy", "recording saved", strings.Join(files, " · "))
 	return nil
 }

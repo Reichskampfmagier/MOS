@@ -17,6 +17,7 @@
 //	screenspy run replay|record <монитор> — сам повтор или запись: запускают службы
 //	                                     mos-replay@ и mos-record@
 //	screenspy saved <файл> <тип>       — после сохранения повтора: вызывает gpu-screen-recorder (-sc)
+//	screenspy recorded                 — запись закончилась: уведомление (mos-screenspy-recorded@)
 //	screenspy failed <служба>          — запись или повтор упали: уведомление (mos-screenspy-failed@)
 //
 // Что включено, живёт в systemd (службы mos-replay@ и mos-record@), параметры —
@@ -43,6 +44,7 @@ const usage = `usage:
   screenspy clean
   screenspy run replay|record <monitor>
   screenspy saved <file> <type>
+  screenspy recorded
   screenspy failed <service>`
 
 func main() {
@@ -107,7 +109,9 @@ func run(args []string) error {
 	case len(args) == 3 && args[0] == "run" && args[1] == "record":
 		return runRecord(args[2])
 	case len(args) == 3 && args[0] == "saved":
-		return saved(args[1], args[2])
+		return saved(args[1])
+	case len(args) == 1 && args[0] == "recorded":
+		return recorded()
 	case len(args) == 2 && args[0] == "failed":
 		return failed(args[1])
 	}

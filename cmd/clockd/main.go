@@ -259,7 +259,7 @@ func run() error {
 	}
 	defer snd.Stop()
 	emit := func() { conn.Emit(clock.ObjectPath, clock.Interface+"."+clock.Changed) }
-	bad := &trouble{changed: emit}
+	bad := &trouble{changed: emit, tell: tellTrouble}
 	alert := &alerter{signal: func() (int, uint64) { return store.Signal() }, snd: snd, show: func() { showWindow(conn) }}
 	wake := newSleeper(conn, func() time.Time { return store.NextWake() }, func(err error) {
 		text := ""

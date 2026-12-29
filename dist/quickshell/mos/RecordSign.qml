@@ -23,10 +23,31 @@ Scope {
 	readonly property string dir: Quickshell.env("XDG_RUNTIME_DIR") + "/mos-record"
 	property var recorded: [] // имена мониторов, на которых идёт запись
 	property bool lit: true   // фаза мигания
+	property bool on: true    // показывать знак: screenspy, вкладка recording, строка sign
 
 	// Мониторы, которые не пишутся: знаку лучше быть там.
 	readonly property var free: Quickshell.screens.filter(s => !recorded.includes(s.name))
 	readonly property bool apart: free.length > 0
+
+	FileView {
+		id: conf
+		path: Quickshell.env("HOME") + "/.config/mos/screenspy.json"
+		watchChanges: true
+		printErrors: false
+		blockLoading: true
+		onFileChanged: reload()
+		onLoaded: {
+			try {
+				sign.on = !(JSON.parse(text()).recording || {}).no_sign
+			} catch (e) {
+				console.warn("screenspy.json:", e)
+			}
+		}
+		onLoadFailed: error => {
+			if (error === FileViewError.FileNotFound)
+				sign.on = true
+		}
+	}
 
 	// До первой записи папки ещё нет, а следить можно только за той, что есть.
 	Process {
@@ -58,12 +79,12 @@ Scope {
 	Timer {
 		interval: Theme.progressHalf
 		repeat: true
-		running: sign.recorded.length > 0
+		running: sign.on && sign.recorded.length > 0
 		onTriggered: sign.lit = !sign.lit
 	}
 
 	Variants {
-		model: sign.recorded.length === 0 ? [] : sign.apart ? sign.free : Quickshell.screens
+		model: !sign.on || sign.recorded.length === 0 ? [] : sign.apart ? sign.free : Quickshell.screens
 
 		PanelWindow {
 			id: win

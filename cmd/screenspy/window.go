@@ -322,6 +322,8 @@ func (m model) act() (tea.Model, tea.Cmd) {
 	switch r.kind {
 	case rRecAudio:
 		return m.save(func(c *screenspy.Settings) error { c.Record.Audio = !c.Record.Audio; return nil }, nil)
+	case rSign:
+		return m.save(func(c *screenspy.Settings) error { c.Record.NoSign = !c.Record.NoSign; return nil }, nil)
 	case rMonitor:
 		return m.switchReplay(r.output, !m.snap.state.Replay[r.output].Enabled)
 	case rSound:

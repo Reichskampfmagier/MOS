@@ -1,0 +1,8 @@
+# Запись screenspy закончилась: уведомление, где файл. %i — имя закончившейся службы целиком
+# (mos-record@HDMI-A-1.service), запускает её OnSuccess= этой службы. Идёт другая запись — скажет она.
+[Unit]
+Description=MOS screenspy: report the end of %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/screenspy recorded

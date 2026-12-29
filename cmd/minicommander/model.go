@@ -78,6 +78,7 @@ type model struct {
 	releases     bool // терминал сообщает об отпускании клавиш
 	help         bool // h зажата — сетка подсказок вместо содержимого
 	quit         bool
+	blurred      bool      // окно терминала не в фокусе
 	noAccess     bool      // папка не читается — «no access» вместо списка
 	gone         bool      // папки больше нет (удалили или переименовали) — «folder gone»
 	err          string    // ошибка последнего действия; снимается следующей клавишей или кликом
@@ -579,9 +580,18 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.checkBuf()
 
 	case opDoneMsg:
-		if m.opDone(msg); m.quit {
-			return m, m.quitCmd()
+		failure := m.opDone(msg)
+		tell := m.tellOp(msg, failure)
+		if m.quit {
+			return m, tea.Sequence(tell, m.quitCmd())
 		}
+		return m, tell
+
+	case tea.BlurMsg:
+		m.blurred = true
+
+	case tea.FocusMsg:
+		m.blurred = false
 
 	case tea.MouseMsg:
 		return m.mouse(msg)

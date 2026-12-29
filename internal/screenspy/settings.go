@@ -62,6 +62,7 @@ const (
 type Record struct {
 	Output  string `json:"output,omitempty"` // для записи из окна: пусто — с фокусом, AllOutputs — все
 	Audio   bool   `json:"audio"`
+	NoSign  bool   `json:"no_sign,omitempty"` // не показывать знак «◌ rec» (RecordSign.qml)
 	FPS     int    `json:"fps"`
 	Bitrate int    `json:"bitrate"` // кбит/с
 	Folder  string `json:"folder,omitempty"`

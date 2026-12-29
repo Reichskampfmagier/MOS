@@ -470,6 +470,8 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 		}
 	case rRecAudio:
 		line += toggle(st, bg, c.Record.Audio, false) + dim.Render("   on the first monitor by number")
+	case rSign:
+		line += toggle(st, bg, !c.Record.NoSign, false) + dim.Render("   "+theme.GlyphProgress+" rec on the screen")
 	case rSound:
 		tail := "   on the first monitor by number"
 		if selected && len(m.snap.running()) > 0 {

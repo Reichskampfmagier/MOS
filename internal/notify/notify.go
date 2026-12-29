@@ -18,6 +18,10 @@ import (
 // wait — сколько ждать чужую программу.
 const wait = 5 * time.Second
 
+// Long — операция шла дольше: человек мог отойти от окна, и о конце ему
+// говорят, если окно не в фокусе.
+const Long = 10 * time.Second
+
 // Run запускает чужую программу. Переменная — чтобы тесты не показывали
 // настоящих уведомлений.
 var Run = func(name string, args ...string) error {
@@ -29,8 +33,18 @@ var Run = func(name string, args ...string) error {
 }
 
 // Info — обычное уведомление от утилиты app; показать некому — не страшно.
-func Info(app, title, text string) {
-	args := []string{"-a", app, "--", theme.Safe(title)}
+func Info(app, title, text string) { info(app, "", title, text) }
+
+// Open — уведомление, из которого herald (F) открывает утилиту: entry — имя её
+// .desktop-файла, вида mos-….
+func Open(app, entry, title string) { info(app, entry, title, "") }
+
+func info(app, entry, title, text string) {
+	args := []string{"-a", app}
+	if entry != "" {
+		args = append(args, "-h", "string:desktop-entry:"+entry)
+	}
+	args = append(args, "--", theme.Safe(title))
 	if text != "" {
 		args = append(args, theme.Safe(text))
 	}

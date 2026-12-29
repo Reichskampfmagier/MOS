@@ -65,9 +65,9 @@ func units(t *testing.T, act func(verb string, st map[string]screenspy.Unit) err
 	return &calls
 }
 
-// «recording started» — только о записях, которые идут; о сбое второго
-// уведомления нет: его покажет служба.
+// О сбое второго монитора говорит служба, а не команда.
 func TestStartReportsTruth(t *testing.T) {
+	tools(t, nil)
 	got := notes(t)
 	units(t, func(verb string, st map[string]screenspy.Unit) error {
 		if verb != "start" {
@@ -82,14 +82,13 @@ func TestStartReportsTruth(t *testing.T) {
 	if !errors.As(err, &shown) || err.Error() != "recording failed on DP-2: no space left" {
 		t.Errorf("err = %v", err)
 	}
-	if !slices.Equal(*got, []string{"recording started|DP-1"}) {
+	if len(*got) != 0 {
 		t.Errorf("notes = %q", *got)
 	}
 }
 
 // Запись дописывается — второе нажатие новую не начинает.
 func TestToggleWhileSaving(t *testing.T) {
-	got := notes(t)
 	calls := units(t, func(_ string, st map[string]screenspy.Unit) error {
 		st["DP-1"] = screenspy.Unit{Active: "deactivating"}
 		return nil
@@ -97,8 +96,62 @@ func TestToggleWhileSaving(t *testing.T) {
 	if err := recordToggle(false); err != nil || len(*calls) != 0 {
 		t.Errorf("err %v calls %v", err, *calls)
 	}
-	if !slices.Equal(*got, []string{"still saving…|DP-1"}) {
-		t.Errorf("notes = %q", *got)
+}
+
+// Знак выключен — «recording…» до начала съёмки, и пока оно видно, второе
+// нажатие ничего не начинает. Знак есть — сообщения нет.
+func TestAnnounce(t *testing.T) {
+	tools(t, nil)
+	calls := units(t, func(string, map[string]screenspy.Unit) error { return nil })
+	flash := notify.Flash
+	t.Cleanup(func() { notify.Flash = flash })
+	flashes := 0
+	notify.Flash = func(app, title string, _ time.Duration) {
+		flashes++
+		if app+title != "screenspyrecording…" || len(*calls) != 0 {
+			t.Errorf("%s %s after %v", app, title, *calls)
+		}
+		if err := recordStartAll([]string{"DP-1"}); err != nil || len(*calls) != 0 || flashes != 1 {
+			t.Errorf("second press: %v %v", err, *calls)
+		}
+	}
+	if _, err := screenspy.Update(func(s *screenspy.Settings) error { s.Record.NoSign = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordStartAll([]string{"DP-1"}); err != nil || flashes != 1 || !slices.Equal(*calls, []string{"reset-failed", "start"}) {
+		t.Fatalf("%v, %d, %v", err, flashes, *calls)
+	}
+	_, _ = screenspy.Update(func(s *screenspy.Settings) error { s.Record.NoSign = false; return nil })
+	if err := recordStartAll([]string{"DP-1"}); err != nil || flashes != 1 {
+		t.Fatalf("%v, %d", err, flashes)
+	}
+}
+
+// «recording saved» — один раз, после последнего монитора и о всех файлах.
+func TestRecorded(t *testing.T) {
+	tools(t, nil)
+	got := notes(t)
+	hushEnds = 0
+	var st map[string]screenspy.Unit
+	units(t, func(_ string, s map[string]screenspy.Unit) error { st = s; return nil })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(keepRecorded("DP-1", "/v/1.mp4"))
+	st["DP-2"] = screenspy.Unit{Active: "deactivating"}
+	must(recorded())
+	if len(*got) != 0 {
+		t.Fatalf("too early: %q", *got)
+	}
+	delete(st, "DP-2")
+	must(keepRecorded("DP-2", "/v/2.mp4"))
+	must(recorded())
+	must(recorded())
+	if !slices.Equal(*got, []string{"recording saved|/v/1.mp4 · /v/2.mp4"}) {
+		t.Fatalf("%q", *got)
 	}
 }
 
@@ -153,8 +206,13 @@ func TestRunRecord(t *testing.T) {
 	if err := runRecord("DP-1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(*got) != 1 || !strings.HasPrefix((*got)[0], "recording saved|~/") {
-		t.Errorf("notes = %q", *got)
+	if len(*got) != 0 { // служба ещё идёт, а с ней и тишина
+		t.Errorf("too early: %q", *got)
+	}
+	units(t, func(string, map[string]screenspy.Unit) error { return nil })
+	hushEnds = 0
+	if err := recorded(); err != nil || len(*got) != 1 || !strings.HasPrefix((*got)[0], "recording saved|~/") {
+		t.Errorf("%v, notes = %q", err, *got)
 	}
 	// Запасной запуск на процессоре передаёт «-encoder cpu» последним.
 	tools(t, map[string]string{screenspy.Recorder: `echo "update fps: 60" >&2; echo "gsr error: no encoder" >&2; exit 1`})

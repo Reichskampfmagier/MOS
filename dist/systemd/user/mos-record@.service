@@ -8,10 +8,12 @@
 Description=MOS screen recording on %i
 # Упала — уведомление с причиной: иначе человек уверен, что запись идёт.
 OnFailure=mos-screenspy-failed@%n.service
+# Дописана — уведомление «recording saved», когда служба уже кончилась: раньше действует тишина.
+OnSuccess=mos-screenspy-recorded@%n.service
 
 [Service]
 # notify: служба сообщает «готово», когда рекордер проработал полторы секунды; упал раньше — systemctl start отвечает
-# ошибкой. Поэтому «recording started» — только о записи, которая идёт.
+# ошибкой, и окно узнаёт о сбое сразу.
 Type=notify
 ExecStart=/usr/bin/screenspy run record %i
 # Папка с именем монитора есть, пока служба работает: по ней графический слой узнаёт об идущей записи и рисует знак

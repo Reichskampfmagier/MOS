@@ -115,6 +115,7 @@ func (m model) View() tea.View {
 	v := tea.NewView(frame)
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
 	v.MouseMode = tea.MouseModeCellMotion   // колесо и клики
+	v.ReportFocus = true                    // о конце операции — уведомлением, если окно не в фокусе
 	return v
 }
 

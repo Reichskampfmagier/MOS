@@ -33,6 +33,7 @@ const (
 	rRecord                   // действие: начать или остановить запись (с вопросом)
 	rRecOutput                // монитор записи: focused или имя
 	rRecAudio                 // звук записи
+	rSign                     // знак записи на экране
 	rFPS                      // кадры в секунду
 	rBitrate                  // битрейт
 	rMonitor                  // повтор монитора: off / on
@@ -66,6 +67,8 @@ func (r row) name() string {
 		return "monitor"
 	case rRecAudio, rSound:
 		return "audio"
+	case rSign:
+		return "sign"
 	case rFPS:
 		return "fps"
 	case rBitrate:
@@ -90,7 +93,7 @@ var actionNames = map[screenspy.Action]string{
 // toggle — строка из одного переключателя: Enter переключает сразу (ничего
 // не теряется, поэтому без вопроса).
 func (r row) toggle() bool {
-	return r.kind == rRecAudio || r.kind == rMonitor || r.kind == rSound
+	return r.kind == rRecAudio || r.kind == rSign || r.kind == rMonitor || r.kind == rSound
 }
 
 // tabRows — строки вкладки t; у повтора — по строке на монитор.
@@ -109,7 +112,8 @@ func tabRows(t tab, s snapshot) []row {
 		rows := []row{
 			{kind: rRecord, tab: t},
 			{kind: rRecOutput, tab: t},
-			{kind: rRecAudio, tab: t, line: true},
+			{kind: rRecAudio, tab: t},
+			{kind: rSign, tab: t, line: true},
 			{kind: rFPS, tab: t},
 			{kind: rBitrate, tab: t},
 		}

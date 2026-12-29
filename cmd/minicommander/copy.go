@@ -31,6 +31,7 @@ import (
 // уже готово, на всю операцию сразу (сколько бы файлов в ней ни было).
 type job struct {
 	total, done int64
+	files       int                     // сколько файлов уже скопировано
 	report      func(done, total int64) // сообщить о ходе; nil — некому
 	plans       map[string]jobPlan      // посчитанное заранее (prepare)
 	ctx         context.Context         // отмена; nil — отменить нельзя
@@ -292,6 +293,7 @@ func (c *copier) file(src, dst string, info fs.FileInfo) error {
 	id, many := hardLinked(info)
 	if first, ok := c.links[id]; many && ok && os.Link(first, dst) == nil {
 		c.job.add(info.Size())
+		c.job.files++
 		return nil
 	}
 	in, err := os.OpenFile(src, os.O_RDONLY|unix.O_NONBLOCK, 0)
@@ -317,6 +319,7 @@ func (c *copier) file(src, dst string, info fs.FileInfo) error {
 		return err
 	}
 	copyMeta(src, dst, info)
+	c.job.files++
 	if many {
 		c.links[id] = dst
 	}

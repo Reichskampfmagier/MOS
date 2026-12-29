@@ -112,7 +112,7 @@ func TestSaveTrouble(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	told := 0
-	bad := &trouble{changed: func() { told++ }}
+	bad := &trouble{changed: func() { told++ }, tell: func(string, func() bool) {}}
 	bad.set(&bad.save, saveTrouble(err))
 	bad.set(&bad.save, saveTrouble(err))
 	if told != 1 || bad.String() == "" {
