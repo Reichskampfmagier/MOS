@@ -80,10 +80,12 @@ QtObject {
 		if (p === "") {
 			setPerm(app, "ask")
 			p = "ask"
-			push({ kind: "ask", id: nextId++, app: app, title: "", body: "", count: 1, urgent: false, own: false })
 		} else if (!Object.prototype.hasOwnProperty.call(perms, app)) {
 			setPerm(app, p) // своя утилита прислала впервые — теперь она есть в настройках
 		}
+		// Не ответили — вопрос всплывает при каждой попытке, но на экране он у программы один.
+		if (p === "ask")
+			push({ kind: "ask", id: "ask " + app, app: app, title: "", body: "", count: 1, urgent: false, own: false })
 		const n = {
 			kind: "note", id: nextId++, app: app, own: isOwn(app),
 			title: safe(raw.title, maxTitle), body: safe(raw.body, maxBody),
@@ -102,17 +104,19 @@ QtObject {
 			beep()
 	}
 
-	// Вопрос о разрешении и ошибка MOS не пропадают: спрятанные тишиной или
+	// Вопрос о разрешении и ошибка MOS не теряются: спрятанные тишиной или
 	// охраной, они ждут в parked и потом всплывают сами. Остальное — в счёт missed.
 	property var parked: []
 	function lasting(p) { return p.kind === "ask" || p.kind === "note" && p.own && p.urgent }
 	function mayShow(p) { return !guarded && (!hushed || p.kind === "note" && p.own && p.urgent) }
 
+	readonly property int life: showFor === 0 ? -1 : showFor * 1000 // сколько висеть на экране, у всех одинаково
+
 	// push — на экран, если можно; отвечает, можно ли при этом пискнуть.
 	function push(p) {
 		if (open)
 			return !hushed && !guarded
-		p = Object.assign({ left: p.urgent || showFor === 0 ? -1 : showFor * 1000 }, p)
+		p = Object.assign({ left: life }, p)
 		if (!mayShow(p)) {
 			if (lasting(p))
 				parked = [p].concat(parked.filter(x => x.id !== p.id))
@@ -133,11 +137,11 @@ QtObject {
 			hide() // окно выдало бы переписку
 		const gone = popups.filter(p => !mayShow(p))
 		const back = parked.filter(mayShow)
-		parked = gone.filter(lasting).map(p => Object.assign({}, p, { left: p.urgent ? -1 : showFor * 1000 || -1 })).concat(parked.filter(p => !mayShow(p)))
+		parked = gone.filter(lasting).map(p => Object.assign({}, p, { left: life })).concat(parked.filter(p => !mayShow(p)))
 		missed += gone.filter(p => !lasting(p)).reduce((sum, p) => sum + p.count, 0)
 		let next = back.concat(popups.filter(mayShow))
 		if (!hushed && !guarded && missed > 0 && !open) {
-			next = [{ kind: "missed", id: nextId++, app: "herald", title: "", body: "", count: missed, urgent: false, own: true, left: showFor * 1000 || -1 }].concat(next)
+			next = [{ kind: "missed", id: nextId++, app: "herald", title: "", body: "", count: missed, urgent: false, own: true, left: life }].concat(next)
 			missed = 0
 		}
 		const more = next.some(p => !popups.includes(p))

@@ -25,7 +25,8 @@ TestCase {
 		compare(h.popups[0].kind, "ask")
 		h.tick(6000)
 		compare(h.popups.length, 0, "вопрос с экрана уходит сам")
-		send("firefox", "c"); compare(h.popups.length, 0, "и больше не всплывает")
+		send("firefox", "c"); compare(h.popups.length, 1, "новая попытка — снова вопрос")
+		compare(h.popups[0].kind, "ask"); compare(h.popups[0].left, 6000)
 		allow("a", "silent"); send("a", "x"); h.show()
 		compare(h.row.kind, "ask", "а в окне стоит первым")
 		compare(h.notes.length, 2, "ждущее в списке не видно")
@@ -44,14 +45,17 @@ TestCase {
 		h.hide(); send("spam", "b")
 		compare(h.history.length, 0); compare(h.popups.length, 0)
 	}
-	function test_question_does_not_return() {
-		send("firefox", "a"); h.show(); h.hide(); send("firefox", "b")
-		compare(h.popups.length, 0)
+	function test_question_returns_until_answered() {
+		send("firefox", "a"); h.show(); h.hide(); compare(h.popups.length, 0)
+		send("firefox", "b"); compare(h.popups[0].kind, "ask")
+		allow("firefox"); compare(h.popups.length, 0)
+		send("firefox", "c"); compare(titles(h.popups), "c")
 	}
 	function test_own_allowed_sound_on_errors() {
 		send("mnt", "done"); compare(h.popups.length, 1); compare(beeps, 0)
 		send("mnt", "bad", { urgent: true }); compare(beeps, 1)
-		h.tick(6000); compare(titles(h.popups), "bad", "ошибка висит")
+		h.tick(5999); compare(titles(h.popups), "bad,done")
+		h.tick(1); compare(h.popups.length, 0, "ошибка уходит сама"); compare(titles(h.history), "bad,done")
 	}
 	function test_only_three_shown_and_overflow_waits() {
 		allow("a")
@@ -84,7 +88,7 @@ TestCase {
 		compare(titles(h.popups), "bad", "ошибка MOS видна и в тишине"); compare(beeps, 0)
 		h.quiet = false
 		compare(h.popups[0].kind, "missed"); compare(h.popups[0].count, 2)
-		h.tick(6000); compare(titles(h.popups), "bad")
+		h.tick(6000); compare(h.popups.length, 0)
 	}
 	function test_recording_is_quiet_and_overlaps() {
 		allow("a"); send("a", "0"); h.quiet = true; h.recording = true
