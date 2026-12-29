@@ -44,8 +44,10 @@ Scope {
 			replaces: replaces
 		})
 		if (id === 0) {
-			forget(replaces)
-			n.dismiss()
+			if (replaces !== 0)
+				drop(replaces)
+			else
+				n.dismiss()
 			return
 		}
 		const was = live.get(id)
@@ -67,8 +69,8 @@ Scope {
 		return 0
 	}
 
-	// watch — программа меняет своё уведомление на месте (заголовок, текст и
-	// срочность — отдельными сигналами одного вызова) или закрывает его.
+	// watch — программа меняет своё уведомление на месте (заголовок, текст,
+	// срочность и действия — отдельными сигналами одного вызова) или закрывает его.
 	function watch(n) {
 		let waiting = false
 		const changed = () => {
@@ -85,6 +87,7 @@ Scope {
 		n.summaryChanged.connect(changed)
 		n.bodyChanged.connect(changed)
 		n.urgencyChanged.connect(changed)
+		n.actionsChanged.connect(changed)
 		n.closed.connect(reason => {
 			const id = server.idOf(n)
 			if (id === 0)
@@ -108,7 +111,7 @@ Scope {
 
 	Connections {
 		target: server.model
-		// Удалили, запретили или прошли сутки — программе больше нечего ждать.
+		// Строки больше нет (удалили, прошли сутки) — программе больше нечего ждать.
 		function onHistoryChanged() { Qt.callLater(server.sweep) }
 		function onAct(note) { server.act(note) }
 		function onBeep() { sound.running = true }
@@ -147,7 +150,8 @@ Scope {
 	// --- Настройки на диске. ---
 
 	readonly property string dir: Quickshell.env("HOME") + "/.config/mos"
-	property bool ready: false
+	property bool ready: false // прочитано: можно и записывать
+	property bool unreadable: false
 	property string stored: ""
 
 	FileView {
@@ -156,7 +160,16 @@ Scope {
 		printErrors: false
 		blockLoading: true
 		atomicWrites: true
+		onLoadFailed: error => server.unreadable = error !== FileViewError.FileNotFound
 		onSaveFailed: error => console.warn("herald.json:", FileViewError.toString(error))
+	}
+
+	// Испорченный файл откладывается рядом: первая же запись его бы стёрла.
+	FileView {
+		id: broken
+		path: server.dir + "/herald.json.broken"
+		preload: false
+		printErrors: false
 	}
 
 	Process {
@@ -165,20 +178,26 @@ Scope {
 		onExited: file.setText(server.stored)
 	}
 
-	readonly property string text: model.settingsText()
-	onTextChanged: save()
+	readonly property string settings: model.settingsText()
+	onSettingsChanged: save()
 
 	function save() {
-		if (!ready || text === stored)
+		if (!ready || settings === stored)
 			return
-		stored = text
+		stored = settings
 		mkdir.running = true
 	}
 
 	Component.onCompleted: {
 		const old = file.text()
-		if (old !== "" && !model.loadSettings(old))
-			console.warn("herald.json is broken, using defaults")
+		if (unreadable) {
+			console.warn("herald.json cannot be read: settings will not be saved")
+			return
+		}
+		if (old !== "" && !model.loadSettings(old)) {
+			console.warn("herald.json is broken: kept as herald.json.broken, using defaults")
+			broken.setText(old)
+		}
 		stored = model.settingsText()
 		ready = true
 	}

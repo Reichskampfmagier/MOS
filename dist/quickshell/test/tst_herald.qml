@@ -202,9 +202,23 @@ TestCase {
 	function test_replace() {
 		allow("a"); const id = h.receive({ app: "a", title: "10%" }); send("a", "other"); now += 5000
 		compare(h.receive({ app: "a", title: "20%", replaces: id }), id)
-		compare(titles(h.history), "20%,other"); compare(titles(h.popups), "20%,other"); compare(beeps, 1)
+		compare(titles(h.history), "20%,other"); compare(titles(h.popups), "other,20%"); compare(beeps, 1)
 		h.show(); keys("x enter")
 		verify(h.receive({ app: "a", title: "30%", replaces: id }) !== id, "удалённое — уже новое")
+	}
+	function test_replace_does_not_hold_screen() {
+		allow("a"); const id = h.receive({ app: "a", title: "0" })
+		for (let i = 1; i <= 5; i++) { h.tick(1000); h.receive({ app: "a", title: "" + i, replaces: id }) }
+		compare(titles(h.popups), "5"); h.tick(1000); compare(h.popups.length, 0)
+		h.receive({ app: "a", title: "7", replaces: id }); compare(h.popups.length, 0, "ушедшее не возвращается")
+		h.receive({ app: "a", title: "failed", urgent: true, replaces: id }); compare(titles(h.popups), "failed")
+	}
+	function test_replace_counts_once_and_asks_once() {
+		allow("a"); h.quiet = true; const id = h.receive({ app: "a", title: "0" })
+		for (let i = 1; i <= 5; i++) h.receive({ app: "a", title: "" + i, replaces: id })
+		compare(h.missed, 1); h.quiet = false; h.tick(6000)
+		const q = h.receive({ app: "new", title: "0" }); h.tick(6000)
+		h.receive({ app: "new", title: "1", replaces: q }); compare(h.popups.length, 0)
 	}
 	function test_off_answers_zero() { allow("a", "off"); compare(h.receive({ app: "a", title: "x" }), 0) }
 	function test_withdraw() {

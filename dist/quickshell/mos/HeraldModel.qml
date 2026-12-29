@@ -90,7 +90,8 @@ QtObject {
 			setPerm(app, p) // своя утилита прислала впервые — теперь она есть в настройках
 		}
 		// Не ответили — вопрос всплывает при каждой попытке, но на экране он у программы один.
-		if (p === "ask")
+		const old = raw.replaces ? history.find(h => h.id === raw.replaces) : null
+		if (p === "ask" && !old)
 			push({ kind: "ask", id: "ask " + app, app: app, title: "", body: "", count: 1, urgent: false, own: false })
 		const n = {
 			kind: "note", id: nextId++, app: app, own: isOwn(app),
@@ -104,7 +105,6 @@ QtObject {
 			n.body = n.body.length > maxTitle ? n.body : ""
 		}
 		// Такое же, как прошлое от этой программы, — то же самое ещё раз.
-		const old = raw.replaces ? history.find(h => h.id === raw.replaces) : null
 		const same = history.find(h => h.app === app)
 		if (old)
 			n.id = old.id
@@ -114,8 +114,14 @@ QtObject {
 		}
 		// Одним изменением: иначе выбранная строка на миг пропала бы, а X и Enter достались соседней.
 		keepSelection(() => history = [n].concat(fresh().filter(h => h.id !== n.id)))
-		// Замена — то же уведомление с новым текстом (сколько скачано): без писка.
-		if (p !== "ask" && push(n) && !old && (p === "sound" || p === "errors" && n.urgent))
+		// Замена — то же уведомление с новым текстом (сколько скачано): на экране
+		// меняется на месте, срок прежний, ушедшее не возвращается, писка нет.
+		// Стало ошибкой — это уже новость.
+		if (old && (old.urgent || !n.urgent)) {
+			const renew = x => x.id === n.id ? Object.assign({}, n, { left: x.left }) : x
+			popups = popups.map(renew)
+			parked = parked.map(renew)
+		} else if (p !== "ask" && push(n) && (p === "sound" || p === "errors" && n.urgent))
 			beepOnce()
 		return n.id
 	}
