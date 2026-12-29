@@ -267,14 +267,14 @@ func TestCleanRow(t *testing.T) {
 	// screenshots: area, edit, full, folder, auto-clean.
 	row := []any{"down", "down", "down", "down"}
 	m := keys(newModel(f), append(row, "enter")...)
-	if out := frame(m); !strings.Contains(out, "o off") || !strings.Contains(out, "60 days") {
+	if out := frame(m); !strings.Contains(out, "14 days") || !strings.Contains(out, "60 days") {
 		t.Fatalf("no list:\n%s", out)
 	}
 	keys(m, "down", "enter")
 	if c := f.snap.conf.Shots.Clean; c.Off || c.Days != 60 {
 		t.Fatalf("clean = %+v", c)
 	}
-	keys(newModel(f), append(row, "f", "o")...)
+	keys(newModel(f), append(row, "f", "up", "up", "up", "enter")...)
 	if c := f.snap.conf.Shots.Clean; !c.Off || c.Days != 60 {
 		t.Fatalf("clean = %+v", c)
 	}

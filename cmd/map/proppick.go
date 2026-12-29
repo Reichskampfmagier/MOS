@@ -16,12 +16,12 @@ import (
 // будут с выбранным вариантом; сам холст при этом не меняется (drawSnap).
 // Enter оставляет вариант — одна правка в истории, Esc — всё как было.
 
-// propPick — открытый список.
+// propPick — открытый список; Now — вариант, который стоит сейчас, -1 — у
+// выделенных разные.
 type propPick struct {
 	theme.Choice
 	change []func(*object) // что делает вариант с объектом; у меню группы — нет
 	groups []string        // меню группы: куда её положить
-	was    int             // вариант, который стоит сейчас; -1 — у выделенных разные
 	moved  bool            // по списку двигались: вариант виден на карте
 }
 
@@ -31,10 +31,11 @@ func newPick[T comparable](values []T, cur T, same bool, label func(T) string, s
 	if !slices.Contains(values, cur) {
 		values = append([]T{cur}, values...)
 	}
-	p := &propPick{was: slices.Index(values, cur)}
-	p.Sel = p.was
+	p := &propPick{}
+	p.Marks, p.Now = true, slices.Index(values, cur)
+	p.Sel = p.Now
 	if !same {
-		p.was = -1
+		p.Now = -1
 	}
 	for _, v := range values {
 		p.Items = append(p.Items, theme.ChoiceItem{Label: label(v)})
@@ -147,7 +148,7 @@ func (m *model) pressPick(k string) (p propPick, picked int) {
 	if m.pr.choice = &p; done {
 		m.pr.choice = nil
 	}
-	if picked == p.was {
+	if picked == p.Now {
 		picked = -1
 	}
 	return p, picked
@@ -197,7 +198,7 @@ func (m model) pickRowsProp(st theme.Styles, room int) []string {
 		rows = rows[top : top+room]
 	}
 	for i := range rows {
-		rows[i] = strings.Repeat(" ", 7) + rows[i] // под именем пункта
+		rows[i] = strings.Repeat(" ", 6) + rows[i] // под именем пункта
 	}
 	return rows
 }

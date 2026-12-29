@@ -30,11 +30,7 @@ var autoRows = []autoRow{
 func (r autoRow) choice(home, root disktool.Auto) *theme.Choice {
 	c := &theme.Choice{Sel: max(slices.Index(r.values, r.get(home, root)), 0)}
 	for _, v := range r.values {
-		key := ""
-		if v == 0 {
-			key = "o"
-		}
-		c.Items = append(c.Items, theme.ChoiceItem{Key: key, Label: r.label(v)})
+		c.Items = append(c.Items, theme.ChoiceItem{Label: r.label(v)})
 	}
 	return c
 }

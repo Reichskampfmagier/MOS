@@ -419,14 +419,14 @@ func (m model) propsMenuItems() []menuItem {
 			out[i] = menuItem{sep: true}
 			continue
 		}
-		mi := menuItem{key: it.key, name: it.name, on: true}
+		mi := menuItem{key: it.key, name: it.name, plain: true}
 		text := func(f func(object) string, empty string) {
 			v, same := common(objs, f)
 			switch {
 			case !same:
 				mi.note = mixed
 			case v == "":
-				mi.note, mi.on = empty, false
+				mi.note = empty
 			default:
 				mi.note = v
 			}
@@ -471,18 +471,16 @@ func (m model) propsMenuItems() []menuItem {
 				return o.Style.Line
 			}, "")
 		case "fill":
-			text(func(o object) string {
-				if o.Style.Fill == 0 {
-					return "off"
-				}
-				return fmt.Sprintf("%d%%", o.Style.Fill)
-			}, "")
-			mi.on = mi.note != "off"
+			text(func(o object) string { return fillName(o.Style.Fill) }, "")
 		case "hatch":
 			on, same := common(objs, func(o object) bool { return o.Style.Hatch })
-			mi.on = on && same
-			if !same {
+			switch {
+			case !same:
 				mi.note = mixed
+			case on:
+				mi.note = "on"
+			default:
+				mi.note = "off"
 			}
 		}
 		if i == m.menuSel {

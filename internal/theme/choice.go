@@ -14,9 +14,13 @@ import (
 type Choice struct {
 	Items []ChoiceItem
 	Sel   int
+
+	Marks bool // глиф у каждого варианта: ● зелёный — стоит сейчас (Now), ○ — нет
+	Now   int  // -1 — никакой
 }
 
-// ChoiceItem — вариант; Key — его буква, "" — без буквы; Color — свой цвет
+// ChoiceItem — вариант; Key — его буква: либо у всех вариантов, либо ни у
+// кого — одинокая «o» у off читается как глиф ○; Color — свой цвет
 // подписи (вариант сам — цвет), nil — обычный.
 type ChoiceItem struct {
 	Key, Label string
@@ -73,7 +77,16 @@ func (s Styles) ChoiceLines(c Choice) []string {
 		if keys {
 			k += it.Key + strings.Repeat(" ", 2-lipgloss.Width(it.Key))
 		}
-		out = append(out, key.Render(k)+label.Render(it.Label+strings.Repeat(" ", wide-lipgloss.Width(it.Label)+1)))
+		if c.Marks {
+			state := Inactive
+			if i == c.Now {
+				state = Active
+			}
+			k = key.Render(k) + key.Foreground(s.Color(state)).Render(Glyph(state)) + key.Render(" ")
+		} else {
+			k = key.Render(k)
+		}
+		out = append(out, k+label.Render(it.Label+strings.Repeat(" ", wide-lipgloss.Width(it.Label)+1)))
 	}
 	return out
 }

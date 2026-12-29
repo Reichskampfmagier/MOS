@@ -33,4 +33,11 @@ func TestChoice(t *testing.T) {
 	if g := strings.Join(got, "|"); g != " o off     |   14 days |   30 days " {
 		t.Errorf("%q", g)
 	}
+	got = nil
+	for _, l := range New().ChoiceLines(Choice{Items: items[1:], Marks: true, Now: 1}) {
+		got = append(got, ansi.Strip(l))
+	}
+	if g := strings.Join(got, "|"); g != " "+GlyphInactive+" 14 days | "+GlyphActive+" 30 days " {
+		t.Errorf("%q", g)
+	}
 }

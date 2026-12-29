@@ -37,6 +37,7 @@ const (
 type menuItem struct {
 	key, name string
 	on        bool
+	plain     bool // без глифа: строка — не состояние, а значение
 	note      string
 	field     bool
 	picked    time.Time // когда выбрано поле: каретка сразу гаснет
@@ -281,14 +282,18 @@ func (m model) menuLine(st theme.Styles, it menuItem, sel bool) string {
 	case it.noteFg != nil:
 		noteStyle = fg(it.noteFg)
 	}
+	glyph := fg(st.Color(state)).Render(theme.Glyph(state) + " ")
+	if it.plain {
+		glyph = ""
+	}
 	text := fg(name).Render(it.name)
 	if it.field {
 		text += fg(st.Blink(m.now, it.picked)).Render(theme.GlyphCaret)
 	}
 	if it.ask != "" {
 		return bg.Render(" ") + fg(st.Gray[3]).Render(mark+" ") + fg(key).Render(it.key+" ") +
-			fg(st.Color(state)).Render(theme.Glyph(state)+" ") + text + bg.Render("  ") + st.Chip(theme.Inactive, it.ask)
+			glyph + text + bg.Render("  ") + st.Chip(theme.Inactive, it.ask)
 	}
 	return bg.Render(" ") + fg(st.Gray[3]).Render(mark+" ") + fg(key).Render(it.key+" ") +
-		fg(st.Color(state)).Render(theme.Glyph(state)+" ") + text + noteStyle.Render(note)
+		glyph + text + noteStyle.Render(note)
 }

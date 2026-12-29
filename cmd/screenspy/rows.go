@@ -181,11 +181,11 @@ type picker struct {
 	set []func(*screenspy.Settings)
 }
 
-func (p *picker) add(key, label string, now bool, set func(*screenspy.Settings)) {
+func (p *picker) add(label string, now bool, set func(*screenspy.Settings)) {
 	if now {
 		p.Sel = len(p.Items)
 	}
-	p.Items = append(p.Items, theme.ChoiceItem{Key: key, Label: label})
+	p.Items = append(p.Items, theme.ChoiceItem{Label: label})
 	p.set = append(p.set, set)
 }
 
@@ -205,11 +205,7 @@ func newPicker(r row, s snapshot) *picker {
 			names = append(names, now)
 		}
 		for _, o := range append(names, screenspy.AllOutputs) {
-			key := ""
-			if o == screenspy.AllOutputs {
-				key = "a"
-			}
-			p.add(key, outputName(o), o == now, func(c *screenspy.Settings) { c.Record.Output = o })
+			p.add(outputName(o), o == now, func(c *screenspy.Settings) { c.Record.Output = o })
 		}
 	case rClean:
 		c := *cleanOf(r.tab, &s.conf)
@@ -218,11 +214,7 @@ func newPicker(r row, s snapshot) *picker {
 			days = slices.Sorted(slices.Values(append([]int{c.Days}, days...)))
 		}
 		for _, d := range days {
-			key := ""
-			if d == 0 {
-				key = "o"
-			}
-			p.add(key, cleanName(screenspy.Clean{Off: d == 0, Days: d}), !c.Off && d == c.Days || c.Off && d == 0,
+			p.add(cleanName(screenspy.Clean{Off: d == 0, Days: d}), !c.Off && d == c.Days || c.Off && d == 0,
 				func(s *screenspy.Settings) {
 					cl := cleanOf(r.tab, s)
 					if cl.Off = d == 0; d > 0 {

@@ -457,7 +457,7 @@ func (m model) groupMenuItems() []menuItem {
 	if in == "" {
 		in = "—"
 	}
-	items := []menuItem{{key: "n", name: "name", on: true, note: baseName(g)}, {key: "i", name: "in", on: in != "—", note: in}}
+	items := []menuItem{{key: "n", name: "name", plain: true, note: baseName(g)}, {key: "i", name: "in", plain: true, note: in}}
 	if m.pg.editing {
 		items[0].name, items[0].field, items[0].picked, items[0].note = "name  "+string(m.pg.text), true, m.pg.picked, ""
 	}
@@ -501,17 +501,18 @@ func (m model) groupMenuKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool
 		}
 		// Куда можно: никуда или в группу не из своих.
 		p := &propPick{}
+		p.Marks = true
 		for _, x := range append([]string{""}, m.cv.allGroups()...) {
 			if x != "" && inGroup(x, g) {
 				continue
 			}
 			if x == parentOf(g) {
-				p.was = len(p.groups)
+				p.Now = len(p.groups)
 			}
 			p.groups = append(p.groups, x)
 			p.Items = append(p.Items, theme.ChoiceItem{Label: or(x, "—")})
 		}
-		p.Sel = p.was
+		p.Sel = p.Now
 		m.pr.choice = p
 		return m, nil, true
 	case "u":

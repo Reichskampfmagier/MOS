@@ -162,9 +162,9 @@ func TestAutoChoice(t *testing.T) {
 	if strings.Contains(screen(m), "60 days") {
 		t.Error("other values are visible before the list is open")
 	}
-	want(t, press(m, "f"), "o off", "14 days", "60 days")
-	if press(m, "f", "щ"); f.ah.Trash != 0 { // щ — O в русской раскладке
-		t.Errorf("letter did not choose: %+v", f.ah)
+	want(t, press(m, "f"), "14 days", "60 days")
+	if press(m, "f", "up", "up", "enter"); f.ah.Trash != 0 {
+		t.Errorf("off is not chosen: %+v", f.ah)
 	}
 }
 
