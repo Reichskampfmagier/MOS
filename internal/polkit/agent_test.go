@@ -159,3 +159,12 @@ func TestStop(t *testing.T) {
 		t.Error("not stopped")
 	}
 }
+
+// Что сказал PAM при отказе, доходит до агента сессии; прежним утилитам — простое «нет».
+func TestCheckSaid(t *testing.T) {
+	fakeHelper(t, "s3cret")
+	said, err := check("alice", "c", []byte("nope"))
+	if err != ErrWrongPassword || strings.Join(said, "|") != "hello|Authentication failure" {
+		t.Fatalf("%q %v", said, err)
+	}
+}

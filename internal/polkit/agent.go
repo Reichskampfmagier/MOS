@@ -60,6 +60,7 @@ var HelperSocket = "/run/polkit/agent-helper.socket"
 type Request struct {
 	User    string
 	Message string
+	Action  string // код действия, например org.freedesktop.policykit.exec
 	Reply   chan []byte
 	Result  chan error
 	Done    chan struct{}
@@ -106,6 +107,7 @@ type Agent struct {
 	conn     *dbus.Conn
 	path     dbus.ObjectPath
 	actions  map[string]bool // на какие действия отвечать
+	session  bool            // агент всей сессии (NewSession): на любые
 	requests chan Request    // → модель
 
 	mu       sync.Mutex
@@ -204,7 +206,7 @@ var authCanceled = &dbus.Error{Name: polkitCanceled, Body: []any{"canceled"}}
 // Отвечаем, когда пароль принят или попытку отменили.
 func (a *Agent) BeginAuthentication(sender dbus.Sender, action, message, icon string,
 	details map[string]string, cookie string, ids []Identity) *dbus.Error {
-	if !a.fromPolkit(sender) || !a.actions[action] {
+	if !a.fromPolkit(sender) || !a.session && !a.actions[action] {
 		return authCanceled
 	}
 	name, ok := PickUser(ids)
@@ -221,15 +223,19 @@ func (a *Agent) BeginAuthentication(sender dbus.Sender, action, message, icon st
 		a.mu.Unlock()
 	}()
 
-	req := Request{User: name, Message: message, Reply: make(chan []byte), Result: make(chan error, 1), Done: make(chan struct{})}
+	req := Request{User: name, Message: message, Action: action, Reply: make(chan []byte), Result: make(chan error, 1), Done: make(chan struct{})}
 	defer close(req.Done)
+	var limit <-chan time.Time
+	if !a.session { // у агента сессии запросы ждут в очереди сколько нужно
+		limit = time.After(5 * time.Second)
+	}
 	select {
 	case a.requests <- req:
 	case <-stop:
 		return authCanceled
 	case <-a.stop:
 		return authCanceled
-	case <-time.After(5 * time.Second): // модель не слушает — значит, не ждёт
+	case <-limit: // модель не слушает — значит, не ждёт
 		return authCanceled
 	}
 	for {
@@ -242,8 +248,11 @@ func (a *Agent) BeginAuthentication(sender dbus.Sender, action, message, icon st
 			if pass == nil {
 				return authCanceled
 			}
-			err := CheckPassword(name, cookie, pass)
+			said, err := check(name, cookie, pass)
 			clear(pass)
+			if a.session && err == ErrWrongPassword && len(said) > 0 {
+				err = Refused(said)
+			}
 			req.Result <- err
 			if err == nil {
 				return nil
@@ -304,14 +313,20 @@ func PickUser(ids []Identity) (string, bool) {
 // имя, cookie, на запрос пароля — пароль; ответ SUCCESS или FAILURE.
 // Помощник сам сообщает итог polkitd.
 func CheckPassword(name, cookie string, pass []byte) error {
+	_, err := check(name, cookie, pass)
+	return err
+}
+
+// check — CheckPassword и то, что при этом сказал PAM: «вход заблокирован» и т. п.
+func check(name, cookie string, pass []byte) (said []string, err error) {
 	c, err := net.DialTimeout("unix", HelperSocket, 5*time.Second)
 	if err != nil {
-		return fmt.Errorf("polkit helper: %w", err)
+		return nil, fmt.Errorf("polkit helper: %w", err)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := c.Write([]byte(name + "\n" + cookie + "\n")); err != nil {
-		return err
+		return nil, err
 	}
 	sent := false
 	sc := bufio.NewScanner(c)
@@ -320,7 +335,7 @@ func CheckPassword(name, cookie string, pass []byte) error {
 		switch {
 		case strings.HasPrefix(l, "PAM_PROMPT_ECHO_OFF "):
 			if sent {
-				return ErrWrongPassword // спрашивает ещё раз — первый не подошёл
+				return said, ErrWrongPassword // спрашивает ещё раз — первый не подошёл
 			}
 			sent = true
 			buf := make([]byte, 0, len(pass)+1) // место сразу: копия пароля одна, и она затирается
@@ -328,19 +343,24 @@ func CheckPassword(name, cookie string, pass []byte) error {
 			_, err := c.Write(buf)
 			clear(buf)
 			if err != nil {
-				return err
+				return said, err
 			}
 		case strings.HasPrefix(l, "PAM_PROMPT_ECHO_ON "):
-			return errors.New("unexpected prompt") // имя уже передали — больше спрашивать нечего
+			return said, errors.New("unexpected prompt") // имя уже передали — больше спрашивать нечего
 		case l == "SUCCESS":
-			return nil
+			return said, nil
 		case l == "FAILURE":
-			return ErrWrongPassword
+			return said, ErrWrongPassword
 		}
-		// PAM_ERROR_MSG и PAM_TEXT_INFO — пропускаем, итог всё равно придёт.
+		// PAM_ERROR_MSG и PAM_TEXT_INFO — только запоминаем, итог всё равно придёт.
+		for _, kind := range []string{"PAM_ERROR_MSG ", "PAM_TEXT_INFO "} {
+			if text, ok := strings.CutPrefix(l, kind); ok && strings.TrimSpace(text) != "" {
+				said = append(said, strings.TrimSpace(text))
+			}
+		}
 	}
 	if err := sc.Err(); err != nil {
-		return err
+		return said, err
 	}
-	return errors.New("polkit helper closed")
+	return said, errors.New("polkit helper closed")
 }

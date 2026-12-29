@@ -25,7 +25,7 @@ depends=(
 	'xdg-desktop-portal-wlr' 'xdg-desktop-portal-gtk'             # порталы: показ экрана в звонках и окно выбора файлов; кто за что отвечает — sway-portals.conf из пакета sway
 	'xkeyboard-config'                                            # layouttool: список раскладок
 	'greetd' 'cage'                                               # экран входа: greetd, в нём cage и kitty с greeter
-	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive, уведомления herald
+	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive, уведомления herald, окно пароля gatekeeper
 	'ddcutil'                                                     # monitortool: яркость внешних мониторов (DDC/CI)
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
@@ -55,7 +55,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper disktool disktool-helper defapp aliastool minicommander arkancrypt lagezentrum; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper disktool disktool-helper defapp aliastool minicommander arkancrypt gatekeeper lagezentrum; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -144,6 +144,9 @@ package() {
 	install -Dm644 dist/greeter/kitty.conf "$pkgdir/usr/share/mos/greeter/kitty.conf"
 	install -Dm644 dist/systemd/system/greetd.service.d/mos.conf \
 		"$pkgdir/usr/lib/systemd/system/greetd.service.d/mos.conf"
+
+	# gatekeeper: агент polkit на всю сессию, без прав root. Запускает его графический слой, окно — тоже там.
+	install -Dm755 "$srcdir/bin/gatekeeper" "$pkgdir/usr/lib/mos/gatekeeper"
 
 	# Графический слой: конфиг quickshell (служба mos-shell и правило sway — ниже, со всеми).
 	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/mos" dist/quickshell/mos/*.qml dist/quickshell/mos/herald.wav
