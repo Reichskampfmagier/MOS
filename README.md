@@ -58,7 +58,7 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | Name | Type | What it does | Status | How to open |
 | --- | --- | --- | --- | --- |
 | **arkancrypt** | Standalone | Encrypted archive for your data | Ready | `Win+Shift+A` |
-| **screenspy** | Standalone | Screenshots, screen recording and instant replay | Ready | `Print` |
+| **screenspy** | Standalone | Screenshots, screen recording and instant replay | Ready | Command `screenspy` |
 | **intrusive** | Standalone | Reminds you to rest and sleep, protects from prying eyes | Ready | Command `intrusive` |
 | **map** | Standalone | Map with OSM data and satellite images | Half done | From launch |
 | **minicommander** | Standalone | Compact file manager right in the terminal lines | Half done | Command `ex` |
@@ -77,10 +77,10 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **greeter** | System control | Login screen | Ready | Appears by itself at startup |
 | **Lagezentrum** | Standalone | Knowledge base | In progress | From launch |
 | **supercommander** | Standalone | Large file manager | Planned | — |
-| **herald** | System control | Notifications: pop-up messages, history and a quiet mode | Planned | — |
+| **herald** | System control | Notifications | Planned | — |
 | **skyline** | System control | On-screen bar: workspaces, time and system state | Planned | — |
 | **gatekeeper** | System control | Password window for programs that need administrator rights | Planned | — |
-| **astropath** | System control | Finding, installing and removing programs without knowing pacman | Planned | — |
+| **astropath** | System control | Finding, installing and removing programs from pacman and the AUR | Planned | — |
 | **Eco** | System control | Power limit for the processor and graphics card | Planned | — |
 | **archangel** | System control | Managing and creating services | Planned | — |
 
