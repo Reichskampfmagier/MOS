@@ -159,7 +159,8 @@ func escapeUnit(s string) string {
 
 // cleanEnv — окружение для приложения без следов окна лаунчера и его службы:
 // иначе приложение решит, что оно внутри этого терминала (kitty, TERM) или
-// что systemd запустил его как службу (журнал, слежение за памятью).
+// что systemd запустил его как службу (журнал, слежение за памятью), и
+// подхватит настройку памяти графического слоя (MALLOC_CONF, mos-shell.service).
 func cleanEnv(env []string) []string {
 	var out []string
 	for _, kv := range env {
@@ -170,7 +171,7 @@ func cleanEnv(env []string) []string {
 		switch k {
 		case "TERM", "COLORTERM", "TERMINFO", "WINDOWID",
 			"INVOCATION_ID", "JOURNAL_STREAM", "SYSTEMD_EXEC_PID", "MANAGERPID", "MANAGERPIDFDID",
-			"MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE", "NOTIFY_SOCKET":
+			"MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE", "NOTIFY_SOCKET", "MALLOC_CONF":
 			continue
 		}
 		out = append(out, kv)

@@ -9,6 +9,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
+# quickshell выделяет память через jemalloc, а тот сам не возвращает её системе, пока процесс простаивает: после
+# закрытых окон оставалось лишних 90 МБ. С этой настройкой возвращает через секунду.
+Environment=MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:2
 # sway закрылся, а systemd пользователя остался (вход на tty2) — не запускаться впустую: новый sway запустит сам.
 ExecCondition=/usr/bin/test -S ${SWAYSOCK}
 ExecStart=/usr/bin/qs -p /etc/xdg/quickshell/mos

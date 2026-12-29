@@ -43,6 +43,13 @@ Scope {
 	readonly property int fitCols: Math.max(20, Math.min(cols, Math.floor((screen ? screen.width : 1920) / cw) - 2))
 	readonly property int fitRows: Math.max(8, Math.min(rows, Math.floor((screen ? screen.height : 1080) / lh) - 3))
 
+	onFitColsChanged: resized()
+	onFitRowsChanged: resized()
+	function resized() {
+		if (open)
+			send({ type: "size", cols: fitCols, rows: fitRows })
+	}
+
 	function send(event) {
 		if (ready)
 			program.write(JSON.stringify(event) + "\n")
@@ -74,9 +81,17 @@ Scope {
 				Qt.callLater(() => program.running = true)
 				return
 			}
-			menu.open = false
-			Quickshell.execDetached(["notify-send", "-a", menu.name, "-u", "critical", "--", menu.name, "the menu stopped unexpectedly"])
+			menu.failed("the menu stopped unexpectedly")
 		}
+		onRunningChanged: {
+			if (!running && !menu.ready && menu.waiting.length > 0) // программы нет: exited не приходит
+				menu.failed("cannot start " + menu.name)
+		}
+	}
+	function failed(why) {
+		waiting = []
+		open = false
+		Quickshell.execDetached(["notify-send", "-a", name, "-u", "critical", "--", name, why])
 	}
 
 	function read(line) {
@@ -124,9 +139,19 @@ Scope {
 			WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 			WlrLayershell.namespace: "mos-" + menu.name
 
-			Item {
+			// Поле само ничего не показывает и клавиш не видит (их берёт Keys). Оно нужно «мёртвым» клавишам: знак,
+			// собранный из двух (´ и e — é), приходит не клавишей, а готовым текстом, и только в поле ввода.
+			TextInput {
 				anchors.fill: parent
 				focus: true
+				color: "transparent"
+				cursorDelegate: Item {}
+				onTextChanged: {
+					if (text === "")
+						return
+					menu.send({ type: "paste", text: text })
+					clear()
+				}
 				Keys.onPressed: e => {
 					e.accepted = true
 					const v = e.nativeScanCode === 55 // V — по месту: KEY_V 47 + 8
@@ -139,6 +164,17 @@ Scope {
 					e.accepted = true
 					if (!e.isAutoRepeat)
 						menu.key(e, true)
+				}
+
+				WheelHandler { // колесо — стрелки, как в терминале
+					acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+					property real turned: 0
+					onWheel: e => {
+						turned += e.angleDelta.y
+						const step = 40 // щелчок колеса — 120: три строки
+						for (; Math.abs(turned) >= step; turned -= Math.sign(turned) * step)
+							menu.send({ type: "key", key: turned > 0 ? Qt.Key_Up : Qt.Key_Down })
+					}
 				}
 
 				Repeater {

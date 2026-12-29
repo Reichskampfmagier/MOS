@@ -8,7 +8,7 @@ import Quickshell.I3
 Scope {
 	id: menus
 
-	required property var focusedScreen // какой экран сейчас в фокусе: функция
+	required property var focusedScreen // какой монитор сейчас в фокусе: функция
 	property bool guarded: false        // neugier-guard взведён: ввод — только его окнам
 	signal opened()
 

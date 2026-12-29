@@ -134,7 +134,7 @@ func TestUnitName(t *testing.T) {
 
 func TestCleanEnv(t *testing.T) {
 	got := cleanEnv([]string{"HOME=/h", "INVOCATION_ID=a", "JOURNAL_STREAM=8:1", "SYSTEMD_EXEC_PID=2",
-		"MEMORY_PRESSURE_WATCH=/x", "MEMORY_PRESSURE_WRITE=y", "KITTY_WINDOW_ID=1", "KITTY_LISTEN_ON=unix:/x", "TERM=xterm-kitty", "PATH=/bin"})
+		"MEMORY_PRESSURE_WATCH=/x", "MEMORY_PRESSURE_WRITE=y", "KITTY_WINDOW_ID=1", "KITTY_LISTEN_ON=unix:/x", "TERM=xterm-kitty", "MALLOC_CONF=narenas:2", "PATH=/bin"})
 	if !slices.Equal(got, []string{"HOME=/h", "PATH=/bin"}) {
 		t.Errorf("env = %q", got)
 	}

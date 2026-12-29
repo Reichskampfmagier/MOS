@@ -329,7 +329,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		now := time.Now()
 		save := m.change(func(s *state) { s.launched(msg.id, now) })
 		m.reset()
-		return m, tea.Batch(save, menuwin.Hide())
+		return m, tea.Sequence(save, menuwin.Hide()) // в терминале Hide — выход: сначала записать
 
 	case tea.KeyReleaseMsg:
 		// Отпустили h (Alt могли отпустить раньше) — сетка подсказок уходит.

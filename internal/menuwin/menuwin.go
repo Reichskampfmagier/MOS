@@ -16,8 +16,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,7 +44,10 @@ var inPanel bool
 // Run — работа меню до выхода: в терминале или, с --panel, в окне графического
 // слоя.
 func Run(m Model) error {
-	if len(os.Args) > 1 && os.Args[1] == Flag {
+	if len(os.Args) > 1 {
+		if os.Args[1] != Flag {
+			return fmt.Errorf("unknown option %s", os.Args[1])
+		}
 		return runPanel(m, os.Stdin, os.Stdout)
 	}
 	_, err := tea.NewProgram(m).Run()
@@ -68,6 +69,7 @@ func Hide() tea.Cmd {
 // event — что случилось с окном.
 //
 //	show  — окно открыли, оно cols × rows знаков
+//	size  — открытое окно стало другого размера
 //	hide  — окно спрятали
 //	key   — клавиша (key.go)
 //	paste — вставка текста
@@ -97,6 +99,7 @@ type panel struct {
 	out   *json.Encoder
 	shown bool
 	shows int      // который по счёту показ
+	late  bool     // дело закончилось уже после того, как меню спрятали
 	last  []string // что уже на экране, по строкам
 }
 
@@ -140,7 +143,11 @@ func (p *panel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case p.shown || int(msg) != p.shows: // снова открыли
 		case p.m.Busy():
-			cmd = p.wait(time.Second)
+			p.late = true
+			cmd = p.wait(linger)
+		case p.late: // дать уйти уведомлению, если дело не вышло
+			p.late = false
+			cmd = p.wait(linger)
 		default:
 			return p, tea.Quit
 		}
@@ -170,6 +177,8 @@ func (p *panel) event(e event) tea.Cmd {
 		p.last = nil
 		return p.feed(tea.KeyboardEnhancementsMsg{Flags: ansi.KittyReportEventTypes},
 			tea.WindowSizeMsg{Width: e.Cols, Height: e.Rows}, tea.FocusMsg{})
+	case "size":
+		return p.feed(tea.WindowSizeMsg{Width: e.Cols, Height: e.Rows})
 	case "hide":
 		return p.hide()
 	case "paste":
@@ -213,29 +222,4 @@ func (p *panel) draw() {
 	if len(changed) > 0 {
 		p.out.Encode(reply{Rows: changed})
 	}
-}
-
-// Socket — сокет sway. Если SWAYSOCK нет, сокет ищется там, где sway его
-// создаёт ($XDG_RUNTIME_DIR/sway-ipc.<uid>.<pid>.sock), у живого sway.
-func Socket() string {
-	if s := os.Getenv("SWAYSOCK"); s != "" {
-		return s
-	}
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if !filepath.IsAbs(dir) {
-		return ""
-	}
-	l, _ := filepath.Glob(filepath.Join(dir, fmt.Sprintf("sway-ipc.%d.*.sock", os.Getuid())))
-	for _, s := range l {
-		parts := strings.Split(filepath.Base(s), ".")
-		if len(parts) != 4 {
-			continue
-		}
-		if pid, err := strconv.Atoi(parts[2]); err == nil {
-			if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err == nil {
-				return s
-			}
-		}
-	}
-	return ""
 }
