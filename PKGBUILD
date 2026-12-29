@@ -67,6 +67,9 @@ check() {
 package() {
 	cd "$startdir"
 
+	# Лицензия и условия автора (NOTICE): получатель пакета на GitHub может и не зайти.
+	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE
+
 	# Программы.
 	install -Dm755 "$srcdir/bin/clock" "$pkgdir/usr/bin/mos-clock"
 	install -Dm755 "$srcdir/bin/clockd" "$pkgdir/usr/bin/mos-clockd"
