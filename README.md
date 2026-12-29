@@ -69,6 +69,7 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **wifi** | System control | Wi-Fi networks and VPN over WireGuard; Bluetooth is planned | Ready | From launch |
 | **mnt** | System control | Disks and flash drives: mounting and ejecting | Ready | Command `mnt` |
 | **clip** | System control | Clipboard history | Ready | `Win+V` |
+| **herald** | System control | Notifications: history, permissions for programs and a quiet mode | Ready | `Win+N` |
 | **layouttool** | System control | Keyboard layouts | Ready | Command `layouttool` |
 | **monitortool** | System control | Monitors, their arrangement and workspaces | Ready | Command `monitortool` |
 | **defapp** | System control | Which application opens which type of file | Ready | Command `defapp` |
@@ -77,7 +78,6 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **greeter** | System control | Login screen | Ready | Appears by itself at startup |
 | **Lagezentrum** | Standalone | Knowledge base | In progress | From launch |
 | **supercommander** | Standalone | Large file manager | Planned | — |
-| **herald** | System control | Notifications | Planned | — |
 | **skyline** | System control | On-screen bar: workspaces, time and system state | Planned | — |
 | **gatekeeper** | System control | Password window for programs that need administrator rights | Planned | — |
 | **astropath** | System control | Finding, installing and removing programs from pacman and the AUR | Planned | — |
