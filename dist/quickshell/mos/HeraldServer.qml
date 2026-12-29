@@ -2,7 +2,9 @@
 // (org.freedesktop.Notifications), выполняет их действия, пищит, хранит
 // разрешения и длительность показа. Правила — в HeraldModel.qml.
 //
-// Хранится в ~/.config/mos/herald.json; текстов уведомлений там нет.
+// Хранится в ~/.config/mos/herald.json; текстов уведомлений там нет. Тишина,
+// включённая вручную, — до выхода из системы: $XDG_RUNTIME_DIR/mos-herald.json,
+// чтобы пережить перезапуск quickshell.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -188,7 +190,33 @@ Scope {
 		mkdir.running = true
 	}
 
+	// Файл может пережить выход (остались на tty2), поэтому с адресом sway:
+	// он у каждого входа свой.
+	readonly property string session: Quickshell.env("SWAYSOCK") || ""
+
+	FileView {
+		id: quietFile
+		path: Quickshell.env("XDG_RUNTIME_DIR") + "/mos-herald.json"
+		printErrors: false
+		blockLoading: true
+		atomicWrites: true
+	}
+	Connections {
+		target: server.model
+		function onQuietChanged() { quietFile.setText(JSON.stringify({ session: server.session, quiet: server.model.quiet })) }
+	}
+
+	function restoreQuiet() {
+		try {
+			const s = JSON.parse(quietFile.text())
+			if (s.session === session && s.quiet === true)
+				model.quiet = true
+		} catch (e) { // файла нет — тишины не было
+		}
+	}
+
 	Component.onCompleted: {
+		restoreQuiet()
 		const old = file.text()
 		if (unreadable) {
 			console.warn("herald.json cannot be read: settings will not be saved")

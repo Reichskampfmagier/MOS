@@ -19,8 +19,13 @@ ShellRoot {
 	LayoutMenu {}
 	KillMode {}
 	ArkanStatus {}
-	RecordSign {}
-	Herald { id: herald }
+	RecordSign { id: recordSign }
+	Herald {
+		id: herald
+		recording: recordSign.recorded.length > 0
+		// После перезапуска охрана взводится не сразу: пока не ясно — как под ней.
+		guarded: neugierGuard.armed || !neugierGuard.ready
+	}
 	HeraldServer { model: herald.model }
 	EyeSaver { id: eyeSaver; guarded: neugierGuard.armed; secure: screenLock.secure }
 	SleepSaver { guarded: neugierGuard.armed }

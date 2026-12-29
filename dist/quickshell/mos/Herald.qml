@@ -11,6 +11,10 @@ Scope {
 
 	readonly property alias model: state
 
+	// Что с экраном (задаёт shell.qml).
+	property alias recording: state.recording // идёт запись — тишина
+	property alias guarded: state.guarded     // neugier-guard взведён — не показывать ничего
+
 	// Монитор в фокусе — заранее: I3 узнаёт его, только когда о нём спросили, и
 	// первый ответ пуст.
 	readonly property var focusedName: I3.focusedMonitor ? I3.focusedMonitor.name : ""
