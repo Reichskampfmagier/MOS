@@ -51,6 +51,13 @@ TestCase {
 		allow("firefox"); compare(h.popups.length, 0)
 		send("firefox", "c"); compare(titles(h.popups), "c")
 	}
+	function test_menu_marks_current() {
+		allow("a", "silent"); h.show(); keys("right enter")
+		const now = h.menu.now
+		verify(now >= 0, "то, что стоит сейчас, отмечено")
+		compare(h.menu.sel, now)
+		keys("down"); compare(h.menu.now, now, "курсор двигается, отметка — нет")
+	}
 	function test_own_allowed_sound_on_errors() {
 		send("mnt", "done"); compare(h.popups.length, 1); compare(beeps, 0)
 		send("mnt", "bad", { urgent: true }); compare(beeps, 1)

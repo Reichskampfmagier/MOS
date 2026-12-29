@@ -33,10 +33,10 @@ func TestChoice(t *testing.T) {
 		}
 		return strings.Join(got, "|")
 	}
-	if g := list(Choice{Items: items}); g != "    › o off         |        14 days|        30 days" {
+	if g := list(Choice{Items: items, Now: 2}); g != "    › o "+GlyphInactive+" off       |        "+GlyphInactive+" 14 days|        "+GlyphActive+" 30 days" {
 		t.Errorf("%q", g)
 	}
-	if g := list(Choice{Items: items[1:], Marks: true, Now: 1}); g != "    › "+GlyphInactive+" 14 days     |      "+GlyphActive+" 30 days" {
+	if g := list(Choice{Items: items[1:], Now: -1}); g != "    › "+GlyphInactive+" 14 days     |      "+GlyphInactive+" 30 days" {
 		t.Errorf("%q", g)
 	}
 }

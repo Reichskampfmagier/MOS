@@ -455,12 +455,12 @@ func (m model) menuItems() []menuOption {
 	return nil
 }
 
-// menuRow — строка варианта меню: буква и имя. Глиф (● вкл / ○ нет) —
-// только в меню колонок V: там варианты включаются и выключаются; в
-// остальных меню вариант — действие, состояния у него нет.
+// menuRow — строка варианта меню: буква и имя. Глиф (● вкл / ○ нет) — в
+// меню сортировки S (● — нынешняя) и колонок V; в остальных меню вариант —
+// действие, состояния у него нет.
 func (m model) menuRow(st theme.Styles, w int, it menuOption, sel bool) string {
 	text := it.key + " " + it.name
-	if m.menu == menuColumns {
+	if m.menu == menuColumns || m.menu == menuSort {
 		glyph := theme.GlyphInactive
 		if it.on {
 			glyph = theme.GlyphActive

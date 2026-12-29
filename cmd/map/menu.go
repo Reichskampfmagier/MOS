@@ -37,7 +37,8 @@ const (
 type menuItem struct {
 	key, name string
 	on        bool
-	plain     bool // без глифа: строка — не состояние, а значение
+	plain     bool // без глифа: строка — не состояние, а значение или действие
+	dim       bool // сейчас недоступно: тускло
 	note      string
 	field     bool
 	picked    time.Time // когда выбрано поле: каретка сразу гаснет
@@ -264,6 +265,12 @@ func (m model) menuLine(st theme.Styles, it menuItem, sel bool) string {
 	if sel {
 		bg = lipgloss.NewStyle().Background(st.Tint[theme.Inactive])
 		mark, key, name = theme.GlyphCursor, st.Gray[3], st.Gray[3]
+	}
+	if it.dim {
+		key, name = st.Gray[0], st.Gray[0]
+		if sel {
+			name = st.Gray[1]
+		}
 	}
 	state := theme.Inactive
 	if it.on {

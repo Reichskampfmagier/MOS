@@ -259,7 +259,7 @@ func (m model) drawHints() []theme.KeyHint {
 func (m model) addMenuItems() []menuItem {
 	out := make([]menuItem, len(addItems))
 	for i, it := range addItems {
-		out[i] = menuItem{key: it.key, name: it.kind, on: true}
+		out[i] = menuItem{key: it.key, name: it.kind, plain: true}
 	}
 	return out
 }

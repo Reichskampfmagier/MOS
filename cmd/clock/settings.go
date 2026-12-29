@@ -231,6 +231,9 @@ func (m model) settingsView(st theme.Styles, w, h int) (string, []bigText) {
 				at = m.sleep.Bed
 			}
 			v = val.Render(hhmm(at))
+			if !m.sleep.On { // сон выключен: время остаётся, но тускло
+				v = st.Dim.Render(hhmm(at))
+			}
 			if m.set.ed.on && i == m.set.sel {
 				v = m.sleepEditView(st)
 			}

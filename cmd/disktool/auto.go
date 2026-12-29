@@ -28,7 +28,8 @@ var autoRows = []autoRow{
 
 // choice — список значений, выбрано текущее.
 func (r autoRow) choice(home, root disktool.Auto) *theme.Choice {
-	c := &theme.Choice{Sel: max(slices.Index(r.values, r.get(home, root)), 0)}
+	now := slices.Index(r.values, r.get(home, root))
+	c := &theme.Choice{Sel: max(now, 0), Now: now}
 	for _, v := range r.values {
 		c.Items = append(c.Items, theme.ChoiceItem{Label: r.label(v)})
 	}

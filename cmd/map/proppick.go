@@ -30,7 +30,7 @@ func newPick[T comparable](values []T, cur T, same bool, label func(T) string, s
 		values = append([]T{cur}, values...)
 	}
 	p := &propPick{}
-	p.Marks, p.Now = true, slices.Index(values, cur)
+	p.Now = slices.Index(values, cur)
 	p.Sel = p.Now
 	if !same {
 		p.Now = -1

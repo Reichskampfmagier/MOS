@@ -501,7 +501,6 @@ func (m model) groupMenuKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool
 		}
 		// Куда можно: никуда или в группу не из своих.
 		p := &propPick{}
-		p.Marks = true
 		for _, x := range append([]string{""}, m.cv.allGroups()...) {
 			if x != "" && inGroup(x, g) {
 				continue

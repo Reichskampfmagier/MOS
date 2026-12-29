@@ -722,7 +722,7 @@ func (f *cellField) pickBox(st theme.Styles, list []pickRow, l layout, cx, cy in
 		case f.ask != "":
 			glyph = bg.Render(" ")
 		case it.none:
-			glyph, name = bg.Render(" "), "none"
+			name = "none"
 		}
 		name = ansi.Truncate(name, inner-5, "…")
 		name += strings.Repeat(" ", max(inner-4-ansi.StringWidth(name), 0))

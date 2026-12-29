@@ -162,7 +162,7 @@ func TestAutoChoice(t *testing.T) {
 	if strings.Contains(screen(m), "60 days") {
 		t.Error("other values are visible before the list is open")
 	}
-	want(t, press(m, "f"), "14 days", "60 days")
+	want(t, press(m, "f", "up"), "○ off", "› ○ 14 days", "● 30 days", "○ 60 days") // курсор двигается, зелёный — нет
 	if press(m, "f", "up", "up", "enter"); f.ah.Trash != 0 {
 		t.Errorf("off is not chosen: %+v", f.ah)
 	}

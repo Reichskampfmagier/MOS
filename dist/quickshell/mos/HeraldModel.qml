@@ -284,7 +284,7 @@ QtObject {
 	property int tab: 0        // 0 — notifications, 1 — settings
 	property int sel: 0        // выбранная строка вкладки
 	property bool asking: false // вопрос «delete?» у выбранной строки
-	property var menu: null    // открытый выбор: {items: [{key, label, value}], sel}
+	property var menu: null    // открытый выбор: {items: [{key, label, value}], sel, now}; now — что стоит сейчас, -1 — ничего
 
 	// notes — строки вкладки notifications: сначала вопросы о разрешении, потом история.
 	readonly property var notes: Object.keys(perms).filter(a => perms[a] === "ask").sort()
@@ -372,7 +372,8 @@ QtObject {
 			? durations.map(d => ({ key: "", label: durationLabel(d), value: d }))
 			: permChoices(row.app).map(p => ({ key: Object.keys(permLetters).find(k => permLetters[k] === p), label: p, value: p }))
 		const now = row.kind === "show" ? showFor : row.perm
-		menu = { items: items, sel: Math.max(items.findIndex(i => i.value === now), 0) }
+		const at = items.findIndex(i => i.value === now)
+		menu = { items: items, sel: Math.max(at, 0), now: at }
 	}
 
 	function pick(value) {
@@ -430,7 +431,7 @@ QtObject {
 		if (hit)
 			pick(hit.value)
 		else if (k === "up" || k === "down")
-			menu = { items: menu.items, sel: (menu.sel + (k === "up" ? n - 1 : 1)) % n }
+			menu = { items: menu.items, now: menu.now, sel: (menu.sel + (k === "up" ? n - 1 : 1)) % n }
 		else if (k === "enter")
 			pick(menu.items[menu.sel].value)
 		else if (k === "esc")

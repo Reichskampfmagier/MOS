@@ -108,11 +108,13 @@ func (p *Picker) Lines(st theme.Styles, now time.Time, w int, found []Layout) []
 	lw := LabelW(found)
 	end := min(p.Off+PickRows, len(found))
 	for i := p.Off; i < end; i++ {
+		// Глифа нет ни у кого: это добавление, выбранной раскладки ещё нет.
+		label := found[i].Label() + strings.Repeat(" ", max(lw-lipgloss.Width(found[i].Label()), 0))
 		if i == p.Sel {
-			out = append(out, Row(st, found[i], theme.Inactive, lw, w, true))
+			row := ansi.Truncate(st.Cursor.Render(theme.GlyphCursor)+"   "+st.Selected.Render(label)+"  "+st.Header.Render(found[i].Desc), w, "…")
+			out = append(out, st.RowOn(theme.Inactive, row, w))
 			continue
 		}
-		label := found[i].Label() + strings.Repeat(" ", max(lw-lipgloss.Width(found[i].Label()), 0))
 		out = append(out, "    "+st.Row.Render(label)+"  "+st.Header.Render(found[i].Desc))
 	}
 	if more := len(found) - end; more > 0 {

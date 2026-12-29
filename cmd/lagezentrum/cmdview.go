@@ -127,12 +127,12 @@ func (s *screen) msgBox(st theme.Styles, w, h int) []string {
 }
 
 // popupBox — меню дополнения шириной не больше w и высотой не больше h.
-// Выбранный пункт — на подложке, ярче; не влезают все — видна часть с
+// Выбранный пункт — с › и на подложке, ярче; не влезают все — видна часть с
 // выбранным, внизу — «номер/всего».
 //
 //	┌──────────────────┐
-//	│ alpha            │
-//	│ alphabet  [Buf]  │
+//	│ › alpha          │
+//	│   alphabet [Buf] │
 //	└──────────── 2/3 ─┘
 func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 	p := s.pum
@@ -150,7 +150,7 @@ func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 		wordW = max(wordW, ansi.StringWidth(it.word))
 		extraW = max(extraW, ansi.StringWidth(extra(it)))
 	}
-	inner := 1 + wordW + 1
+	inner := 2 + wordW + 1
 	if extraW > 0 {
 		inner += 1 + extraW + 1
 	}
@@ -159,12 +159,14 @@ func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 	for i := range rows {
 		it := p.items[off+i]
 		word, dim := st.Gray[2], st.Gray[0]
+		mark := "  "
 		var bg lipgloss.Style
 		if off+i == p.sel {
+			mark = theme.GlyphCursor + " "
 			bg = lipgloss.NewStyle().Background(st.Tint[theme.Inactive])
 			word, dim = st.Gray[3], st.Gray[1]
 		}
-		r := bg.Foreground(word).Render(" " + it.word + strings.Repeat(" ", wordW-ansi.StringWidth(it.word)) + " ")
+		r := bg.Foreground(word).Render(mark + it.word + strings.Repeat(" ", wordW-ansi.StringWidth(it.word)) + " ")
 		if e := extra(it); e != "" {
 			r += bg.Foreground(dim).Render(" " + e)
 		}
@@ -188,9 +190,9 @@ func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 func (s *screen) popupAt(l layout, bw, bh, cmdX int) (x, y int) {
 	p := s.pum
 	if p.cmdline {
-		x, y = cmdX+p.col-2, l.h-bh // над нижней линией, слово — под словом
+		x, y = cmdX+p.col-3, l.h-bh // над нижней линией, слово — под словом
 	} else {
-		x, y = l.textX-l.editX+p.col-l.gridX-2, p.row+1 // под словом
+		x, y = l.textX-l.editX+p.col-l.gridX-3, p.row+1 // под словом
 		if y+bh > l.h {
 			y = p.row - bh // не влезает — над ним
 		}

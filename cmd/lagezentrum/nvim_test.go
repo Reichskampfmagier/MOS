@@ -262,7 +262,7 @@ func TestNvimCmdline(t *testing.T) {
 	// Дополнение команды — меню над нижней линией.
 	lv.typ(txt(":echo")...) // echo, echoerr, echohl…
 	lv.typ(tab)
-	lv.pump("меню дополнения", func(m model) bool { return m.scr.pum != nil && frameHas("│ echoerr")(m) })
+	lv.pump("меню дополнения", func(m model) bool { return m.scr.pum != nil && frameHas("│› echo ")(m) })
 	lv.typ(esc)
 	lv.pump("меню закрылось", func(m model) bool { return m.scr.pum == nil && len(m.scr.cmd) == 0 })
 
@@ -277,7 +277,7 @@ func TestNvimCmdline(t *testing.T) {
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnd}, tea.KeyPressMsg{Code: tea.KeyEnter})
 	lv.typ(txt("al")...)
 	lv.typ(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
-	lv.pump("меню слов", func(m model) bool { return m.scr.pum != nil && frameHas("│ alphabet")(m) })
+	lv.pump("меню слов", func(m model) bool { return m.scr.pum != nil && frameHas("│  alphabet")(m) })
 	if frameHas("│ one")(lv.m) {
 		t.Error("старое сообщение не ушло")
 	}

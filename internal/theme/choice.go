@@ -14,9 +14,7 @@ import (
 type Choice struct {
 	Items []ChoiceItem
 	Sel   int
-
-	Marks bool // глиф у каждого варианта: ● зелёный — стоит сейчас (Now), ○ — нет
-	Now   int  // -1 — никакой
+	Now   int // вариант, который стоит сейчас: у него зелёный ●, у остальных ○; -1 — никакой
 }
 
 // ChoiceItem — вариант; Key — его буква: либо у всех вариантов, либо ни у
@@ -79,14 +77,11 @@ func (s Styles) ChoiceLines(c Choice, w int) []string {
 		if keys {
 			row += key.Render(it.Key + strings.Repeat(" ", 2-lipgloss.Width(it.Key)))
 		}
-		if c.Marks {
-			state := Inactive
-			if i == c.Now {
-				state = Active
-			}
-			row += s.Glyph(state) + " "
+		state := Inactive
+		if i == c.Now {
+			state = Active
 		}
-		row += label.Render(it.Label)
+		row += s.Glyph(state) + " " + label.Render(it.Label)
 		if i == c.Sel {
 			row = s.RowOn(Inactive, row, w)
 		}

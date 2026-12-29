@@ -154,7 +154,7 @@ func bottomHints(st theme.Styles, hints []theme.KeyHint, w int) (string, bool) {
 
 // menuBox — меню в рамке шириной w и высотой не больше maxRows с
 // заголовком title: пункты с клавишей, глифом, подписью и пояснением;
-// выбранный (id chosen) — тёмным по светлому. Не влезают все — видны те, что вокруг
+// под курсором (id chosen) — › и тихий фон. Не влезают все — видны те, что вокруг
 // выбранного.
 func menuBox(st theme.Styles, title string, items []menuItem, chosen string, w, maxRows int) []string {
 	sel := menuIndex(items, chosen)
@@ -164,7 +164,7 @@ func menuBox(st theme.Styles, title string, items []menuItem, chosen string, w, 
 	for _, it := range items {
 		labelW = max(labelW, lipgloss.Width(it.label))
 	}
-	labelW = min(labelW+2, max(iw-4-18, 8))
+	labelW = min(labelW+2, max(iw-5-18, 8))
 	title = ansi.Truncate(title, max(iw-3, 0), "…")
 	out := []string{fg(st.Line).Render("┌─") + fg(st.Gray[3]).Render(" "+title+" ") +
 		st.FrameLine(iw-lipgloss.Width(title)-3) + fg(st.Line).Render("┐")}
@@ -178,18 +178,23 @@ func menuBox(st theme.Styles, title string, items []menuItem, chosen string, w, 
 		if it.dim {
 			text, note = st.Gray[1], st.Gray[0]
 		}
+		mark := " "
+		var bg color.Color
+		if i == sel {
+			mark, bg = theme.GlyphCursor, st.Tint[theme.Inactive]
+		}
 		glyph := theme.Glyph(it.state)
 		gc := st.Color(it.state)
 		if it.dim && it.state == theme.Inactive {
 			gc = st.Gray[0]
 		}
 		segs := []seg{
-			{t: " " + padTo(it.key, 2), c: st.Gray[1]},
+			{t: mark, c: st.Gray[3]}, {t: " " + padTo(it.key, 2), c: st.Gray[1]},
 			{t: glyph, c: gc, glyph: true},
 			{t: " " + col(it.label, labelW), c: text},
 			{t: it.note, c: note},
 		}
-		out = append(out, fg(st.Line).Render("│")+line(st, segs, iw, i == sel, nil)+fg(st.Line).Render("│"))
+		out = append(out, fg(st.Line).Render("│")+line(st, segs, iw, false, bg)+fg(st.Line).Render("│"))
 	}
 	out = append(out, fg(st.Line).Render("└"+strings.Repeat("─", iw)+"┘"))
 	return out

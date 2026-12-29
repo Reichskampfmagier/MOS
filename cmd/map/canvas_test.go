@@ -10,6 +10,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"mos/internal/theme"
 )
 
 func testCanvas() *canvas {
@@ -168,6 +170,9 @@ func TestCanvasMenu(t *testing.T) {
 	if !reflect.DeepEqual(m.cvu.list, []string{"trip", "trip copy"}) || m.cvu.listSel != 0 {
 		t.Fatalf("open list %v sel %d", m.cvu.list, m.cvu.listSel)
 	}
+	if s := ansi.Strip(m.render()); !strings.Contains(s, "›  "+theme.GlyphActive+" trip ") || !strings.Contains(s, theme.GlyphInactive+" trip copy") {
+		t.Errorf("open canvas is not marked in the list:\n%s", s)
+	}
 	m = press(t, m, down, enter)
 	if m.canvasName() != "trip copy" || m.menu != menuNone {
 		t.Errorf("open: %q", m.canvasName())
@@ -193,5 +198,17 @@ func TestCanvasMenu(t *testing.T) {
 	m = press(t, m, enter)
 	if it := m.canvasMenuItems()[0]; !it.err || it.note != "already exists" || m.cv != nil {
 		t.Errorf("existing: %+v", it)
+	}
+}
+
+// Меню действий — без глифов: выбранного там не бывает.
+func TestActionMenusPlain(t *testing.T) {
+	m := drawModel(t)
+	for _, k := range []rune{'a', 'c'} {
+		for _, it := range press(t, m, key(k)).menuItems() {
+			if !it.plain {
+				t.Errorf("menu %c: %q has a glyph", k, it.name)
+			}
+		}
 	}
 }

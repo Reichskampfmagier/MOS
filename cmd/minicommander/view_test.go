@@ -587,19 +587,20 @@ func TestViewSortArrowPicture(t *testing.T) {
 	}
 }
 
-// Меню совпадения показывает, что совпало; круглые глифы — только в меню
-// колонок V.
+// Меню совпадения показывает, что совпало. Круглые глифы — где есть выбранное:
+// в сортировке S и колонках V; у действий их нет.
 func TestViewMenuGlyphs(t *testing.T) {
 	m := collideSetup(t)
 	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight), ctrl('v'))
 	content := ansi.Strip(viewAt(t, m, 60, 18))
-	if !strings.Contains(content, "x.txt exists") || !strings.Contains(content, "r replace") {
+	if !strings.Contains(content, "x.txt exists") || !strings.Contains(content, "r replace") ||
+		strings.ContainsAny(content, theme.GlyphActive+theme.GlyphInactive) {
 		t.Fatalf("меню совпадения:\n%s", content)
 	}
 	m = press(m, keyPress(tea.KeyEsc), keyPress('s'))
 	content = ansi.Strip(viewAt(t, m, 60, 18))
-	if strings.ContainsAny(content, theme.GlyphActive+theme.GlyphInactive) || !strings.Contains(content, "n name") {
-		t.Fatalf("глифы в меню сортировки:\n%s", content)
+	if !strings.Contains(content, "n "+theme.GlyphActive+" name") || !strings.Contains(content, "s "+theme.GlyphInactive+" size") {
+		t.Fatalf("нет глифов в меню сортировки:\n%s", content)
 	}
 	m = press(m, keyPress(tea.KeyEsc), keyPress('v'))
 	content = ansi.Strip(viewAt(t, m, 60, 18))

@@ -230,6 +230,9 @@ func (m model) settingRow(st theme.Styles, i, w int) string {
 		if m.edit != nil {
 			v, edit = m.edit.v, m.edit.cell
 		}
+		if !m.conf.idleOn() && m.edit == nil { // выключено: время остаётся, но тускло
+			val, dim = bg.Foreground(st.Gray[0]), bg.Foreground(st.Gray[0])
+		}
 		row += bg.Render(" ") // значения — под подписями кнопок «off on»
 		for j, c := range idleCells {
 			if j > 0 {

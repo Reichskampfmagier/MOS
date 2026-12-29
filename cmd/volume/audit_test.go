@@ -281,6 +281,14 @@ func TestLowWindowShowsMenu(t *testing.T) {
 	}
 }
 
+// Меню — выбор: под курсором › и тихий фон, а не инверсия.
+func TestMenuCursor(t *testing.T) {
+	m := keys(loadedModel(&fake{snap: testSnap()}, false, 90, 30), "enter", "down")
+	if out := plain(m); strings.Count(out, "│›") != 1 || !strings.Contains(out, "│› 2 ○ USB DAC") {
+		t.Errorf("menu:\n%s", out)
+	}
+}
+
 // Кадр из кеша — такой же, как нарисованный заново, и меняется с уровнем.
 func TestMeterFrame(t *testing.T) {
 	f := &fake{snap: testSnap()}

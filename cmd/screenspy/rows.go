@@ -183,7 +183,7 @@ type picker struct {
 
 func (p *picker) add(label string, now bool, set func(*screenspy.Settings)) {
 	if now {
-		p.Sel = len(p.Items)
+		p.Sel, p.Now = len(p.Items), len(p.Items)
 	}
 	p.Items = append(p.Items, theme.ChoiceItem{Label: label})
 	p.set = append(p.set, set)
@@ -191,7 +191,7 @@ func (p *picker) add(label string, now bool, set func(*screenspy.Settings)) {
 
 // newPicker — выбор у строки r; nil — у неё не выбирают.
 func newPicker(r row, s snapshot) *picker {
-	p := &picker{row: r}
+	p := &picker{row: r, Choice: theme.Choice{Now: -1}}
 	switch r.kind {
 	case rRecOutput:
 		// С фокусом, подключённые, выбранный раньше (если он сейчас

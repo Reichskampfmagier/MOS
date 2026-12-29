@@ -222,17 +222,15 @@ func (m model) canvasMenuItems() []menuItem {
 	}
 	out := make([]menuItem, len(canvasItems))
 	for i, it := range canvasItems {
-		item := menuItem{key: it.key, name: it.name}
+		item := menuItem{key: it.key, name: it.name, plain: true}
 		switch it.name {
 		case "new":
-			item.on = true
 		case "open":
-			item.on = true
 			if n := m.canvasName(); n != "" {
 				item.note = n
 			}
 		default:
-			item.on = m.cv != nil
+			item.dim = m.cv == nil // холст не открыт: делать не с чем
 		}
 		if i == m.menuSel {
 			switch {

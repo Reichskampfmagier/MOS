@@ -243,12 +243,14 @@ Scope {
 									required property var modelData
 									required property int index
 									readonly property bool cur: w.model.menu !== null && index === w.model.menu.sel
+									readonly property bool set: w.model.menu !== null && index === w.model.menu.now // стоит сейчас
 									readonly property string key: modelData.key ? modelData.key + " " : ""
 									readonly property var bg: cur ? Theme.inactiveTint : undefined
 									segs: [
 										{ t: cur ? "    › " : "      ", c: Theme.gray3, bg: bg },
 										{ t: key, c: cur ? Theme.gray3 : Theme.gray1, bg: bg },
-										{ t: w.model.pad(modelData.label, frame.innerCols - 6 - key.length), c: cur ? Theme.gray3 : Theme.gray2, bg: bg }
+										{ t: (set ? Theme.glyphActive : Theme.glyphInactive) + " ", c: set ? Theme.active : Theme.inactive, bg: bg },
+										{ t: w.model.pad(modelData.label, frame.innerCols - 8 - key.length), c: cur ? Theme.gray3 : Theme.gray2, bg: bg }
 									]
 								}
 							}
