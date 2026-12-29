@@ -66,7 +66,7 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **clock** | System control | Clock, alarms, timers, stopwatch and calendar | Ready | `Win+W` |
 | **powermenu** | System control | Sleep, log out, restart, shut down and update, now or with a delay | Ready | `Win+O` |
 | **volume** | System control | Sound: output, input and the volume of individual programs | Ready | `Win+Shift+V` |
-| **wifi** | System control | Wi-Fi networks and VPN over WireGuard; Bluetooth is planned | Ready | From launch |
+| **wifi** | System control | Wi-Fi networks, VPN over WireGuard, Bluetooth devices | Ready | From launch |
 | **mnt** | System control | Disks and flash drives: mounting and ejecting | Ready | Command `mnt` |
 | **clip** | System control | Clipboard history | Ready | `Win+V` |
 | **herald** | System control | Notifications: history, permissions for programs and a quiet mode | Ready | `Win+N` |
