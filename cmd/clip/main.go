@@ -1,35 +1,23 @@
 // clip — история буфера обмена MOS (win+v).
 //
-//	clip          — само меню (в окне, которое держит служба mos-clip)
-//	clip --toggle — win+v: показать, спрятать или перенести окно меню
+//	clip         — меню в терминале
+//	clip --panel — в окне графического слоя: так его открывает win+v
 //
 // Историю пишет cliphist (служба mos-clipboard), clip её показывает:
-// Enter кладёт запись обратно в буфер. Окно — то же окно-меню, что у
-// launch (internal/menuwin).
+// Enter кладёт запись обратно в буфер. Окно — общее с launch
+// (internal/menuwin).
 package main
 
 import (
 	"fmt"
 	"os"
 
-	tea "charm.land/bubbletea/v2"
-
 	"mos/internal/menuwin"
 	"mos/internal/theme"
 )
 
-// menu — окно clip: служба, которая его держит, и его app_id в sway.
-var menu = menuwin.Window{Unit: "mos-clip.service", AppID: "mos-clip"}
-
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--toggle" {
-		if err := menu.Toggle(true); err != nil {
-			fmt.Fprintln(os.Stderr, "clip: "+err.Error())
-			os.Exit(1)
-		}
-		return
-	}
-	if _, err := tea.NewProgram(newModel()).Run(); err != nil {
+	if err := menuwin.Run(newModel()); err != nil {
 		fmt.Fprintln(os.Stderr, theme.New().Error.Render("clip: "+err.Error()))
 		os.Exit(1)
 	}

@@ -32,10 +32,10 @@ var ipcMagic = []byte("i3-ipc")
 
 // window — окно sway.
 type window struct {
-	ID        int64  // con_id
-	AppID     string // app_id (Wayland)
-	Class     string // класс окна X11 (XWayland)
-	Workspace int64  // рабочий стол, на котором окно
+	ID    int64  // con_id
+	AppID string // app_id (Wayland)
+	Class string // класс окна X11 (XWayland)
+	Here  bool   // на рабочем столе, где сейчас фокус
 }
 
 // windowsMsg — окна sway сейчас (err — sway недоступен).
@@ -134,13 +134,15 @@ func parseTree(data []byte) ([]window, error) {
 		return nil, err
 	}
 	var out []window
-	var walk func(n node, ws int64)
-	walk = func(n node, ws int64) {
+	desks := 0 // первый рабочий стол по порядку фокуса — тот, где он сейчас
+	var walk func(n node, here bool)
+	walk = func(n node, here bool) {
 		if n.Type == "workspace" {
-			ws = n.ID
+			desks++
+			here = desks == 1
 		}
 		if (n.Type == "con" || n.Type == "floating_con") && (n.AppID != "" || n.WinProps.Class != "") {
-			out = append(out, window{ID: n.ID, AppID: n.AppID, Class: n.WinProps.Class, Workspace: ws})
+			out = append(out, window{ID: n.ID, AppID: n.AppID, Class: n.WinProps.Class, Here: here})
 		}
 		// Кого в focus нет (спрятанное в scratchpad), тот — в конце.
 		place := func(c node) int {
@@ -152,10 +154,10 @@ func parseTree(data []byte) ([]window, error) {
 		kids := slices.Concat(n.Nodes, n.Floating)
 		slices.SortStableFunc(kids, func(a, b node) int { return place(a) - place(b) })
 		for _, c := range kids {
-			walk(c, ws)
+			walk(c, here)
 		}
 	}
-	walk(root, 0)
+	walk(root, false)
 	return out, nil
 }
 
@@ -316,15 +318,10 @@ func nextWindow(a app, wins []window) (w window, ok bool) {
 }
 
 // lastWindow — номер окна, из которого открыли лаунчер: первое по фокусу на
-// этом же рабочем столе, сам лаунчер не в счёт. 0 — стол был пуст.
+// рабочем столе, где фокус (сам лаунчер — не окно sway). 0 — стол пуст.
 func lastWindow(wins []window) int64 {
-	for _, w := range wins {
-		if w.Workspace != wins[0].Workspace {
-			break
-		}
-		if w.AppID != menu.AppID {
-			return w.ID
-		}
+	if len(wins) > 0 && wins[0].Here {
+		return wins[0].ID
 	}
 	return 0
 }

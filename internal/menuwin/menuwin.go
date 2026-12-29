@@ -1,263 +1,222 @@
-// Package menuwin — окно-меню MOS, которое живёт весь сеанс скрытым:
-// обычное плавающее kitty-окно, его держит в scratchpad sway служба
-// systemd, а клавиша (win+d — launch, win+v — clip) показывает и прячет
-// его через sway мгновенно, без запуска заново. Окно одно; где оно —
-// спрашивается у sway.
+// Package menuwin — окно-меню MOS: launch (win+d) и clip (win+v). Окно рисует
+// графический слой (quickshell, dist/quickshell/mos/MenuPanel.qml), а всё
+// остальное — правила, список, вид — обычная программа Bubble Tea. Она
+// живёт, только пока меню открыто: держать её (и терминал для неё) весь
+// сеанс стоило бы больше ста мегабайт на каждое меню.
+//
+// Графический слой запускает программу с --panel и говорит с ней строками
+// JSON: в stdin — события (event), из stdout — изменившиеся строки окна и
+// просьба спрятать его (reply). Без --panel та же программа работает в
+// обычном терминале.
 package menuwin
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// Scratchpad — рабочий стол, где sway держит спрятанные окна.
-const Scratchpad = "__i3_scratch"
+// Flag — с ним программу запускает графический слой.
+const Flag = "--panel"
 
-// Window — окно-меню: служба systemd, которая его держит, и его app_id в sway.
-type Window struct {
-	Unit  string // например mos-launch.service
-	AppID string // например mos-launch
+// Model — меню. Busy — есть незаконченное дело (чтение, запись): пока оно
+// идёт, программа спрятанного меню не выходит.
+type Model interface {
+	tea.Model
+	Busy() bool
 }
 
-// Что сделать по клавише меню.
-const (
-	ToggleOpen  = iota // открыть
-	ToggleHide         // спрятать
-	ToggleBring        // перенести на этот стол
-	ToggleShow         // достать из scratchpad
-	ToggleFocus        // уже здесь: только дать фокус
-)
+// linger — сколько программа ждёт после того, как меню спрятали: за это время
+// успевает уйти уведомление об ошибке (notify ждёт до 5 секунд), а меню,
+// открытое снова, появляется без запуска. Переменная — для тестов.
+var linger = 6 * time.Second
 
-// Decide — что сделать по клавише меню: по дереву окон sway.
-//   - окна нет — открыть (единственный медленный случай: запускается
-//     служба с окном);
-//   - окно на этом рабочем столе — спрятать в scratchpad (окно живёт
-//     дальше, его просто не видно); hide == false — только дать фокус;
-//   - окно спрятано — достать: sway ставит его на активный стол, то есть
-//     на активный монитор (так меню открывается там, где фокус);
-//   - окно на другом столе — перенести сюда.
-func (w Window) Decide(tree Node, hide bool) (what int, id int64, ws string) {
-	n, at, ok := Find(tree, func(n Node) bool { return n.AppID == w.AppID })
-	if !ok {
-		return ToggleOpen, 0, ""
+// inPanel — программа работает в окне графического слоя, а не в терминале.
+var inPanel bool
+
+// Run — работа меню до выхода: в терминале или, с --panel, в окне графического
+// слоя.
+func Run(m Model) error {
+	if len(os.Args) > 1 && os.Args[1] == Flag {
+		return runPanel(m, os.Stdin, os.Stdout)
 	}
-	here := FocusedWorkspace(tree)
-	switch {
-	case at.Name == Scratchpad:
-		return ToggleShow, n.ID, here
-	case at.Name == here && hide:
-		return ToggleHide, n.ID, here
-	case at.Name == here:
-		return ToggleFocus, n.ID, here
-	}
-	return ToggleBring, n.ID, here
+	_, err := tea.NewProgram(m).Run()
+	return err
 }
 
-// Toggle — клавиша меню. Показанное окно ставится по центру монитора, где
-// фокус. Без sway узнать, где окно, нельзя — тогда просто открыть (уже
-// открытое systemd второй раз не запустит).
-func (w Window) Toggle(hide bool) error {
-	start := func() error {
-		exec.Command("systemctl", "--user", "reset-failed", w.Unit).Run() // после неудачных запусков
-		return exec.Command("systemctl", "--user", "start", w.Unit).Run()
-	}
-	sock := Socket()
-	if sock == "" {
-		return start()
-	}
-	tree, err := Tree(sock)
-	if err != nil {
-		return start()
-	}
-	what, id, ws := w.Decide(tree, hide)
-	switch what {
-	case ToggleOpen:
-		// Новое окно правило sway сразу прячет в scratchpad (так служба
-		// держит его скрытым с начала сеанса): дождаться и показать.
-		if err := start(); err != nil {
-			return err
-		}
-		if id, ok := w.wait(sock); ok {
-			return Msg(sock, showCmd(id))
-		}
-		return nil
-	case ToggleHide:
-		return Msg(sock, fmt.Sprintf("[con_id=%d] move scratchpad", id))
-	case ToggleShow:
-		return Msg(sock, showCmd(id))
-	case ToggleFocus:
-		return Msg(sock, fmt.Sprintf("[con_id=%d] focus", id))
-	}
-	return Msg(sock, fmt.Sprintf("[con_id=%d] move container to workspace %s, focus, move position center", id, Quote(ws)))
-}
+// HideMsg — меню просит спрятать его окно.
+type HideMsg struct{}
 
-// showCmd — достать окно из scratchpad: sway ставит его на рабочий стол
-// в фокусе, то есть на активный монитор, — и по центру этого монитора.
-func showCmd(id int64) string {
-	return fmt.Sprintf("[con_id=%d] scratchpad show, move position center", id)
-}
-
-// wait ждёт, пока окно меню появится в sway (запуск kitty — доли
-// секунды), но не дольше 3 секунд.
-func (w Window) wait(sock string) (int64, bool) {
-	for range 60 {
-		if tree, err := Tree(sock); err == nil {
-			if n, _, ok := Find(tree, func(n Node) bool { return n.AppID == w.AppID }); ok {
-				return n.ID, true
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return 0, false
-}
-
-// HideMsg — окно меню спрятано (или не спряталось: Err).
-type HideMsg struct{ Err error }
-
-// Hide прячет окно меню, в котором работает программа: sway уносит его
-// в scratchpad. Программа запущена не в своём окне (в обычном терминале) —
-// она просто выходит.
-func (w Window) Hide() tea.Cmd {
-	if os.Getenv("KITTY_WINDOW_ID") == "" {
+// Hide прячет окно меню. Программа запущена в обычном терминале — она просто
+// выходит.
+func Hide() tea.Cmd {
+	if !inPanel {
 		return tea.Quit
 	}
-	return func() tea.Msg {
-		own, err := w.hideOwn()
-		if err == nil && !own {
-			return tea.Quit()
-		}
-		return HideMsg{err}
-	}
+	return func() tea.Msg { return HideMsg{} }
 }
 
-// hideOwn уносит в scratchpad окно меню, если программа работает в нём:
-// окно с app_id меню, чей PID (kitty) — родительский для программы.
-// own — окно своё; нет — значит, программа запущена в обычном терминале,
-// и его окно прятать нельзя.
-func (w Window) hideOwn() (own bool, err error) {
-	sock := Socket()
-	if sock == "" {
-		return false, nil
-	}
-	tree, err := Tree(sock)
-	if err != nil {
-		return false, err
-	}
-	pid := os.Getppid()
-	n, _, ok := Find(tree, func(n Node) bool { return n.AppID == w.AppID && n.PID == pid })
-	if !ok {
-		return false, nil
-	}
-	return true, Msg(sock, fmt.Sprintf("[con_id=%d] move scratchpad", n.ID))
+// event — что случилось с окном.
+//
+//	show  — окно открыли, оно cols × rows знаков
+//	hide  — окно спрятали
+//	key   — клавиша (key.go)
+//	paste — вставка текста
+type event struct {
+	Type string `json:"type"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+	Text string `json:"text"`
+	keyEvent
 }
 
-// FocusedWorkspace — имя рабочего стола, где сейчас фокус.
-func FocusedWorkspace(root Node) string {
-	var walk func(n, cur Node) (string, bool)
-	walk = func(n, cur Node) (string, bool) {
-		if n.Type == "workspace" {
-			cur = n
-		}
-		if n.Focused {
-			return cur.Name, true
-		}
-		for _, c := range append(n.Nodes, n.Floating...) {
-			if name, ok := walk(c, cur); ok {
-				return name, true
+// reply — что показать: изменившиеся строки по номерам; Hide — спрятать окно.
+type reply struct {
+	Rows map[int][]seg `json:"rows,omitempty"`
+	Hide bool          `json:"hide,omitempty"`
+}
+
+type (
+	eofMsg    struct{} // графический слой закрылся
+	lingerMsg int      // спрятанному меню пора выйти; число — какой это показ
+)
+
+// panel — меню в окне графического слоя: переводит события окна в сообщения
+// Bubble Tea, а вид — в строки из цветных частей.
+type panel struct {
+	m     Model
+	out   *json.Encoder
+	shown bool
+	shows int      // который по счёту показ
+	last  []string // что уже на экране, по строкам
+}
+
+func runPanel(m Model, in io.Reader, out io.Writer) error {
+	inPanel = true
+	p := tea.NewProgram(&panel{m: m, out: json.NewEncoder(out)},
+		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer())
+	go func() {
+		sc := bufio.NewScanner(in)
+		sc.Buffer(nil, 64<<20) // вставить могут и очень длинное
+		for sc.Scan() {
+			var e event
+			if json.Unmarshal(sc.Bytes(), &e) == nil {
+				p.Send(e)
 			}
 		}
-		return "", false
+		p.Send(eofMsg{})
+	}()
+	_, err := p.Run()
+	return err
+}
+
+func (p *panel) Init() tea.Cmd { return p.m.Init() }
+
+func (p *panel) View() tea.View { return tea.NewView("") } // рисует графический слой
+
+func (p *panel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
+	case event:
+		cmd = p.event(msg)
+	case tea.WindowSizeMsg: // размер терминала, которого нет; настоящий — в show
+	case HideMsg:
+		if p.shown {
+			p.out.Encode(reply{Hide: true})
+			cmd = p.hide()
+		}
+	case eofMsg:
+		cmd = p.hide()
+	case lingerMsg:
+		switch {
+		case p.shown || int(msg) != p.shows: // снова открыли
+		case p.m.Busy():
+			cmd = p.wait(time.Second)
+		default:
+			return p, tea.Quit
+		}
+	default:
+		cmd = p.feed(msg)
 	}
-	name, _ := walk(root, Node{})
-	return name
+	p.draw()
+	return p, cmd
 }
 
-// Quote — имя рабочего стола в кавычках для команды sway.
-func Quote(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
-}
-
-// Msg — команда sway.
-func Msg(sock, cmd string) error { return exec.Command("swaymsg", "-s", sock, cmd).Run() }
-
-// Tree — дерево окон sway.
-func Tree(sock string) (Node, error) {
-	var tree Node
-	out, err := exec.Command("swaymsg", "-s", sock, "-t", "get_tree", "-r").Output()
-	if err == nil {
-		err = json.Unmarshal(out, &tree)
+// feed передаёт сообщения меню.
+func (p *panel) feed(msgs ...tea.Msg) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, msg := range msgs {
+		m, cmd := p.m.Update(msg)
+		p.m = m.(Model)
+		cmds = append(cmds, cmd)
 	}
-	return tree, err
+	return tea.Batch(cmds...)
 }
 
-// Node — узел дерева окон sway (swaymsg -t get_tree), только нужное.
-type Node struct {
-	ID       int64  `json:"id"`
-	Type     string `json:"type"`
-	Name     string `json:"name"`
-	AppID    string `json:"app_id"`
-	PID      int    `json:"pid"`
-	Focused  bool   `json:"focused"`
-	Rect     Rect   `json:"rect"`
-	Window   Rect   `json:"window_rect"` // сама программа, без рамок окна
-	Nodes    []Node `json:"nodes"`
-	Floating []Node `json:"floating_nodes"`
-}
-
-// Rect — прямоугольник в пикселях.
-type Rect struct {
-	X      int `json:"x"`
-	Y      int `json:"y"`
-	Width  int `json:"width"`
-	Height int `json:"height"`
-}
-
-// Found — найденное окно: плавающее ли оно.
-type Found struct {
-	Node
-	Floating bool
-}
-
-// Find ищет окно, для которого match верно, и его рабочий стол.
-func Find(root Node, match func(Node) bool) (w Found, ws Node, ok bool) {
-	var walk func(n, cur Node, floating bool) bool
-	walk = func(n, cur Node, floating bool) bool {
-		if n.Type == "workspace" {
-			cur = n
+func (p *panel) event(e event) tea.Cmd {
+	switch e.Type {
+	case "show":
+		p.shown = true
+		p.shows++
+		p.last = nil
+		return p.feed(tea.KeyboardEnhancementsMsg{Flags: ansi.KittyReportEventTypes},
+			tea.WindowSizeMsg{Width: e.Cols, Height: e.Rows}, tea.FocusMsg{})
+	case "hide":
+		return p.hide()
+	case "paste":
+		return p.feed(tea.PasteMsg{Content: e.Text})
+	case "key":
+		k, ok := e.key(e.Text)
+		switch {
+		case !ok:
+		case e.Up:
+			return p.feed(tea.KeyReleaseMsg(k))
+		default:
+			return p.feed(tea.KeyPressMsg(k))
 		}
-		if n.Type == "con" || n.Type == "floating_con" {
-			if match(n) {
-				w, ws, ok = Found{n, floating}, cur, true
-				return true
-			}
-		}
-		for _, c := range n.Nodes {
-			if walk(c, cur, floating) {
-				return true
-			}
-		}
-		for _, c := range n.Floating {
-			if walk(c, cur, true) {
-				return true
-			}
-		}
-		return false
 	}
-	walk(root, Node{}, false)
-	return
+	return nil
 }
 
-// Socket — сокет sway. Окно запускает systemd, а не sway, поэтому
-// SWAYSOCK может и не быть: тогда сокет ищется там, где sway его создаёт
-// ($XDG_RUNTIME_DIR/sway-ipc.<uid>.<pid>.sock), у живого sway.
+func (p *panel) hide() tea.Cmd {
+	p.shown = false
+	return tea.Batch(p.feed(tea.BlurMsg{}), p.wait(linger))
+}
+
+func (p *panel) wait(d time.Duration) tea.Cmd {
+	n := p.shows
+	return tea.Tick(d, func(time.Time) tea.Msg { return lingerMsg(n) })
+}
+
+// draw отправляет строки, которые изменились.
+func (p *panel) draw() {
+	if !p.shown {
+		return
+	}
+	lines := strings.Split(p.m.View().Content, "\n")
+	changed := map[int][]seg{}
+	for i, l := range lines {
+		if i >= len(p.last) || p.last[i] != l {
+			changed[i] = segments(l)
+		}
+	}
+	p.last = lines
+	if len(changed) > 0 {
+		p.out.Encode(reply{Rows: changed})
+	}
+}
+
+// Socket — сокет sway. Если SWAYSOCK нет, сокет ищется там, где sway его
+// создаёт ($XDG_RUNTIME_DIR/sway-ipc.<uid>.<pid>.sock), у живого sway.
 func Socket() string {
 	if s := os.Getenv("SWAYSOCK"); s != "" {
 		return s

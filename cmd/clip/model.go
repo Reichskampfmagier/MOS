@@ -90,6 +90,9 @@ func newModel() model {
 	return model{sums: &sums{}, busy: true, opened: true, sty: theme.New(), now: time.Now()}
 }
 
+// Busy — идёт чтение или действие (menuwin.Model).
+func (m model) Busy() bool { return m.busy }
+
 func (m model) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, m.load("")) }
 
 // reload заново читает историю и закрепы; потом выбирается строка keep
@@ -222,7 +225,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.busy = false
 		m.reset()
-		return m, menu.Hide()
+		return m, menuwin.Hide()
 
 	case doneMsg:
 		if msg.err != nil {
@@ -230,11 +233,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		cmd := m.reload(msg.keep)
 		return m, cmd
-
-	case menuwin.HideMsg:
-		if msg.Err != nil {
-			m.err = "hide · " + msg.Err.Error()
-		}
 
 	case tea.KeyReleaseMsg:
 		if k := theme.Key(tea.KeyPressMsg(msg)); m.help && m.releases && (k == "alt+h" || k == "h") {
@@ -361,7 +359,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "ctrl+c":
 		m.reset()
-		return m, menu.Hide()
+		return m, menuwin.Hide()
 	case "enter":
 		return m.copySelected()
 	case "alt+f": // закрепить или снять закреп

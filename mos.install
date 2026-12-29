@@ -77,6 +77,14 @@ post_upgrade() {
     and the clock service (running timers and alarms are kept):
       systemctl --user restart mos-clockd
 MSG
+	# До r278 launch и clip держали по скрытому терминалу; теперь их окна рисует mos-shell.
+	if [ "$(vercmp "$2" r278)" -lt 0 ]; then
+		cat <<'MSG'
+==> launch and clip no longer keep a hidden terminal. Close the old ones and reload the shortcuts:
+      systemctl --user stop mos-launch mos-clip
+      swaymsg reload
+MSG
+	fi
 }
 
 # post_remove — /etc/os-release принадлежал пакету, pacman его удалил: вернуть архиеву ссылку.

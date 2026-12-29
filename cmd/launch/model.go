@@ -82,6 +82,9 @@ func newModel(apps []app, st state, stateErr error) model {
 	return m
 }
 
+// Busy — приложение запускается или состояние ещё не записано (menuwin.Model).
+func (m model) Busy() bool { return m.opening || m.syncing }
+
 func (m model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, loadWindows(), func() tea.Msg {
 		conn, _ := watchWindows() // sway недоступен — просто без отметок «запущено»
@@ -316,7 +319,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.failed("focus · " + msg.err.Error())
 		}
 		m.reset()
-		return m, menu.Hide()
+		return m, menuwin.Hide()
 
 	case launchedMsg:
 		m.opening = false
@@ -326,12 +329,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		now := time.Now()
 		save := m.change(func(s *state) { s.launched(msg.id, now) })
 		m.reset()
-		return m, tea.Batch(save, menu.Hide())
-
-	case menuwin.HideMsg:
-		if msg.Err != nil {
-			m.err = "hide · " + msg.Err.Error()
-		}
+		return m, tea.Batch(save, menuwin.Hide())
 
 	case tea.KeyReleaseMsg:
 		// Отпустили h (Alt могли отпустить раньше) — сетка подсказок уходит.
@@ -380,7 +378,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "ctrl+c":
 		m.reset()
-		return m, menu.Hide()
+		return m, menuwin.Hide()
 	case "enter":
 		if a, ok := m.selected(); ok {
 			return m.start(a, open)

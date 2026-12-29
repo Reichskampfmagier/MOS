@@ -4,12 +4,13 @@
 // ужелтение экрана, принудительное меню выключения) и охрана neugier-guard
 // (рамка и невидимые окна, которые забирают ввод);
 // закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a);
-// уведомления herald (win+n).
+// уведомления herald (win+n); окна меню launch (win+d) и clip (win+v).
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
 // посреди обновления пакета, пока pacman подменяет файлы, и падает на
 // недописанном («EyeSaver is not a type»). Новая версия берётся после
 // systemctl --user restart mos-shell (об этом пишет установщик).
+import QtQuick
 import Quickshell
 import Quickshell.Io
 
@@ -27,6 +28,19 @@ ShellRoot {
 		guarded: neugierGuard.armed || !neugierGuard.ready
 	}
 	HeraldServer { model: herald.model }
+	Menus {
+		id: menus
+		focusedScreen: herald.focusedScreen
+		guarded: herald.guarded
+		onOpened: herald.model.hide()
+	}
+	Connections { // окно с вводом на экране одно
+		target: herald.model
+		function onOpenChanged() {
+			if (herald.model.open)
+				menus.hide()
+		}
+	}
 	EyeSaver { id: eyeSaver; guarded: neugierGuard.armed; secure: screenLock.secure }
 	SleepSaver { guarded: neugierGuard.armed }
 	NeugierGuard { id: neugierGuard; covered: eyeSaver.locked; secure: screenLock.secure }

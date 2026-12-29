@@ -131,9 +131,9 @@ package() {
 	# Компактный терминал: настройки kitten quick-access-terminal по умолчанию (клавиши win+shift+enter и win+enter — в правилах sway ниже).
 	install -Dm644 dist/kitty/quick-access-terminal.conf "$pkgdir/etc/xdg/kitty/quick-access-terminal.conf"
 
-	# Лаунчер (win+d). Служба mos-launch (держит окно скрытым) и правило sway — ниже, со всеми.
+	# Лаунчер (win+d): окно рисует графический слой, правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/launch" "$pkgdir/usr/bin/launch"
-	# История буфера обмена (win+v): службы mos-clipboard (запись, cliphist) и mos-clip (окно меню) и правило sway — ниже, со всеми.
+	# История буфера обмена (win+v): окно рисует графический слой, служба mos-clipboard (запись, cliphist) и правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/clip" "$pkgdir/usr/bin/clip"
 	# Полноэкранные утилиты MOS (map, clock, powermenu, wifi, volume, superfetch, lagezentrum) — обычные .desktop-файлы: их видят лаунчер и другие меню.
 	install -Dm644 -t "$pkgdir/usr/share/applications" dist/applications/*.desktop

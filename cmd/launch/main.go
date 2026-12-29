@@ -1,20 +1,17 @@
 // launch — меню запуска приложений MOS (win+d).
 //
-//	launch          — само меню (в окне, которое держит служба mos-launch)
-//	launch --toggle — win+d: показать, спрятать или перенести окно меню
-//	launch --list   — какие приложения видит лаунчер
+//	launch         — меню в терминале
+//	launch --panel — в окне графического слоя: так его открывает win+d
+//	launch --list  — какие приложения видит лаунчер
 //
-// Окно — обычное плавающее kitty-окно (правило sway), его держит скрытым
-// в scratchpad служба mos-launch; win+d показывает и прячет его через
-// sway (internal/menuwin) — та же схема, что у часов.
+// Окно — общее с clip (internal/menuwin).
 package main
 
 import (
 	"fmt"
 	"os"
 
-	tea "charm.land/bubbletea/v2"
-
+	"mos/internal/menuwin"
 	"mos/internal/theme"
 )
 
@@ -25,15 +22,8 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "--toggle" {
-		if err := menu.Toggle(true); err != nil {
-			fmt.Fprintln(os.Stderr, "launch: "+err.Error())
-			os.Exit(1)
-		}
-		return
-	}
 	st, err := loadState()
-	if _, err := tea.NewProgram(newModel(loadApps(systemEnv()), st, err)).Run(); err != nil {
+	if err := menuwin.Run(newModel(loadApps(systemEnv()), st, err)); err != nil {
 		fail(err)
 	}
 }

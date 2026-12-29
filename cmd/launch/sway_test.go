@@ -39,7 +39,7 @@ func TestParseTree(t *testing.T) {
 	if !slices.Equal(ids, []int64{95, 94, 78, 39, 60, 61, 92}) {
 		t.Errorf("order %v", ids)
 	}
-	if wins[4].Class != "Steam" || wins[4].Workspace != 6 {
+	if wins[4].Class != "Steam" || wins[4].Here || !wins[3].Here {
 		t.Errorf("steam: %+v", wins[4])
 	}
 }
@@ -76,12 +76,11 @@ func TestWindowsOf(t *testing.T) {
 }
 
 // Enter ведёт в последнее окно приложения, а из него самого — в следующее:
-// повторный Enter обходит все. Лаунчер в фокусе не мешает.
+// повторный Enter обходит все.
 func TestNextWindow(t *testing.T) {
 	a := app{ID: "x.desktop"}
-	const ws, other = 1, 2
-	l := window{ID: 50, AppID: menu.AppID, Workspace: ws}
-	x := func(id, ws int64) window { return window{ID: id, AppID: "x", Workspace: ws} }
+	const here, other = true, false
+	x := func(id int64, here bool) window { return window{ID: id, AppID: "x", Here: here} }
 	next := func(wins ...window) int64 {
 		w, ok := nextWindow(a, wins)
 		if !ok {
@@ -89,26 +88,36 @@ func TestNextWindow(t *testing.T) {
 		}
 		return w.ID
 	}
-	if got := next(l, window{ID: 9, AppID: "y", Workspace: ws}, x(2, ws), x(1, ws)); got != 2 {
+	if got := next(window{ID: 9, AppID: "y", Here: true}, x(2, here), x(1, here)); got != 2 {
 		t.Errorf("from another app: %d, want the recent 2", got)
 	}
-	if got := next(l, x(1, other), x(2, other)); got != 1 {
+	if got := next(x(1, other), x(2, other)); got != 1 {
 		t.Errorf("from an empty workspace: %d, want the recent 1", got)
 	}
 	// Круг: после каждого Enter выбранное окно — самое недавнее.
-	wins := []window{x(1, ws), x(2, ws), x(3, ws)}
+	wins := []window{x(1, here), x(2, here), x(3, here)}
 	var seen []int64
 	for range 4 {
-		id := next(append([]window{l}, wins...)...)
+		id := next(wins...)
 		seen = append(seen, id)
 		i := slices.IndexFunc(wins, func(w window) bool { return w.ID == id })
-		wins = slices.Insert(slices.Delete(wins, i, i+1), 0, x(id, ws))
+		wins = slices.Insert(slices.Delete(wins, i, i+1), 0, x(id, here))
 	}
 	if !slices.Equal(seen, []int64{2, 3, 1, 2}) {
 		t.Errorf("repeated enter: %v", seen)
 	}
-	if _, ok := nextWindow(a, []window{l}); ok {
-		t.Error("not running")
+	if _, ok := nextWindow(a, nil); ok {
+		t.Error("no windows, but one was found")
+	}
+}
+
+// Фокус на пустом рабочем столе: ни одно окно не «здесь».
+func TestParseTreeEmptyDesk(t *testing.T) {
+	wins, err := parseTree([]byte(`{"type":"root","focus":[1],"nodes":[{"id":1,"type":"output","focus":[3,2],"nodes":[
+		{"id":2,"type":"workspace","focus":[5],"nodes":[{"id":5,"type":"con","app_id":"x"}]},
+		{"id":3,"type":"workspace","focus":[],"nodes":[]}]}]}`))
+	if err != nil || len(wins) != 1 || wins[0].Here {
+		t.Fatalf("%v %v", wins, err)
 	}
 }
 
