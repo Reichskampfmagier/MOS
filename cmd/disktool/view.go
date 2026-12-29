@@ -31,7 +31,6 @@ import (
 const (
 	textW   = 58 // ширина текста
 	labelIn = 2  // отступ подписей
-	valCol  = 18 // начало значений автоочистки
 	headH   = 4  // заголовок, место на двух разделах, вкладки
 	minBody = 15 // высота сводки: окно не прыгает, пока место считается
 	sizeW   = 9  // «999.9 GB» справа
@@ -230,6 +229,11 @@ func (m model) autoBody(w int) []line {
 			out = append(out, m.rule(w), m.title("/"))
 		}
 		out = append(out, line{m.autoLine(r, i, w), i})
+		if m.choice != nil && m.tab == tabAuto && i == m.cursor {
+			for _, l := range m.st.ChoiceLines(*m.choice) {
+				out = append(out, line{strings.Repeat(" ", 2*labelIn) + l, -1})
+			}
+		}
 	}
 	return append(out, m.rule(w), line{strings.Repeat(" ", labelIn) + fg(m.st.Gray[1], "checked once a day"), -1})
 }
@@ -242,36 +246,23 @@ func (m model) on(i int) (bg lipgloss.Style, cur string) {
 	return lipgloss.NewStyle(), "  "
 }
 
+// autoLine — строка настройки: глиф, имя, справа — текущее значение.
 func (m model) autoLine(r autoRow, i, w int) string {
-	st, sel := m.st, m.tab == tabAuto && i == m.cursor
+	st := m.st
 	bg, cur := lipgloss.NewStyle(), "  "
 	if m.tab == tabAuto {
 		bg, cur = m.on(i)
 	}
-	now := r.get(m.autoHome, m.autoRoot)
-	if sel && m.choosing {
-		now = r.values[m.choice]
+	v := r.get(m.autoHome, m.autoRoot)
+	state, value := theme.Active, r.label(v)
+	if v == 0 {
+		state = theme.Inactive
 	}
-	s := bg.Foreground(st.Gray[3]).Render(cur + pad(r.name, valCol-labelIn))
-	for _, v := range r.values {
-		state := theme.Active
-		if v == 0 {
-			state = theme.Inactive
-		}
-		if v == now && sel && m.choosing && !theme.BlinkOn(m.now, m.picked) {
-			s += st.ButtonFaded(state, r.label(v), true)
-		} else {
-			s += st.Button(state, r.label(v), v == now)
-		}
+	if m.saving && i == m.cursor {
+		value = "saving…"
 	}
-	tail := r.tail
-	if sel && m.saving {
-		tail = "saving…"
-	}
-	if tail != "" {
-		s += bg.Foreground(st.Gray[1]).Render(" " + tail)
-	}
-	return s + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(s), 0)))
+	return bg.Foreground(st.Gray[3]).Render(cur) + bg.Foreground(st.Color(state)).Render(theme.Glyph(state)+" ") +
+		bg.Foreground(st.Gray[3]).Render(pad(r.name, max(w-4-lipgloss.Width(value), 0))) + bg.Foreground(st.Color(state)).Render(value)
 }
 
 func (m model) manualBody(w int) []line {

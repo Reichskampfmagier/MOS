@@ -101,9 +101,7 @@ type model struct {
 	autoHome       disktool.Auto
 	autoRoot       disktool.Auto
 	marked         map[string]bool // отмеченные строки очистки (Item.Key)
-	choosing       bool            // выбирается значение строки автоочистки
-	choice         int
-	picked         time.Time
+	choice         *theme.Choice   // открытый список значений строки автоочистки
 	saving         bool
 	unlocked       bool              // строка clear открыта: Enter запустит
 	steps          [][]disktool.Item // очистка идёт: что осталось, первое — сейчас
@@ -157,7 +155,7 @@ func (m model) waitAuth() tea.Cmd {
 func (m model) cleaning() bool { return len(m.steps) > 0 }
 
 func (m *model) tick() tea.Cmd {
-	if m.ticking || !(m.cleaning() || m.choosing || m.auth != nil) {
+	if m.ticking || !(m.cleaning() || m.auth != nil) {
 		return nil
 	}
 	m.ticking = true
@@ -310,7 +308,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	switch {
 	case m.auth != nil:
 		return m.authKey(msg, k)
-	case m.choosing:
+	case m.choice != nil:
 		return m.choiceKey(k)
 	case m.unlocked:
 		// Открыта строка clear: Enter запускает, повторное X ничего не
@@ -349,8 +347,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.cursor = max(min(m.cursor+1, m.rows()-1), 0)
 	case "enter", "f":
 		if m.tab == tabAuto && !m.saving {
-			r := autoRows[m.cursor]
-			m.choosing, m.choice, m.picked = true, slices.Index(r.values, r.get(m.autoHome, m.autoRoot)), time.Now()
+			m.choice = autoRows[m.cursor].choice(m.autoHome, m.autoRoot)
 		}
 	case "space":
 		if m.tab == tabManual && !m.cleaning() && !m.stale && m.cursor < len(m.items()) {
@@ -373,32 +370,24 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	return m, nil
 }
 
-// choiceKey — выбор значения автоочистки: сохраняет Enter.
+// choiceKey — клавиша в открытом списке значений.
 func (m model) choiceKey(k string) (model, tea.Cmd) {
-	r := autoRows[m.cursor]
-	switch k {
-	case "esc", "backspace", "q":
-		m.choosing = false
-	case "left":
-		m.choice, m.picked = max(m.choice-1, 0), time.Now()
-	case "right":
-		m.choice, m.picked = min(m.choice+1, len(r.values)-1), time.Now()
-	case "enter", "f":
-		m.choosing = false
-		v := r.values[m.choice]
-		if v == r.get(m.autoHome, m.autoRoot) {
-			return m, nil
-		}
-		m.saving = true
-		b := m.b
-		return m, func() tea.Msg {
-			if r.root {
-				return savedMsg{b.saveRoot(r.kind, v)}
-			}
-			return savedMsg{b.saveHome(func(a *disktool.Auto) { r.kind.Set(a, v) })}
-		}
+	r, c := autoRows[m.cursor], *m.choice
+	picked, done := c.Press(k)
+	if m.choice = &c; done {
+		m.choice = nil
 	}
-	return m, nil
+	if picked < 0 || r.values[picked] == r.get(m.autoHome, m.autoRoot) {
+		return m, nil
+	}
+	m.saving = true
+	b, v := m.b, r.values[picked]
+	return m, func() tea.Msg {
+		if r.root {
+			return savedMsg{b.saveRoot(r.kind, v)}
+		}
+		return savedMsg{b.saveHome(func(a *disktool.Auto) { r.kind.Set(a, v) })}
+	}
 }
 
 // startCleaning — сначала системное: пароль спрашивается в начале, а не
@@ -478,15 +467,15 @@ func (m model) hints() []theme.KeyHint {
 	switch {
 	case m.auth != nil:
 		return []theme.KeyHint{{Key: "enter", Do: "confirm"}, {Key: "esc", Do: "cancel"}}
-	case m.choosing:
-		return []theme.KeyHint{{Key: "←→", Do: "choose"}, {Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"}}
+	case m.choice != nil:
+		return theme.ChoiceHints
 	case m.unlocked:
 		return []theme.KeyHint{{Key: "enter", Do: "clear"}, {Key: "esc", Do: "lock"}}
 	}
 	tail := []theme.KeyHint{{Key: "←→", Do: "tabs"}, {Key: "q", Do: "quit"}}
 	switch m.tab {
 	case tabAuto:
-		return append([]theme.KeyHint{{Key: "↑↓", Do: "select"}, {Key: "enter", Do: "change"}}, tail...)
+		return append([]theme.KeyHint{{Key: "↑↓", Do: "select"}, {Key: "f", Do: "change"}}, tail...)
 	case tabManual:
 		return append([]theme.KeyHint{{Key: "↑↓", Do: "select"}, {Key: "space", Do: "mark"}, {Key: "x", Do: "unlock clear"}}, tail...)
 	}

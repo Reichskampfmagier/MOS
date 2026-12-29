@@ -138,17 +138,33 @@ func TestSummary(t *testing.T) {
 
 func TestAuto(t *testing.T) {
 	f := newFake()
-	m := press(open(f), "2", "enter", "right", "right")
+	m := press(open(f), "2", "enter", "down", "down")
 	if f.ah != (disktool.Auto{}) {
 		t.Error("saved before enter")
 	}
-	m = press(m, "esc", "enter", "right", "enter")
+	m = press(m, "esc", "f", "down", "enter")
 	if f.ah.Trash != 14 || len(f.calls) != 0 {
 		t.Errorf("home %+v, calls %v", f.ah, f.calls)
 	}
-	m = press(m, "down", "down", "down", "enter", "right", "right", "enter")
+	m = press(m, "down", "down", "down", "enter", "down", "down", "enter")
 	if !slices.Equal(f.calls, []string{"root packages 2"}) || m.autoRoot.Packages != 2 {
 		t.Errorf("calls %v, root %+v", f.calls, m.autoRoot)
+	}
+}
+
+// Стандарт MOS для нескольких вариантов: в строке — текущее значение,
+// варианты — списком под ней.
+func TestAutoChoice(t *testing.T) {
+	f := newFake()
+	f.ah.Trash = 30
+	m := press(open(f), "2")
+	want(t, m, "● trash", "30 days", "○ logs")
+	if strings.Contains(screen(m), "60 days") {
+		t.Error("other values are visible before the list is open")
+	}
+	want(t, press(m, "f"), "o off", "14 days", "60 days")
+	if press(m, "f", "щ"); f.ah.Trash != 0 { // щ — O в русской раскладке
+		t.Errorf("letter did not choose: %+v", f.ah)
 	}
 }
 
