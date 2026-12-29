@@ -43,7 +43,12 @@ func (s Sys) AutoRoot(a Auto) (freed int64, err error) {
 // recordsReads — диск под dir помнит, когда файлы читали.
 func recordsReads(dir string) bool {
 	var fs unix.Statfs_t
-	return unix.Statfs(dir, &fs) == nil && fs.Flags&unix.ST_NOATIME == 0
+	err := unix.Statfs(dir, &fs)
+	for err == unix.ENOENT && dir != "/" { // папки ещё нет — диск той, где она появится
+		dir = filepath.Dir(dir)
+		err = unix.Statfs(dir, &fs)
+	}
+	return err == nil && fs.Flags&unix.ST_NOATIME == 0
 }
 
 // cleanUnused убирает кэши, которые программы не трогали days дней.

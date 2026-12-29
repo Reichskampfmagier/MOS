@@ -20,6 +20,7 @@ type fake struct {
 	v          volumes
 	home, root []disktool.Item
 	ah, ar     disktool.Auto
+	noatime    bool
 	calls      []string
 	fail       map[string]error // шаг очистки по имени первой строки
 }
@@ -44,6 +45,7 @@ func (f *fake) usage(volumes) (home, root disktool.Usage) {
 func (f *fake) items() (home, root []disktool.Item) { return f.home, f.root }
 func (f *fake) autoHome() (disktool.Auto, error)    { return f.ah, nil }
 func (f *fake) autoRoot() (disktool.Auto, error)    { return f.ar, nil }
+func (f *fake) reads() bool                         { return !f.noatime }
 func (f *fake) saveHome(change func(*disktool.Auto)) error {
 	change(&f.ah)
 	return nil
@@ -271,4 +273,16 @@ func TestListChangesBeforeEnter(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Errorf("cleaned an old list: %v", f.calls)
 	}
+}
+
+// Диск с noatime: очистка забытых кэшей не работает, и это видно, даже если
+// она включена.
+func TestCachesNeedAtime(t *testing.T) {
+	f := newFake()
+	f.ah.Caches = 30
+	if strings.Contains(screen(press(open(f), "2")), "atime") {
+		t.Error("the note is shown on a normal disk")
+	}
+	f.noatime = true
+	want(t, press(open(f), "2"), "○ unused caches · needs atime", "30 days")
 }

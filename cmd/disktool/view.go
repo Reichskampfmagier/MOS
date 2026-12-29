@@ -251,7 +251,8 @@ func (m model) on(i int) (bg lipgloss.Style, cur string) {
 	return lipgloss.NewStyle(), "  "
 }
 
-// autoLine — строка настройки: глиф, имя, справа — текущее значение.
+// autoLine — строка настройки: глиф, имя, справа — текущее значение. Диск не
+// даёт ей работать — тусклая, с пометкой, что нужно.
 func (m model) autoLine(r autoRow, i, w int) string {
 	st := m.st
 	bg, cur := lipgloss.NewStyle(), "  "
@@ -266,8 +267,12 @@ func (m model) autoLine(r autoRow, i, w int) string {
 	if m.saving && i == m.cursor {
 		value = "saving…"
 	}
+	name, nameC := r.name, st.Gray[3]
+	if r.kind == disktool.AutoCaches && m.noReads {
+		name, nameC, state = name+" · needs atime", st.Gray[1], theme.Inactive
+	}
 	return bg.Foreground(st.Gray[3]).Render(cur) + bg.Foreground(st.Color(state)).Render(theme.Glyph(state)+" ") +
-		bg.Foreground(st.Gray[3]).Render(pad(r.name, max(w-4-lipgloss.Width(value), 0))) + bg.Foreground(st.Color(state)).Render(value)
+		bg.Foreground(nameC).Render(pad(name, max(w-4-lipgloss.Width(value), 0))) + bg.Foreground(st.Color(state)).Render(value)
 }
 
 func (m model) manualBody(w int) []line {

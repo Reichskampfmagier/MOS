@@ -59,6 +59,7 @@ func (s system) items() (home, root []disktool.Item) { return s.sys.HomeItems(),
 
 func (s system) autoHome() (disktool.Auto, error) { return disktool.LoadAuto(s.sys.HomeConf()) }
 func (s system) autoRoot() (disktool.Auto, error) { return disktool.LoadAuto(s.sys.RootConf()) }
+func (s system) reads() bool                      { return s.sys.Reads(s.sys.Cache) }
 
 func (s system) saveHome(change func(*disktool.Auto)) error {
 	_, err := disktool.SaveAuto(s.sys.HomeConf(), change)

@@ -37,6 +37,7 @@ type backend interface {
 	items() (home, root []disktool.Item)
 	autoHome() (disktool.Auto, error)
 	autoRoot() (disktool.Auto, error)
+	reads() bool // диск с кэшами помнит, когда файлы читали
 	saveHome(change func(*disktool.Auto)) error
 	saveRoot(what autoKind, value int) error // спрашивает пароль
 	// clean очищает строки: системные — вместе, с одним паролем, строки
@@ -64,6 +65,7 @@ type (
 	}
 	autoMsg struct {
 		home, root disktool.Auto
+		noReads    bool
 		err        error
 	}
 	savedMsg struct{ err error }
@@ -100,6 +102,7 @@ type model struct {
 	gen            int  // номер подсчёта: ответ прошлого — уже старый
 	autoHome       disktool.Auto
 	autoRoot       disktool.Auto
+	noReads        bool            // диск с noatime: забытые кэши не отличить, их очистка не работает
 	marked         map[string]bool // отмеченные строки очистки (Item.Key)
 	choice         *theme.Choice   // открытый список значений строки автоочистки
 	saving         bool
@@ -124,12 +127,17 @@ func newModel(b backend) model {
 }
 
 func (m model) Init() tea.Cmd {
+	return tea.Batch(tea.RequestBackgroundColor, m.readVolumes(), m.waitAuth(), m.readAuto())
+}
+
+// readAuto — настройки автоочистки и может ли диск её делать.
+func (m model) readAuto() tea.Cmd {
 	b := m.b
-	return tea.Batch(tea.RequestBackgroundColor, m.readVolumes(), m.waitAuth(), func() tea.Msg {
+	return func() tea.Msg {
 		h, err := b.autoHome()
 		r, rerr := b.autoRoot()
-		return autoMsg{h, r, errors.Join(err, rerr)}
-	})
+		return autoMsg{h, r, !b.reads(), errors.Join(err, rerr)}
+	}
 }
 
 func (m model) readVolumes() tea.Cmd {
@@ -208,7 +216,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.setItems(msg.home, msg.root)
 		}
 	case autoMsg:
-		m.autoHome, m.autoRoot = msg.home, msg.root
+		m.autoHome, m.autoRoot, m.noReads = msg.home, msg.root, msg.noReads
 		if msg.err != nil {
 			m.err = msg.err.Error()
 		}
@@ -217,12 +225,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		if msg.err != nil && !errors.Is(msg.err, errCanceled) {
 			m.err = msg.err.Error()
 		}
-		b := m.b
-		return m, func() tea.Msg {
-			h, err := b.autoHome()
-			r, rerr := b.autoRoot()
-			return autoMsg{h, r, errors.Join(err, rerr)}
-		}
+		return m, m.readAuto()
 	case cleanedMsg:
 		return m.stepDone(msg)
 	case authRequestMsg:
