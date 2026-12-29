@@ -1,0 +1,10 @@
+# bluetooth MOS: вкладка bluetooth в окне wifi (служба mos-wifi). Окно открыто — переключается на неё.
+[Desktop Entry]
+Type=Application
+Name=bluetooth
+Comment=Bluetooth keyboards, mice and headphones
+Keywords=bluetooth;keyboard;mouse;headphones;headset;speaker;wireless;блютуз;наушники;клавиатура;мышь;колонка;
+Exec=bluetooth --open
+Terminal=false
+Categories=System;
+X-MOS-Mode=full

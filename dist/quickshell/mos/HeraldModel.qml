@@ -19,7 +19,7 @@ QtObject {
 	readonly property var durations: [3, 6, 10, 15, 30, 0]
 
 	// Утилиты MOS: им можно сразу, иначе первая же ошибка потеряется за вопросом.
-	property var ownApps: ["arkancrypt", "clip", "launch", "mnt", "monitortool", "powermenu", "screenspy", "volume", "wifi"]
+	property var ownApps: ["arkancrypt", "bluetooth", "clip", "launch", "mnt", "monitortool", "powermenu", "screenspy", "volume", "wifi"]
 
 	// --- Состояние. ---
 

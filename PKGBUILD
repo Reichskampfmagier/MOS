@@ -3,13 +3,14 @@
 pkgname=mos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum, herald'
+pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, bluetooth, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum, herald'
 arch=('x86_64')
 license=('GPL-3.0-only' 'CC-BY-4.0') # MOS — GPL-3.0; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
 	'mos-keyring'                                             # ключ подписи пакетов MOS для pacman
 	'systemd'                                                     # всё: службы, resolved
 	'iwd' 'polkit'                                                # wifi, powermenu
+	'bluez'                                                       # wifi: вкладка bluetooth (служба bluetooth); звук в наушники — pipewire-audio
 	'pacman-contrib'                                              # powermenu: checkupdates
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
 	'systemd-resolvconf'                                          # wifi: vpn — DNS подключения wg-quick задаёт командой resolvconf, без неё туннель не поднимается
@@ -83,6 +84,7 @@ package() {
 	install -Dm644 dist/bash/ex.bash "$pkgdir/usr/share/mos/ex.bash" # функция ex (строчный проводник)
 	install -Dm644 dist/bash/shellrc "$pkgdir/usr/share/mos/shellrc" # оболочка MOS: подключает aliastool --ensure
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"
+	ln -s wifi "$pkgdir/usr/bin/bluetooth" # то же окно с вкладкой bluetooth
 	install -Dm755 "$srcdir/bin/layouttool" "$pkgdir/usr/bin/layouttool"
 	install -Dm755 "$srcdir/bin/monitortool" "$pkgdir/usr/bin/monitortool" # мониторы и рабочие столы: служба mos-monitors — ниже, со всеми
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
@@ -157,6 +159,10 @@ package() {
 		"$pkgdir/usr/share/polkit-1/actions/org.mos.vpn.policy"
 	install -Dm644 dist/polkit-1/rules.d/50-mos-vpn.rules \
 		"$pkgdir/usr/share/polkit-1/rules.d/50-mos-vpn.rules"
+
+	# Bluetooth и звук: подключились наушники — звук в них, микрофон остаётся компьютера. Службу bluetooth включает mos.install.
+	install -Dm644 -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d" dist/wireplumber/wireplumber.conf.d/*.conf
+	install -Dm644 -t "$pkgdir/usr/share/wireplumber/scripts/mos" dist/wireplumber/scripts/mos/*.lua
 
 	# Wi-Fi ведёт iwd, NetworkManager — всё остальное.
 	install -Dm644 dist/iwd/main.conf "$pkgdir/etc/iwd/main.conf"

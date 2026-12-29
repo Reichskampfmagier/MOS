@@ -1,5 +1,6 @@
 # Службы пакет не включает (так принято в Arch) — только подсказывает. Исключения — экран входа (greetd): его пакет
-# включает сам, один раз (метка в /var/lib/mos), чтобы не включать заново, если его выключили; и служба часов
+# включает сам, один раз (метка в /var/lib/mos), чтобы не включать заново, если его выключили; так же — bluetooth: иначе
+# клавиатура не работала бы на экране входа; и служба часов
 # clockd: без неё молчат будильники (ссылка в default.target.wants, PKGBUILD).
 
 # enable_greeter — включить greetd (экран входа) при первой установке или первом обновлении с ним. Сразу не запускает:
@@ -18,6 +19,21 @@ enable_greeter() {
 	else
 		echo "==> MOS login screen: could not enable greetd (sudo systemctl enable greetd)."
 	fi
+}
+
+# enable_bluetooth — включить службу bluetooth (BlueZ) один раз; без модуля Bluetooth она не запускается сама
+# (ConditionPathIsDirectory). Выключили её или замаскировали — не трогаем. В установщике (chroot) она только включается.
+enable_bluetooth() {
+	mark=/var/lib/mos/bluetooth-enabled
+	[ -e "$mark" ] && return
+	if systemctl enable bluetooth.service >/dev/null 2>&1; then
+		mkdir -p /var/lib/mos && touch "$mark"
+		[ -d /run/systemd/system ] && systemctl start --no-block bluetooth.service >/dev/null 2>&1
+		echo "==> MOS bluetooth is on. Keyboards, mice, headphones: win+d, bluetooth."
+	else
+		echo "==> MOS bluetooth: could not enable the service (sudo systemctl enable --now bluetooth)."
+	fi
+	return 0
 }
 
 # Имя системы — MOS, а не Arch Linux (его читают superfetch, hostnamectl, fastfetch и др.).
@@ -51,6 +67,7 @@ MSG
 post_install() {
 	set_os_release
 	enable_greeter
+	enable_bluetooth
 	resolved_hint
 	cat <<'MSG'
 ==> MOS: Wi-Fi is run by iwd, everything else by NetworkManager.
@@ -70,6 +87,7 @@ MSG
 post_upgrade() {
 	set_os_release
 	enable_greeter
+	enable_bluetooth
 	resolved_hint
 	cat <<'MSG'
 ==> MOS: restart the graphical layer to use the new version:
@@ -77,6 +95,10 @@ post_upgrade() {
     and the clock service (running timers and alarms are kept):
       systemctl --user restart mos-clockd
 MSG
+	# С r285 — правило звука для наушников Bluetooth.
+	if [ "$(vercmp "$2" r285)" -lt 0 ]; then
+		echo "==> bluetooth: for sound in headphones, log in again or: systemctl --user restart wireplumber"
+	fi
 	# До r278 launch и clip держали по скрытому терминалу; теперь их окна рисует mos-shell.
 	if [ "$(vercmp "$2" r278)" -lt 0 ]; then
 		cat <<'MSG'
