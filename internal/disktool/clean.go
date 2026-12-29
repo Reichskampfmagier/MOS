@@ -17,12 +17,16 @@ func remove(path string) (freed int64, err error) {
 	if !ok {
 		return 0, nil // уже нет
 	}
-	return removeOn(path, st, st.Dev)
+	mnt := mountID(path)
+	if mnt == 0 {
+		return 0, errors.New("cannot tell which disk holds " + path)
+	}
+	return removeOn(path, st, mnt)
 }
 
-func removeOn(path string, st *syscall.Stat_t, dev uint64) (freed int64, err error) {
-	if st.Dev != dev {
-		return 0, errors.New("another disk is mounted at " + path)
+func removeOn(path string, st *syscall.Stat_t, mnt uint64) (freed int64, err error) {
+	if mountID(path) != mnt {
+		return 0, errors.New("something else is mounted at " + path)
 	}
 	if isDir(st) {
 		if st.Mode&0o700 != 0o700 {
@@ -33,7 +37,7 @@ func removeOn(path string, st *syscall.Stat_t, dev uint64) (freed int64, err err
 		for _, name := range names {
 			p := filepath.Join(path, name)
 			if kst, ok := lstat(p); ok {
-				n, kerr := removeOn(p, kst, dev)
+				n, kerr := removeOn(p, kst, mnt)
 				freed, err = freed+n, cmp.Or(err, kerr)
 			}
 		}
@@ -55,7 +59,7 @@ func removeOn(path string, st *syscall.Stat_t, dev uint64) (freed int64, err err
 func (s Sys) CleanHome(it Item) (freed int64, err error) {
 	switch it.Kind {
 	case Trash:
-		if !realDir(s.trash()) {
+		if !s.hasTrash() {
 			return 0, nil
 		}
 		for _, d := range []string{"files", "info", "expunged"} {

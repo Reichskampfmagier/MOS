@@ -165,7 +165,7 @@ func (m model) spaceLines() []string {
 		c, mark := st.Gray[3], "  "
 		switch v.Level() {
 		case disktool.Low:
-			c, mark = st.Color(theme.Paused), theme.GlyphCheck+" "
+			c, mark = st.Notice, theme.GlyphError+" " // синий — первое предупреждение
 		case disktool.Critical:
 			c, mark = st.Color(theme.Error), theme.GlyphError+" "
 		}

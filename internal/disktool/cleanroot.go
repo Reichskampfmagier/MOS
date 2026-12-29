@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,8 +29,9 @@ func (s Sys) CleanPackages(keep int) (freed int64, err error) {
 	if s.Busy() {
 		return 0, errPacmanBusy
 	}
-	return s.freed(s.oldPackages(keep), func() (err error) {
-		for _, args := range packageArgs(keep) {
+	files, sets := s.oldPackages(keep)
+	return s.freed(files, func() (err error) {
+		for _, args := range sets {
 			err = cmp.Or(err, s.Do("paccache", append([]string{"-r"}, args...)...))
 		}
 		return err
@@ -36,8 +40,9 @@ func (s Sys) CleanPackages(keep int) (freed int64, err error) {
 
 // CleanLogs убирает журналы старше days дней.
 func (s Sys) CleanLogs(days int) (freed int64, err error) {
-	return s.freed(s.oldLogs(days), func() error {
-		return s.Do("journalctl", "--quiet", "--vacuum-time="+strconv.Itoa(days)+"d")
+	files, age := s.oldLogs(days)
+	return s.freed(files, func() error {
+		return s.Do("journalctl", "--quiet", "--vacuum-time="+strconv.FormatInt(int64(age.Seconds()), 10)+"s")
 	})
 }
 
@@ -50,12 +55,18 @@ func (s Sys) CleanCrashes(days int) (freed int64, err error) {
 	return freed, err
 }
 
-// CleanOrphans удаляет сирот. digest — подпись показанного списка; за это
+// CleanOrphans удаляет сирот; изменённые настройки pacman оставляет рядом
+// (.pacsave). digest — подпись показанного списка; за это
 // время он изменился — ничего не удаляется. Пусто — удалить тех, кто есть
 // (автоочистка).
 func (s Sys) CleanOrphans(digest string) (freed int64, err error) {
 	if s.Busy() {
 		return 0, errPacmanBusy
+	}
+	// Пакеты, нужные только для сборки, во время неё — тоже сироты, а замка
+	// pacman сборка не держит.
+	if s.running("makepkg", "yay", "paru", "pikaur") {
+		return 0, errors.New("a package is being built, orphans were not touched")
 	}
 	names, size := s.orphans()
 	if len(names) == 0 {
@@ -64,7 +75,7 @@ func (s Sys) CleanOrphans(digest string) (freed int64, err error) {
 	if digest != "" && digest != Digest(names) {
 		return 0, errors.New("the list of orphans has changed, look at it again")
 	}
-	if err := s.Do("pacman", append([]string{"-Rns", "--noconfirm", "--"}, names...)...); err != nil {
+	if err := s.Do("pacman", append([]string{"-Rs", "--noconfirm", "--"}, names...)...); err != nil {
 		return 0, err
 	}
 	return size, nil
@@ -79,4 +90,13 @@ func (s Sys) freed(files []string, do func() error) (int64, error) {
 	}
 	err := do()
 	return before - total(files), err
+}
+
+// running — работает ли хоть одна из программ names.
+func (s Sys) running(names ...string) bool {
+	comms, _ := filepath.Glob(s.path("/proc/[0-9]*/comm"))
+	return slices.ContainsFunc(comms, func(p string) bool {
+		b, _ := os.ReadFile(p)
+		return slices.Contains(names, strings.TrimSpace(string(b)))
+	})
 }

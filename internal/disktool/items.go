@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Kind — что очищается.
@@ -48,10 +50,8 @@ func (i Item) Root() bool {
 // сиротой pacman считает и пакет, которым пользуются.
 func (i Item) Safe() bool { return i.Kind != Trash && i.Kind != Orphans && !i.Busy }
 
-const (
-	bigCache = 100e6 // мельче — в «other caches»
-	maxCache = 6     // больше отдельных строк не показываем
-)
+// bigCache — кэши мельче — вместе, в «other caches».
+const bigCache = 100e6
 
 // Ручная очистка: сколько старых версий пакетов оставить и за сколько дней
 // журналы.
@@ -88,7 +88,7 @@ func (s Sys) cleanable(path string) bool {
 	st, ok := lstat(path)
 	dir := filepath.Dir(path)
 	parent, pok := lstat(dir)
-	if !ok || !pok || path != filepath.Clean(path) || !isDir(parent) || parent.Dev != st.Dev || st.Mode&syscall.S_IFMT == syscall.S_IFLNK {
+	if !ok || !pok || path != filepath.Clean(path) || !isDir(parent) || mountID(path) != mountID(s.Home) || st.Mode&syscall.S_IFMT == syscall.S_IFLNK {
 		return false
 	}
 	if dir == s.Cache {
@@ -132,8 +132,8 @@ func (s Sys) HomeItems() []Item {
 	}
 	slices.SortStableFunc(caches, func(a, b Item) int { return cmp.Compare(b.Size, a.Size) })
 	small := Item{Kind: Caches, Name: "other caches"}
-	for i, c := range caches {
-		if c.Size >= bigCache && i < maxCache {
+	for _, c := range caches {
+		if c.Size >= bigCache {
 			out = append(out, c)
 		} else if !c.Busy { // занятые мелкие просто остаются
 			small.Size += c.Size
@@ -147,13 +147,18 @@ func (s Sys) HomeItems() []Item {
 }
 
 func (s Sys) trashSize() int64 {
-	if !realDir(s.trash()) {
+	if !s.hasTrash() {
 		return 0
 	}
 	if names, _ := readNames(filepath.Join(s.trash(), "files")); len(names) == 0 {
 		return 0
 	}
 	return Size(s.trash())
+}
+
+// hasTrash — корзина есть, и она на том же диске, что и дом.
+func (s Sys) hasTrash() bool {
+	return realDir(s.trash()) && mountID(s.trash()) == mountID(s.Home)
 }
 
 // RootItems — что можно очистить в /, без пустых.
@@ -164,8 +169,10 @@ func (s Sys) RootItems() []Item {
 			out = append(out, Item{Kind: k, Name: name, Size: size, Names: names})
 		}
 	}
-	add(Packages, "old packages", total(s.oldPackages(ManualKeep)), nil)
-	add(Logs, "old logs", total(s.oldLogs(ManualDays)), nil)
+	packages, _ := s.oldPackages(ManualKeep)
+	add(Packages, "old packages", total(packages), nil)
+	logs, _ := s.oldLogs(ManualDays)
+	add(Logs, "old logs", total(logs), nil)
 	add(Crashes, "crash reports", total(s.crashes(0)), nil)
 	names, size := s.orphans()
 	add(Orphans, "orphans", size, names)
@@ -179,11 +186,36 @@ func total(paths []string) (n int64) {
 	return n
 }
 
-// oldPackages — скачанные пакеты, которые уберёт paccache: старше
-// установленного и keep версий до него, и все версии удалённых программ.
-func (s Sys) oldPackages(keep int) []string {
+// oldPackages — скачанные пакеты, которые уберёт paccache с ключами args:
+// старше установленного и keep версий до него, и все версии удалённых
+// программ. paccache считает установленной самую новую из скачанных; если
+// это не так (версию откатили), пакет не трогаем вовсе (-i).
+func (s Sys) oldPackages(keep int) (files []string, args [][]string) {
+	args = packageArgs(keep)
+	files = s.paccacheDry(args)
+	b, _ := s.Run("pacman", "-Q")
+	var hold []string
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		if len(f) == 2 && slices.ContainsFunc(files, func(p string) bool {
+			return strings.HasPrefix(filepath.Base(p), f[0]+"-"+f[1]+"-")
+		}) {
+			hold = append(hold, f[0])
+		}
+	}
+	if len(hold) > 0 {
+		for i := range args {
+			args[i] = append(args[i], "-i", strings.Join(hold, ","))
+		}
+		files = s.paccacheDry(args)
+	}
+	return files, args
+}
+
+// paccacheDry — что уберёт paccache с такими ключами.
+func (s Sys) paccacheDry(sets [][]string) []string {
 	var out []string
-	for _, args := range packageArgs(keep) {
+	for _, args := range sets {
 		b, _ := s.Run("paccache", append([]string{"-dvvz"}, args...)...) // нечего убирать — тоже ошибка
 		for _, f := range strings.FieldsFunc(string(b), func(r rune) bool { return r == 0 || r == '\n' }) {
 			if strings.HasPrefix(f, "/") {
@@ -201,10 +233,56 @@ func packageArgs(keep int) [][]string {
 	return [][]string{{"-k" + strconv.Itoa(keep+1)}, {"-uk0"}}
 }
 
-// oldLogs — законченные файлы журнала старше days дней: их и убирает
-// journalctl --vacuum-time.
-func (s Sys) oldLogs(days int) []string {
-	return s.olderThan(days, "/var/log/journal/*/*@*.journal*")
+// oldLogs — законченные файлы журнала, в которых всё старше days дней, и
+// возраст, с которым их уберёт journalctl --vacuum-time. Он судит о файле по
+// первой записи, поэтому возраст — такой, чтобы не задеть ни один файл, в
+// котором есть и записи свежее.
+func (s Sys) oldLogs(days int) (files []string, age time.Duration) {
+	all, _ := filepath.Glob(s.path("/var/log/journal/*/*@*.journal*"))
+	now := s.Now()
+	limit := now.AddDate(0, 0, -days)
+	age = now.Sub(limit)
+	for _, p := range all {
+		if st, ok := lstat(p); ok && !time.Unix(st.Mtim.Unix()).Before(limit) {
+			age = max(age, now.Sub(firstEntry(p))+time.Minute)
+		}
+	}
+	for _, p := range all {
+		if firstEntry(p).Before(now.Add(-age)) {
+			files = append(files, p)
+		}
+	}
+	return files, age
+}
+
+// firstEntry — первая запись файла журнала, как её считает journalctl:
+// время из имени (…-<время>.journal, <время>-….journal~) или самое раннее
+// время самого файла.
+func firstEntry(path string) time.Time {
+	var st unix.Statx_t
+	if unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &st) != nil {
+		return time.Unix(0, 0) // нет файла — и беречь нечего
+	}
+	first := time.Unix(st.Mtime.Sec, 0)
+	early := func(t time.Time) {
+		if t.Before(first) {
+			first = t
+		}
+	}
+	early(time.Unix(st.Atime.Sec, 0))
+	early(time.Unix(st.Ctime.Sec, 0))
+	if st.Mask&unix.STATX_BTIME != 0 {
+		early(time.Unix(st.Btime.Sec, 0))
+	}
+	_, tail, _ := strings.Cut(filepath.Base(path), "@")
+	stamp, _, _ := strings.Cut(tail, "-")
+	if name, ok := strings.CutSuffix(tail, ".journal"); ok {
+		stamp = name[strings.LastIndexByte(name, '-')+1:]
+	}
+	if us, err := strconv.ParseInt(stamp, 16, 64); err == nil {
+		early(time.UnixMicro(us))
+	}
+	return first
 }
 
 // crashes — отчёты о падениях старше days дней.
@@ -228,7 +306,7 @@ func (s Sys) orphans() (names []string, size int64) {
 	if len(list) == 0 {
 		return nil, 0
 	}
-	b, err := s.Run("pacman", append([]string{"-Rns", "--print", "--print-format", "%n %s", "--"}, list...)...)
+	b, err := s.Run("pacman", append([]string{"-Rs", "--print", "--print-format", "%n %s", "--"}, list...)...)
 	if err != nil {
 		return nil, 0
 	}
@@ -241,6 +319,9 @@ func (s Sys) orphans() (names []string, size int64) {
 	slices.Sort(names)
 	return names, size
 }
+
+// commLen — длиннее система имя процесса не хранит.
+const commLen = 15
 
 // opened — что сейчас открыто у программ человека.
 type opened struct {
@@ -292,5 +373,5 @@ func (s Sys) openFiles() opened {
 }
 
 func (o opened) uses(dir, name string) bool {
-	return o.names[name] || slices.ContainsFunc(o.paths, func(p string) bool { return within(p, dir) })
+	return o.names[name[:min(len(name), commLen)]] || slices.ContainsFunc(o.paths, func(p string) bool { return within(p, dir) })
 }

@@ -2,11 +2,14 @@ package disktool
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // AutoHome — ежедневная очистка /home по настройкам a.
@@ -39,6 +42,11 @@ func (s Sys) AutoRoot(a Auto) (freed int64, err error) {
 
 // cleanUnused убирает кэши, которые программы не трогали days дней.
 func (s Sys) cleanUnused(days int) (freed int64, err error) {
+	var fs unix.Statfs_t
+	if err := unix.Statfs(s.Cache, &fs); err != nil || fs.Flags&unix.ST_NOATIME != 0 {
+		// Система не помнит, когда файлы читали: нужный кэш не отличить.
+		return 0, errors.New("unused caches: this disk does not record when files are read")
+	}
 	open, old := s.openFiles(), s.Now().AddDate(0, 0, -days)
 	for _, p := range s.cacheDirs() {
 		if open.uses(p, s.cacheName(p)) || !newest(p).Before(old) {
@@ -80,7 +88,7 @@ func newest(path string) time.Time {
 // удалили, неизвестно — не трогаем.
 func (s Sys) cleanTrash(days int) (freed int64, err error) {
 	info, files := filepath.Join(s.trash(), "info"), filepath.Join(s.trash(), "files")
-	if !realDir(s.trash()) || !realDir(info) || !realDir(files) {
+	if !s.hasTrash() || !realDir(info) || !realDir(files) {
 		return 0, nil
 	}
 	names, err := readNames(info)

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Node — папка или файл и сколько места он занимает на диске.
@@ -26,6 +28,7 @@ const (
 // walker считает место: жёсткие ссылки — один раз, чужие диски — нет.
 type walker struct {
 	dev  uint64
+	mnt  uint64
 	cut  map[string]bool
 	slot chan struct{} // свободные работники
 
@@ -45,7 +48,7 @@ func Walk(root string, cut ...string) (Node, map[string]int64) {
 	if !ok {
 		return Node{Path: root}, w.cuts
 	}
-	w.dev = st.Dev
+	w.dev, w.mnt = st.Dev, mountID(root)
 	return w.walk(root, st), w.cuts
 }
 
@@ -62,6 +65,17 @@ func lstat(path string) (*syscall.Stat_t, bool) {
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return st, ok
+}
+
+// mountID — на каком подключении лежит path; 0 — не узнать. Номера
+// устройства мало: папка с того же диска, подключённая внутрь другой (bind),
+// его не меняет.
+func mountID(path string) uint64 {
+	var st unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT, unix.STATX_MNT_ID, &st); err != nil || st.Mask&unix.STATX_MNT_ID == 0 {
+		return 0
+	}
+	return st.Mnt_id
 }
 
 func isDir(st *syscall.Stat_t) bool { return st.Mode&syscall.S_IFMT == syscall.S_IFDIR }
@@ -107,6 +121,9 @@ func (w *walker) walk(path string, st *syscall.Stat_t) Node {
 			continue
 		}
 		if isDir(kst) {
+			if mountID(p) != w.mnt {
+				continue
+			}
 			select {
 			case w.slot <- struct{}{}:
 				wg.Go(func() {

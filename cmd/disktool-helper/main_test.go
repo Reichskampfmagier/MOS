@@ -65,7 +65,7 @@ func TestClean(t *testing.T) {
 	if err := run(s, &out, []string{"clean", "logs", "orphans=" + disktool.Digest([]string{"go"})}); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "logs\t0\t\norphans\t5000\t\n" || strings.Join(*calls, ";") != "pacman -Rns --noconfirm -- go" {
+	if out.String() != "logs\t0\t\norphans\t5000\t\n" || strings.Join(*calls, ";") != "pacman -Rs --noconfirm -- go" {
 		t.Errorf("%q, calls %q", out.String(), *calls)
 	}
 	// Настроек нет — автоочистка не делает ничего.

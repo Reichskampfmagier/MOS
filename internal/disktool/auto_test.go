@@ -3,6 +3,7 @@ package disktool
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,15 +32,15 @@ func fakeRoot(t *testing.T) (s Sys, calls *[]string) {
 				must(t, os.Remove(at("/pkg/a-1.zst")))
 			}
 		}),
-		"journalctl": ask("journalctl", nil, func(string) { must(t, os.Remove(at("/var/log/journal/id/system@1.journal"))) }),
-		"pacman": ask("pacman", map[string]string{"-Qtdq": "go\n", "-Rns --print --print-format %n %s -- go": "go 5000\nlib-b 200\n"},
+		"journalctl": ask("journalctl", nil, func(string) { must(t, os.Remove(at("/var/log/journal/id/system@OLD.journal"))) }),
+		"pacman": ask("pacman", map[string]string{"-Q": "a 1.2-1\n", "-Qtdq": "go\n", "-Rs --print --print-format %n %s -- go": "go 5000\nlib-b 200\n"},
 			func(string) {}),
 	})
 	root = s.Root
 	answers["-dvvz -k2"], answers["-dvvz -uk0"] = at("/pkg/a-1.zst")+"\x00", ""
 	put(t, at("/pkg/a-1.zst"), 100, 0)
-	put(t, at("/var/log/journal/id/system@1.journal"), 100, 20)
-	put(t, at("/var/log/journal/id/system@2.journal"), 100, 2)
+	put(t, at("/var/log/journal/id/system@OLD.journal"), 100, 20)
+	put(t, at("/var/log/journal/id/system@NEW.journal"), 100, 2)
 	put(t, at("/var/lib/systemd/coredump/core.old.zst"), 100, 20)
 	put(t, at("/var/lib/systemd/coredump/core.new.zst"), 100, 2)
 	return s, calls
@@ -54,7 +55,7 @@ func TestAutoRoot(t *testing.T) {
 	if err != nil || n != 300<<10+5200 {
 		t.Errorf("freed %d, %v", n, err)
 	}
-	want := []string{"journalctl --quiet --vacuum-time=14d", "paccache -r -k2", "paccache -r -uk0", "pacman -Rns --noconfirm -- go lib-b"}
+	want := []string{"journalctl --quiet --vacuum-time=1209600s", "paccache -r -k2", "paccache -r -uk0", "pacman -Rs --noconfirm -- go lib-b"}
 	if !slices.Equal(*calls, want) {
 		t.Errorf("calls %q", *calls)
 	}
@@ -118,5 +119,37 @@ func TestAutoHome(t *testing.T) {
 		if there(p) != want {
 			t.Errorf("%s: there %v", p, !want)
 		}
+	}
+}
+
+// journalctl судит по первой записи: файл, начатый давно, а законченный
+// недавно, должен остаться.
+func TestLogsKeepFresh(t *testing.T) {
+	s := fake(t, nil)
+	name := func(day int) string {
+		return s.Root + "/var/log/journal/id/system@aa-1-" + strconv.FormatInt(noon.AddDate(0, 0, -day).UnixMicro(), 16) + ".journal"
+	}
+	put(t, name(40), 10, 30) // всё старое
+	put(t, name(30), 10, 3)  // начат 30 дней назад, но дописывали недавно
+	put(t, name(3), 10, 1)
+	files, age := s.oldLogs(14)
+	if len(files) != 1 || files[0] != name(40) {
+		t.Errorf("files %q", files)
+	}
+	if days := age.Hours() / 24; days <= 30 || days > 31 {
+		t.Errorf("age is %.1f days", days)
+	}
+}
+
+// Подключённое внутрь (bind) не удаляется: номер подключения другой.
+func TestRemoveKnowsMount(t *testing.T) {
+	d := t.TempDir()
+	put(t, d+"/a/b", 4, 0)
+	st, _ := lstat(d + "/a")
+	if _, err := removeOn(d+"/a", st, mountID(d)+1); err == nil || !there(d+"/a/b") {
+		t.Error("removed something from another mount")
+	}
+	if mountID("/proc") == mountID(d) || mountID(d) == 0 {
+		t.Error("mounts are not told apart")
 	}
 }

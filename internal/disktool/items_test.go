@@ -65,9 +65,11 @@ func TestRootItems(t *testing.T) {
 		},
 		"pacman": func(a []string) (string, error) {
 			switch strings.Join(a, " ") {
+			case "-Q":
+				return "a 2-1\n", nil
 			case "-Qtdq":
 				return "go\nlib-a\n", nil
-			case "-Rns --print --print-format %n %s -- go lib-a":
+			case "-Rs --print --print-format %n %s -- go lib-a":
 				return "lib-a 1000\ngo 5000\nlib-b 200\n", nil
 			}
 			return "", none
@@ -76,8 +78,8 @@ func TestRootItems(t *testing.T) {
 	put(t, s.Root+"/pkg/a-1.zst", 100, 0)
 	put(t, s.Root+"/pkg/a-1.zst.sig", 4, 0)
 	put(t, s.Root+"/pkg/gone-1.zst", 100, 0)
-	put(t, s.Root+"/var/log/journal/id/system@1.journal", 100, 20)
-	put(t, s.Root+"/var/log/journal/id/system@2.journal", 100, 2)
+	put(t, s.Root+"/var/log/journal/id/system@x1.journal", 100, 20)
+	put(t, s.Root+"/var/log/journal/id/system@x2.journal", 100, 2)
 	put(t, s.Root+"/var/log/journal/id/system.journal", 100, 20)
 	put(t, s.Root+"/var/lib/systemd/coredump/core.x.zst", 100, 0)
 
@@ -117,7 +119,7 @@ func TestUsage(t *testing.T) {
 	s := fake(t, nil)
 	put(t, s.Home+"/Videos/a", 5000, 0)
 	put(t, s.Cache+"/app/a", 9000, 0)
-	put(t, s.Cache+"/mos/a", 10, 0)
+	put(t, s.Cache+"/mos/a", 1500, 0)
 	put(t, s.Data+"/Trash/files/a", 2000, 0)
 	put(t, s.Root+"/usr/bin/a", 3000, 0)
 	put(t, s.Root+"/var/lib/a", 1000, 0)
@@ -128,7 +130,7 @@ func TestUsage(t *testing.T) {
 		}
 		return out
 	}
-	if g := strings.Join(names(s.HomeUsage()), " "); g != "temporary Videos/a trash" {
+	if g := strings.Join(names(s.HomeUsage(0)), " "); g != "temporary Videos/a trash other" {
 		t.Errorf("home: %s", g)
 	}
 	if g := strings.Join(names(s.RootUsage(30000<<10, 10000<<10)), " "); g != "other programs temporary system" {

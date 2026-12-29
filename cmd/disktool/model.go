@@ -96,6 +96,7 @@ type model struct {
 	itemsHome      []disktool.Item
 	itemsRoot      []disktool.Item
 	listed         bool // список очистки готов
+	stale          bool // после очистки список ещё не пересчитан: отметить и запустить нельзя
 	gen            int  // номер подсчёта: ответ прошлого — уже старый
 	autoHome       disktool.Auto
 	autoRoot       disktool.Auto
@@ -261,7 +262,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 // setItems — новый список очистки. Безопасное отмечено заранее; что человек
 // отметил или снял сам, остаётся.
 func (m *model) setItems(home, root []disktool.Item) {
-	m.itemsHome, m.itemsRoot, m.listed = home, root, true
+	// Список сменился — подтверждать нужно заново: иначе Enter удалил бы то,
+	// чего человек не видел.
+	m.itemsHome, m.itemsRoot, m.listed, m.stale, m.unlocked = home, root, true, false, false
 	for _, it := range m.items() {
 		if _, ok := m.marked[it.Key()]; !ok || it.Busy {
 			m.marked[it.Key()] = it.Safe()
@@ -350,7 +353,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			m.choosing, m.choice, m.picked = true, slices.Index(r.values, r.get(m.autoHome, m.autoRoot)), time.Now()
 		}
 	case "space":
-		if m.tab == tabManual && !m.cleaning() && m.cursor < len(m.items()) {
+		if m.tab == tabManual && !m.cleaning() && !m.stale && m.cursor < len(m.items()) {
 			if it := m.items()[m.cursor]; it.Busy {
 				m.err = it.Name + " is in use: close the program first"
 			} else {
@@ -359,7 +362,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			m.cleaned = false
 		}
 	case "x":
-		if m.tab == tabManual && m.listed && !m.cleaning() {
+		if m.tab == tabManual && m.listed && !m.cleaning() && !m.stale {
 			if its, _ := m.chosen(); len(its) == 0 {
 				m.err = "nothing is selected"
 				break
@@ -432,8 +435,11 @@ func (m model) runStep() tea.Cmd {
 // чистится; отказались от пароля — не чистится ничего.
 func (m model) stepDone(msg cleanedMsg) (model, tea.Cmd) {
 	m.freed += msg.freed
-	if msg.err != nil && !errors.Is(msg.err, errCanceled) && m.err == "" {
-		m.err = msg.err.Error()
+	if msg.err != nil && !errors.Is(msg.err, errCanceled) {
+		if m.err != "" {
+			m.err += "; "
+		}
+		m.err += msg.err.Error()
 	}
 	if m.steps = m.steps[1:]; errors.Is(msg.err, errCanceled) || m.leaving {
 		m.steps = nil
@@ -445,6 +451,7 @@ func (m model) stepDone(msg cleanedMsg) (model, tea.Cmd) {
 		return m.exit()
 	}
 	if m.cleaned = !errors.Is(msg.err, errCanceled); m.cleaned {
+		m.stale = true
 		m.marked = map[string]bool{} // корзину в следующий раз отметят заново
 	}
 	return m, m.readVolumes()

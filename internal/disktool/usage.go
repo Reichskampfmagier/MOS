@@ -25,20 +25,28 @@ type Usage struct {
 const (
 	Temporary = "temporary"
 	TrashName = "trash"
+	Other     = "other"
 	homeRows  = 8
 )
 
 // HomeUsage — чем занят дом человека: крупные папки и файлы, временное,
-// корзина.
-func (s Sys) HomeUsage() Usage {
+// корзина. used — сколько занято на разделе /home: чего не прочесть или нет
+// среди строк, попадает в other (0 — считать только дом).
+func (s Sys) HomeUsage(used int64) Usage {
 	caches := s.cacheDirs()
-	n, cuts := Walk(s.Home, append(caches, s.trash())...)
+	cut := append(slices.Clone(caches), s.trash())
+	for _, k := range kept { // места занимают, но строкой не показываются
+		cut = append(cut, filepath.Join(s.Cache, k))
+	}
+	n, cuts := Walk(s.Home, cut...)
 	u := Usage{Sum: n.Size, Trash: cuts[s.trash()]}
 	for _, c := range caches {
 		u.Temp += cuts[c]
 	}
-	u.Sum += u.Temp + u.Trash
-	count := homeRows
+	for _, size := range cuts {
+		u.Sum += size
+	}
+	count := homeRows - 1 // и other
 	for _, r := range []Row{{Temporary, u.Temp, true}, {TrashName, u.Trash, true}} {
 		if r.Size >= keepSize {
 			u.Rows = append(u.Rows, r)
@@ -47,6 +55,13 @@ func (s Sys) HomeUsage() Usage {
 	}
 	for _, k := range n.Biggest(count) {
 		u.Rows = append(u.Rows, Row{Name: strings.TrimPrefix(k.Path, s.Home+"/"), Size: k.Size})
+	}
+	rest := max(used, u.Sum)
+	for _, r := range u.Rows {
+		rest -= r.Size
+	}
+	if rest >= keepSize {
+		u.Rows = append(u.Rows, Row{Name: Other, Size: rest})
 	}
 	return u.sorted()
 }
@@ -57,8 +72,11 @@ func (s Sys) HomeUsage() Usage {
 func (s Sys) RootUsage(used, home int64) Usage {
 	var u Usage
 	size := func(dirs ...string) (n int64) {
-		for _, d := range dirs {
-			n += Size(s.path(d))
+		root := mountID(s.Root)
+		for _, d := range dirs { // на своём разделе (/boot) — не место /
+			if p := s.path(d); mountID(p) == root {
+				n += Size(p)
+			}
 		}
 		return n
 	}
@@ -72,7 +90,7 @@ func (s Sys) RootUsage(used, home int64) Usage {
 	sys := system.Size + size("/etc", "/boot")
 	other := max(used-home-u.Temp-programs-sys, 0)
 	u.Sum = u.Temp + programs + sys + other
-	u.Rows = []Row{{"programs", programs, false}, {Temporary, u.Temp, true}, {"system", sys, false}, {"other", other, false}}
+	u.Rows = []Row{{"programs", programs, false}, {Temporary, u.Temp, true}, {"system", sys, false}, {Other, other, false}}
 	return u.sorted()
 }
 

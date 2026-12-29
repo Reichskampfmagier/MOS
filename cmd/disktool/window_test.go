@@ -240,3 +240,19 @@ func TestHelperTalk(t *testing.T) {
 		t.Errorf("%d %v", n, err)
 	}
 }
+
+// Пока человек подтверждает, пришёл новый список — подтверждать заново.
+func TestListChangesBeforeEnter(t *testing.T) {
+	f := newFake()
+	m := press(open(f), "3", "x")
+	m = send(m, itemsMsg{m.gen, f.home, f.root})
+	press(m, "enter")
+	if len(f.calls) != 0 {
+		t.Errorf("cleaned an unseen list: %v", f.calls)
+	}
+	m.stale = true
+	press(m, "x", "enter")
+	if len(f.calls) != 0 {
+		t.Errorf("cleaned an old list: %v", f.calls)
+	}
+}

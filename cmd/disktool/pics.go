@@ -98,7 +98,7 @@ func (m model) pieces() [][]piece {
 	}
 	var files []piece
 	for _, x := range h.Rows {
-		if !x.Temp && len(files) < 3 {
+		if !x.Temp && x.Name != disktool.Other && len(files) < 3 {
 			files = append(files, piece{x.Name, x.Size, pcFiles})
 		}
 	}

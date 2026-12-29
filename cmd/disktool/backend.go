@@ -44,8 +44,11 @@ func (s system) volumes() (volumes, error) {
 }
 
 func (s system) usage(v volumes) (home, root disktool.Usage) {
-	home = s.sys.HomeUsage()
-	var inside int64
+	used, inside := v.home.Used, int64(0)
+	if v.shared { // занятое на разделе — не только дом
+		used = 0
+	}
+	home = s.sys.HomeUsage(used)
 	if v.shared {
 		inside = home.Sum
 	}

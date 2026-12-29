@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"mos/internal/monolith"
 	"mos/internal/theme"
 )
 
@@ -137,19 +138,11 @@ func (m model) diskPicLines(cell int) []string {
 
 // cellSpans — где куски по длине 0..1: по размеру, но не меньше minF.
 func cellSpans(cells []cellLook, minF float64) [][2]float64 {
-	sizes := make([]float64, len(cells))
-	total := 0.0
+	fracs := make([]float64, len(cells))
 	for i, c := range cells {
-		sizes[i] = max(c.frac, minF)
-		total += sizes[i]
+		fracs[i] = c.frac
 	}
-	var out [][2]float64
-	pos := 0.0
-	for _, s := range sizes {
-		out = append(out, [2]float64{pos / total, (pos + s) / total})
-		pos += s
-	}
-	return out
+	return monolith.Spans(fracs, minF)
 }
 
 // drawDisk рисует диск вида kind в картинку w×h пикселей линиями толщиной
