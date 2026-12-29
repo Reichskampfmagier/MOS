@@ -155,7 +155,7 @@ func (m model) kbdLines(w int) []string {
 		cur := m.inside && i == f.cursor
 		if cur && f.ask {
 			q := " " + st.Chip(theme.Alert, "remove?")
-			out = append(out, layouts.Row(st, l, state, lw, w-lipgloss.Width(q), true)+q)
+			out = append(out, st.RowOn(state, layouts.Row(st, l, state, lw, w-lipgloss.Width(q), true)+q, w))
 			continue
 		}
 		out = append(out, layouts.Row(st, l, state, lw, w, cur))

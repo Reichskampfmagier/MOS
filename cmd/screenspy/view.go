@@ -396,6 +396,9 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 	line := bg.Foreground(st.Gray[3]).Render(cur+" ") + text.Render(pad(r.name(), valCol-labelIn))
 	val, dim := bg.Foreground(st.Gray[3]), bg.Foreground(st.Gray[0])
 	c := m.snap.conf
+	if r.tab == tabReplay && !m.snap.replayOn() && (r.kind == rBuffer || r.kind == rFPS || r.kind == rBitrate) {
+		val = dim // повтор выключен: значения остаются, но тускло
+	}
 
 	f := m.field
 	if f != nil && f.row != r {

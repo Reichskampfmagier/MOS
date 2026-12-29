@@ -502,7 +502,7 @@ func (m model) boardOverlay(st theme.Styles, l layout, rows []string) []string {
 			_, y = cell(c.X, c.Y)
 			y -= len(box)
 		}
-		return overlay(rows, box, max(min(x-2, left+a.w-lipgloss.Width(box[0])), left), max(y, 0), l.editW)
+		return overlay(rows, box, max(min(x-popupLead, left+a.w-lipgloss.Width(box[0])), left), max(y, 0), l.editW)
 	}
 	var r board.Rect
 	d := b.now()

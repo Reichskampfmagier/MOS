@@ -86,6 +86,9 @@ func (m model) sideLine(st theme.Styles, side *sideState, r sideRow, w int, curs
 	if cursor {
 		s, mark = m.cursorStyle(st), theme.GlyphCursor
 	}
+	if here && !in.typing && r.kind != rowAsk && len(in.list) > 0 { // из неё раскрыт список: инверсия, › — в списке
+		s, mark, cursor = lipgloss.NewStyle().Foreground(st.Bg).Background(st.Inverse), " ", true
+	}
 	b := s.Render(mark + strings.Repeat(" ", r.pad-1))
 	used := r.pad
 	if r.fold {

@@ -284,6 +284,9 @@ func TestLowWindowShowsMenu(t *testing.T) {
 // Меню — выбор: под курсором › и тихий фон, а не инверсия.
 func TestMenuCursor(t *testing.T) {
 	m := keys(loadedModel(&fake{snap: testSnap()}, false, 90, 30), "enter", "down")
+	if keys(loadedModel(&fake{snap: testSnap()}, false, 90, 30), "f").menu == nil {
+		t.Error("f does not open the list")
+	}
 	if out := plain(m); strings.Count(out, "│›") != 1 || !strings.Contains(out, "│› 2 ○ USB DAC") {
 		t.Errorf("menu:\n%s", out)
 	}

@@ -317,8 +317,7 @@ func (m *model) menuLines(x, w int) []string {
 		}
 		text := " " + pad(o.text, tw) + " "
 		if i == m.menu.sel {
-			hl := st.Highlight(g)
-			out = append(out, st.RowOn(g, in+st.Cursor.Render(theme.GlyphCursor)+hl.Render(" ")+st.GlyphOn(g)+hl.Render(text)+hl.Foreground(st.Gray[1]).Render(o.note+" "), w))
+			out = append(out, st.RowOn(theme.Inactive, in+st.Cursor.Render(theme.GlyphCursor)+" "+st.Glyph(g)+st.Selected.Render(text)+st.Header.Render(o.note), w))
 			continue
 		}
 		out = append(out, in+"  "+st.Glyph(g)+st.Row.Render(text)+st.Dim.Render(o.note))

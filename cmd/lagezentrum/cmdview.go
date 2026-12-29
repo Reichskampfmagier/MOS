@@ -126,13 +126,16 @@ func (s *screen) msgBox(st theme.Styles, w, h int) []string {
 	return strings.Split(st.Panel(inner+2, top, lines, st.FrameLine(inner)), "\n")
 }
 
+// popupLead — от рамки меню до слов: рамка, › и пробел.
+const popupLead = 3
+
 // popupBox — меню дополнения шириной не больше w и высотой не больше h.
 // Выбранный пункт — с › и на подложке, ярче; не влезают все — видна часть с
 // выбранным, внизу — «номер/всего».
 //
 //	┌──────────────────┐
-//	│ › alpha          │
-//	│   alphabet [Buf] │
+//	│› alpha           │
+//	│  alphabet  [Buf] │
 //	└──────────── 2/3 ─┘
 func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 	p := s.pum
@@ -150,7 +153,7 @@ func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 		wordW = max(wordW, ansi.StringWidth(it.word))
 		extraW = max(extraW, ansi.StringWidth(extra(it)))
 	}
-	inner := 2 + wordW + 1
+	inner := popupLead - 1 + wordW + 1
 	if extraW > 0 {
 		inner += 1 + extraW + 1
 	}
@@ -190,9 +193,9 @@ func (s *screen) popupBox(st theme.Styles, w, h int) []string {
 func (s *screen) popupAt(l layout, bw, bh, cmdX int) (x, y int) {
 	p := s.pum
 	if p.cmdline {
-		x, y = cmdX+p.col-3, l.h-bh // над нижней линией, слово — под словом
+		x, y = cmdX+p.col-popupLead, l.h-bh // над нижней линией, слово — под словом
 	} else {
-		x, y = l.textX-l.editX+p.col-l.gridX-3, p.row+1 // под словом
+		x, y = l.textX-l.editX+p.col-l.gridX-popupLead, p.row+1 // под словом
 		if y+bh > l.h {
 			y = p.row - bh // не влезает — над ним
 		}

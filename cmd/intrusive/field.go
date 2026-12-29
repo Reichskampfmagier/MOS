@@ -67,6 +67,11 @@ func toggleOnly(r rowID) bool {
 // idle — строка сейчас ни на что не влияет: то, что она настраивает,
 // выключено. Менять её можно, но она тусклая.
 func idle(r rowID, c settings) bool {
+	for h := range nHelpers {
+		if r != rEnabled && r != rBed && !c.enabled(h) && slices.Contains(tabRows(h), r) { // сам помощник выключен; bed time — общее с clock
+			return true
+		}
+	}
 	switch r {
 	case rIdleTime:
 		return !c.SleepSaver.IdleLogout.Enabled

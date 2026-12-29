@@ -304,15 +304,18 @@ func TestCardTab(t *testing.T) {
 	}
 	// Громкость и звук на вкладке card ничего не делают.
 	n := len(f.sent)
-	m = keys(m, "+", "m", "f", "b")
+	m = keys(m, "+", "m", "b")
 	if len(f.sent) != n || m.menu != nil || m.balance {
 		t.Errorf("card tab reacted: %q, menu %v", f.last(), m.menu)
 	}
 
-	// Cards: Enter — меню профилей, 2 — сразу.
-	m = keys(m, "enter")
-	if m.menu == nil || m.menu.kind != menuProfile {
-		t.Fatalf("cards enter: %+v", m.menu)
+	// Cards: Enter или F — меню профилей, 2 — сразу.
+	for _, k := range []string{"f", "enter"} {
+		m.menu = nil
+		m = keys(m, k)
+		if m.menu == nil || m.menu.kind != menuProfile {
+			t.Fatalf("cards %s: %+v", k, m.menu)
+		}
 	}
 	m = keys(m, "2")
 	if f.last() != "pactl set-card-profile card-pci output:hdmi" {

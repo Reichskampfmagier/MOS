@@ -38,7 +38,7 @@ func filterKey(at ...int) string { return ruleAt{"", at}.key() }
 func TestFilter(t *testing.T) {
 	m := withMenu(t, 130, 40)
 	m = tkeys(t, row(t, m, "filter"), "ctrl+a 'оцен enter")
-	if !strings.Contains(menuText(m), "\n     оценка\n›      is\n       not") {
+	if !strings.Contains(menuText(m), "\n     оценка\n›      ○ is\n       ○ not") { // у нового условия выбранного ещё нет
 		t.Fatal(menuText(m))
 	}
 	m = tkeys(t, m, "down down enter 'x enter")

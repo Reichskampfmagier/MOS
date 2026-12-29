@@ -746,7 +746,7 @@ func (m model) inlineKey(k string) (tea.Model, tea.Cmd) {
 		m.row = 0
 	case "down", "j":
 		m.row = 1
-	case "enter":
+	case "enter", "f":
 		m.openMenu(menu{kind: menuDevice, out: m.row == 0})
 	}
 	return m, nil
@@ -831,6 +831,9 @@ func (m model) settingsKey() (tea.Model, tea.Cmd) {
 	if m.tab == tabApps {
 		m.openMenu(menu{kind: menuRestore})
 		return m, m.loadRestore()
+	}
+	if m.tab == tabCard && m.sub[tabCard] == subCards { // список профилей — и по Enter, и по F
+		return m.enterKey()
 	}
 	if !m.deviceTab() {
 		return m, nil

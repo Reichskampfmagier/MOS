@@ -59,7 +59,7 @@ func (m model) inlineRows(iw int) []string {
 	}
 	var rows []string
 	for i, out := range []bool{true, false} {
-		rows = append(rows, m.deviceRow(out, iw, m.row == i && m.menu == nil))
+		rows = append(rows, m.deviceRow(out, iw, m.row == i))
 		if m.menu != nil && m.menu.kind == menuDevice && m.menu.out == out {
 			for _, r := range menuBox(st, m.menuTitle(), m.menuItems(), m.menu.sel, min(iw-labelW-2, 72), min(12, room(3+len(errs)))) {
 				rows = append(rows, strings.Repeat(" ", labelW+1)+r)

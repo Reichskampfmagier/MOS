@@ -553,3 +553,15 @@ func TestLowTerminal(t *testing.T) {
 		t.Fatalf("%d lines in 12", got)
 	}
 }
+
+// Помощник выключен — его значения тусклые; bed time — общее с clock.
+func TestIdleRows(t *testing.T) {
+	c := settings{}
+	if !idle(rWarn, c) || !idle(rTemp, c) || !idle(rArm, c) || idle(rBed, c) || idle(rEnabled, c) {
+		t.Error("helpers are off")
+	}
+	c.EyeSaver.Enabled = true
+	if idle(rWarn, c) || !idle(rArm, c) {
+		t.Error("only eye-saver is on")
+	}
+}

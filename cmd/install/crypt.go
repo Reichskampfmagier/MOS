@@ -145,6 +145,7 @@ func (m model) cryptLines(w int) []string {
 	}
 	out := []string{m.layoutRow(f.row == rowCrypt && !f.menu, 0, s, gc, pad("encryption", 12)+pad(val, 6), note, st.Dim, "", w)}
 	if f.menu {
+		out[0] = st.Origin(out[0], w)
 		accs := m.user.accounts
 		top := min(max(f.menuRow-cryptMenuRows+1, 0), max(len(accs)-cryptMenuRows, 0))
 		for i := top; i < min(top+cryptMenuRows, len(accs)); i++ {
@@ -152,7 +153,13 @@ func (m model) cryptLines(w int) []string {
 			if accs[i].admin {
 				note = "admin"
 			}
-			out = append(out, m.layoutRow(i == f.menuRow, 4, theme.Inactive, st.Gray[2], pad(accs[i].name, 18), note, st.Dim, "", w))
+			// Глифа нет: это действие «скопировать пароль», выбранного тут не бывает.
+			name := pad(trunc(accs[i].name, 18), 18)
+			if i == f.menuRow {
+				out = append(out, st.RowOn(theme.Inactive, st.Cursor.Render(theme.GlyphCursor)+st.Selected.Render("      "+name)+"  "+st.Dim.Render(note), w))
+			} else {
+				out = append(out, "       "+st.Row.Render(name)+"  "+st.Dim.Render(note))
+			}
 		}
 		return out
 	}

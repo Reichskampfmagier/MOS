@@ -325,14 +325,14 @@ func (m model) askRule(t *table, at, folder string, r database.Rule, save func(m
 	fields = append(fields, database.FileFolder, database.FileCreated, database.FileChanged)
 	in := &sideInput{at: at, typing: true}
 	for i, f := range fields {
-		in.list = append(in.list, sideItem{name: f, label: fieldTitle(f), state: r.Field != "", on: f == r.Field}) // у нового условия выбранного ещё нет
+		in.list = append(in.list, sideItem{name: f, label: fieldTitle(f), state: true, on: f == r.Field}) // у нового условия выбранного ещё нет: все ○
 		if f == r.Field {
 			in.sel, in.field.was = i, fieldTitle(f)
 		}
 	}
 	if r.Field == "" {
 		for _, g := range groups {
-			in.list = append(in.list, sideItem{name: groupItem + string(g), label: groupTitle(g)})
+			in.list = append(in.list, sideItem{name: groupItem + string(g), label: groupTitle(g), state: true})
 		}
 	}
 	in.done = func(m model, text, pick string) (model, tea.Cmd, bool) {
@@ -381,7 +381,7 @@ func (m model) askOp(t *table, in *sideInput, db database.Database, r database.R
 		return next.done(m, "", string(ops[0]))
 	}
 	for _, o := range ops {
-		next.list = append(next.list, sideItem{name: string(o), state: r.Op != "", on: o == r.Op})
+		next.list = append(next.list, sideItem{name: string(o), state: true, on: o == r.Op})
 	}
 	return m, m.nextInput(t, in, next), true
 }
@@ -417,7 +417,7 @@ func (m *model) askValue(t *table, in *sideInput, db database.Database, r databa
 		next.field.was = r.Value
 		if r.Field != database.FileName {
 			for _, v := range db.Choices(r.Field, t.notes) {
-				next.list = append(next.list, sideItem{name: v, label: safeName(v), state: r.Value != "" && (k == database.Choice || k == database.Multi), on: v == r.Value})
+				next.list = append(next.list, sideItem{name: v, label: safeName(v), state: k == database.Choice || k == database.Multi, on: v == r.Value})
 			}
 		}
 		if k == database.Choice || k == database.Multi { // выбирают, а не набирают
@@ -461,7 +461,7 @@ func (m *model) askFolder(t *table, in, next *sideInput, was string, skip []stri
 		next.list = nil
 		for _, f := range list {
 			if !slices.Contains(skip, f) {
-				next.list = append(next.list, sideItem{name: f, label: safeName(f), state: was != "", on: f == was})
+				next.list = append(next.list, sideItem{name: f, label: safeName(f), state: true, on: f == was})
 			}
 		}
 		if string(next.field.text) == was {

@@ -133,7 +133,7 @@ func (m model) listLines(st theme.Styles, w, lw int) []string {
 			// Вопрос — у строки, справа; строка короче, чтобы он влез.
 			q := " " + m.st.Chip(theme.Alert, "remove?")
 			r := layouts.Row(st, l, state, lw, w-lipgloss.Width(q), i == m.cursor)
-			out[i] = r + q
+			out[i] = st.RowOn(state, r+q, w)
 			continue
 		}
 		out[i] = layouts.Row(st, l, state, lw, w, i == m.cursor)

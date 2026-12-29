@@ -78,10 +78,10 @@ func (f *layoutForm) setFS(k fsKind) {
 	f.touched[partRoot] = false
 }
 
-// fsRowKey — клавиша на строке filesystem: Enter — список.
+// fsRowKey — клавиша на строке filesystem: Enter или F — список.
 func (m model) fsRowKey(k string) (tea.Model, tea.Cmd) {
 	f := &m.layout
-	if k == "enter" {
+	if k == "enter" || k == "f" {
 		f.fsMenu, f.fsRow = true, f.fs
 	}
 	return m, nil
@@ -123,6 +123,7 @@ func (m model) fsLines(w int) []string {
 	if !f.fsMenu {
 		return out
 	}
+	out[0] = st.Origin(out[0], w)
 	for i := range nFS {
 		s, gc := theme.Inactive, st.Color(theme.Inactive)
 		if i == f.fs {
