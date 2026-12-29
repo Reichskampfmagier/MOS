@@ -40,6 +40,10 @@ QtObject {
 	readonly property int maxTitle: 200
 	readonly property int maxBody: 1000
 
+	property var windows: [] // открытые окна: {appId}; ведёт тот, кто знает о них
+	readonly property int beepGap: 2000 // писк — не чаще
+	property real beeped: 0
+
 	property var clock: () => Date.now()
 	property int nextId: 1
 
@@ -70,13 +74,15 @@ QtObject {
 		return Object.prototype.hasOwnProperty.call(perms, app) ? perms[app] : isOwn(app) ? "errors" : ""
 	}
 
-	// receive — пришло уведомление: {app, title, body, urgent, action, window}.
-	// action — подпись действия, window — у программы есть окно.
+	// receive — пришло уведомление: {app, title, body, urgent, action, desktop,
+	// replaces}. action — подпись действия, desktop — имя .desktop-файла
+	// программы, replaces — номер прошлого, вместо которого это. Отвечает
+	// номером строки истории; 0 — программе запрещено.
 	function receive(raw) {
 		const app = safe(raw.app, 40) || "unknown"
 		let p = perm(app)
 		if (p === "off")
-			return
+			return 0
 		if (p === "") {
 			setPerm(app, "ask")
 			p = "ask"
@@ -89,19 +95,61 @@ QtObject {
 		const n = {
 			kind: "note", id: nextId++, app: app, own: isOwn(app),
 			title: safe(raw.title, maxTitle), body: safe(raw.body, maxBody),
-			urgent: !!raw.urgent, action: safe(raw.action, 40), window: !!raw.window,
+			urgent: !!raw.urgent, action: safe(raw.action, 40), desktop: safe(raw.desktop, 100),
 			time: clock(), count: 1
 		}
+		// Ошибки утилит MOS приходят с именем утилиты вместо заголовка: оно уже на рамке.
+		if (n.title === "" || n.title.toLowerCase() === app.toLowerCase() && n.body !== "") {
+			n.title = safe(raw.body, maxTitle)
+			n.body = n.body.length > maxTitle ? n.body : ""
+		}
 		// Такое же, как прошлое от этой программы, — то же самое ещё раз.
+		const old = raw.replaces ? history.find(h => h.id === raw.replaces) : null
 		const same = history.find(h => h.app === app)
-		if (same && same.title === n.title && same.body === n.body && same.urgent === n.urgent) {
+		if (old)
+			n.id = old.id
+		else if (same && same.title === n.title && same.body === n.body && same.urgent === n.urgent) {
 			n.count = same.count + 1
 			n.id = same.id
 		}
 		// Одним изменением: иначе выбранная строка на миг пропала бы, а X и Enter достались соседней.
 		keepSelection(() => history = [n].concat(fresh().filter(h => h.id !== n.id)))
-		if (p !== "ask" && push(n) && (p === "sound" || p === "errors" && n.urgent))
-			beep()
+		// Замена — то же уведомление с новым текстом (сколько скачано): без писка.
+		if (p !== "ask" && push(n) && !old && (p === "sound" || p === "errors" && n.urgent))
+			beepOnce()
+		return n.id
+	}
+
+	function beepOnce() {
+		const past = clock() - beeped
+		if (past >= 0 && past < beepGap)
+			return // несколько подряд — один писк
+		beeped = clock()
+		beep()
+	}
+
+	// withdraw — программа забрала уведомление или больше не ждёт действия: с
+	// экрана (gone) оно уходит, в истории остаётся, но уже без действия.
+	function withdraw(id, gone) {
+		if (gone)
+			popups = popups.filter(p => p.id !== id)
+		if (history.some(h => h.id === id && h.action !== ""))
+			keepSelection(() => history = history.map(h => h.id === id ? Object.assign({}, h, { action: "" }) : h))
+	}
+
+	// windowOf — окно программы, приславшей уведомление, или null. Связи между
+	// ними система не даёт, только имена: у окна — appId, у уведомления — имя
+	// .desktop-файла и своё.
+	function windowOf(n) {
+		const names = [n.desktop, n.desktop.replace(/\.desktop$/, ""), n.app].concat(n.own ? ["mos-" + n.app] : [])
+			.filter(s => s !== "").map(s => s.toLowerCase())
+		for (const name of names) {
+			const w = windows.find(w => String(w.appId).toLowerCase() === name)
+				|| windows.find(w => String(w.appId).toLowerCase().endsWith("." + name))
+			if (w)
+				return w
+		}
+		return null
 	}
 
 	// Вопрос о разрешении и ошибка MOS не теряются: спрятанные тишиной или
@@ -171,6 +219,33 @@ QtObject {
 	}
 
 	// --- Разрешения. ---
+
+	// settingsText и loadSettings — то, что хранится на диске: длительность и
+	// ответы. Программы без ответа и тексты уведомлений туда не попадают.
+	function settingsText() {
+		const apps = {}
+		for (const a of Object.keys(perms).sort())
+			if (perms[a] !== "ask")
+				apps[a] = perms[a]
+		return JSON.stringify({ show_for: showFor, apps: apps }, null, "\t") + "\n"
+	}
+	function loadSettings(text) {
+		let d = null
+		try {
+			d = JSON.parse(text)
+		} catch (e) {
+		}
+		if (!d || typeof d !== "object")
+			return false
+		if (durations.includes(d.show_for))
+			showFor = d.show_for
+		const next = {}
+		for (const a of Object.keys(d.apps || {}))
+			if (permChoices(a).includes(d.apps[a]))
+				next[a] = d.apps[a]
+		perms = next
+		return true
+	}
 
 	function setPerm(app, p) {
 		const next = Object.assign({}, perms)
@@ -253,7 +328,7 @@ QtObject {
 			show()
 	}
 
-	function canAct(r) { return !!r && r.kind === "note" && (r.action !== "" || r.window) }
+	function canAct(r) { return !!r && r.kind === "note" && (r.action !== "" || windowOf(r) !== null) }
 
 	function hints() {
 		if (asking)

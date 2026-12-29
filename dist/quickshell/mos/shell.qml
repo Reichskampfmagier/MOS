@@ -3,7 +3,8 @@
 // перерывы eye-saver (рамка и блокировка экрана), sleep-saver (рамка,
 // ужелтение экрана, принудительное меню выключения) и охрана neugier-guard
 // (рамка и невидимые окна, которые забирают ввод);
-// закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a).
+// закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a);
+// уведомления herald (win+n).
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
 // посреди обновления пакета, пока pacman подменяет файлы, и падает на
@@ -19,6 +20,8 @@ ShellRoot {
 	KillMode {}
 	ArkanStatus {}
 	RecordSign {}
+	Herald { id: herald }
+	HeraldServer { model: herald.model }
 	EyeSaver { id: eyeSaver; guarded: neugierGuard.armed; secure: screenLock.secure }
 	SleepSaver { guarded: neugierGuard.armed }
 	NeugierGuard { id: neugierGuard; covered: eyeSaver.locked; secure: screenLock.secure }

@@ -3,7 +3,7 @@
 pkgname=mos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum'
+pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum, herald'
 arch=('x86_64')
 license=('GPL-3.0-only' 'CC-BY-4.0') # MOS — GPL-3.0; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -16,14 +16,14 @@ depends=(
 	'udisks2' 'util-linux'                                        # mnt
 	'btrfs-progs'                                                 # arkancrypt: btrfs внутри архива (mkfs.btrfs у udisks2)
 	'cryptsetup' 'tar' 'zstd'                                     # arkancrypt: пароль и ключ восстановления, бэкап
-	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock; kitty — и map (графика kitty), и компактный терминал
+	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock, herald (pw-play); kitty — и map (графика kitty), и компактный терминал
 	'superfile'                                                   # проводник (win+e)
 	'xdg-utils'                                                   # minicommander: F открывает файл (xdg-open)
 	'xorg-xwayland'                                               # программы только для X11 (Steam и др.): sway запускает их через Xwayland
 	'xdg-desktop-portal-wlr' 'xdg-desktop-portal-gtk'             # порталы: показ экрана в звонках и окно выбора файлов; кто за что отвечает — sway-portals.conf из пакета sway
 	'xkeyboard-config'                                            # layouttool: список раскладок
 	'greetd' 'cage'                                               # экран входа: greetd, в нём cage и kitty с greeter
-	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
+	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive, уведомления herald
 	'ddcutil'                                                     # monitortool: яркость внешних мониторов (DDC/CI)
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
@@ -123,7 +123,7 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/greetd.service.d/mos.conf"
 
 	# Графический слой: конфиг quickshell (служба mos-shell и правило sway — ниже, со всеми).
-	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/mos" dist/quickshell/mos/*.qml
+	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/mos" dist/quickshell/mos/*.qml dist/quickshell/mos/herald.wav
 	install -Dm644 dist/pam.d/mos-guard "$pkgdir/etc/pam.d/mos-guard" # пароль для neugier-guard
 
 	# kitty: сочетания, которые kitty перестаёт перехватывать и отдаёт утилитам (ctrl+shift+z — Lagezentrum).

@@ -1,6 +1,7 @@
 // herald: уведомления на экране и окно с историей (win+n). win+n в sway —
 // сигнал (nop mos-herald toggle), herald слышит его по событиям sway.
-// Правила — HeraldModel.qml, вид — HeraldPopups.qml и HeraldWindow.qml.
+// Правила — HeraldModel.qml, вид — HeraldPopups.qml и HeraldWindow.qml, связь с
+// системой (приём, звук, настройки на диске) — HeraldServer.qml.
 import QtQuick
 import Quickshell
 import Quickshell.I3

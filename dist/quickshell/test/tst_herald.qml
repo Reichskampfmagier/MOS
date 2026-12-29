@@ -189,5 +189,48 @@ TestCase {
 		send("constructor", "x"); compare(h.perm("constructor"), "ask")
 		send("", "x"); compare(h.perm("unknown"), "ask")
 	}
+	function test_beeps_not_often() {
+		allow("a"); send("a", "1"); send("a", "2"); compare(beeps, 1)
+		now += 1999; send("a", "3"); compare(beeps, 1)
+		now += 1; send("a", "4"); compare(beeps, 2)
+		now -= 1e6; send("a", "5"); compare(beeps, 3, "часы перевели назад")
+	}
+	function test_mos_error_has_no_double_name() {
+		send("mnt", "mnt", { body: "busy" }); compare(h.history[0].title, "busy"); compare(h.history[0].body, "")
+		send("wifi", "", { body: "lost" }); compare(h.history[0].title, "lost"); compare(h.history[0].body, "")
+	}
+	function test_replace() {
+		allow("a"); const id = h.receive({ app: "a", title: "10%" }); send("a", "other"); now += 5000
+		compare(h.receive({ app: "a", title: "20%", replaces: id }), id)
+		compare(titles(h.history), "20%,other"); compare(titles(h.popups), "20%,other"); compare(beeps, 1)
+		h.show(); keys("x enter")
+		verify(h.receive({ app: "a", title: "30%", replaces: id }) !== id, "удалённое — уже новое")
+	}
+	function test_off_answers_zero() { allow("a", "off"); compare(h.receive({ app: "a", title: "x" }), 0) }
+	function test_withdraw() {
+		allow("a"); const id = h.receive({ app: "a", title: "x", action: "open" })
+		h.withdraw(id, false); compare(h.popups.length, 1); compare(h.history[0].action, "")
+		h.withdraw(id, true); compare(h.popups.length, 0); compare(h.history.length, 1)
+	}
+	function test_window_of() {
+		const at = (app, desktop, own) => { const w = h.windowOf({ app: app, desktop: desktop, own: !!own }); return w ? w.appId : "" }
+		h.windows = [{ appId: "firefox" }, { appId: "org.telegram.desktop" }, { appId: "org.mozilla.Thunderbird" }, { appId: "mos-wifi" }]
+		compare(at("Firefox", ""), "firefox"); compare(at("Telegram Desktop", "org.telegram.desktop"), "org.telegram.desktop")
+		compare(at("thunderbird", ""), "org.mozilla.Thunderbird"); compare(at("wifi", "", true), "mos-wifi")
+		compare(at("wifi", ""), ""); compare(at("fire", ""), "")
+	}
+	function test_window_gives_action() {
+		allow("a"); send("a", "x"); h.show(); keys("f"); compare(acted, null)
+		h.windows = [{ appId: "a" }]; verify(h.hints().some(k => k[1] === "go to window")); keys("f"); compare(acted.title, "x")
+	}
+	function test_settings_text() {
+		allow("a", "off"); send("new", "secret"); send("mnt", "x"); h.showFor = 15
+		const s = h.settingsText(); verify(!s.includes("new") && !s.includes("secret"))
+		const o = createTemporaryObject(comp, t); verify(o.loadSettings(s))
+		compare(o.showFor, 15); compare(o.perm("a"), "off"); compare(o.perm("mnt"), "errors"); compare(o.perm("new"), "")
+		verify(!o.loadSettings("{broken")); compare(o.perm("a"), "off")
+		verify(o.loadSettings('{"show_for":7,"apps":{"a":"loud","b":"errors","c":"silent"}}'))
+		compare(o.showFor, 15); compare(Object.keys(o.perms).join(), "c")
+	}
 	function test_empty_window() { h.show(); keys("f x enter m up down right down down f esc esc"); verify(!h.open) }
 }
