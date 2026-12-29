@@ -292,17 +292,19 @@ func windowTop(st theme.Styles, title, note string, w int) string {
 	return top + st.FrameLine(w-lipgloss.Width(top))
 }
 
-// radioRow — пункт управления: своя подложка (как под строкой курсора),
-// курсор ›, переключатель « off │ on » и пояснение справа. Не мигает,
+// radioRow — пункт управления: под курсором — › и тихий фон; переключатель « off │ on » и пояснение справа. Не мигает,
 // поэтому рисуется обычными стилями (base).
 func radioRow(st theme.Styles, s status, w int, selected bool) string {
-	bg := st.Tint[theme.Inactive]
-	on := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c).Background(bg) }
+	base := lipgloss.NewStyle()
+	if selected {
+		base = base.Background(st.Tint[theme.Inactive])
+	}
+	on := func(c color.Color) lipgloss.Style { return base.Foreground(c) }
 	// Текущее положение — залито цветом состояния, текст тёмный.
 	filled := func(c color.Color) lipgloss.Style {
 		return lipgloss.NewStyle().Foreground(st.Bg).Background(c).Bold(true)
 	}
-	gap := func(n int) string { return on(nil).Render(strings.Repeat(" ", max(n, 0))) }
+	gap := func(n int) string { return base.Render(strings.Repeat(" ", max(n, 0))) }
 
 	cur := " "
 	if selected {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/godbus/dbus/v5"
 
@@ -445,5 +446,15 @@ func runAll(m model, cmd tea.Cmd) {
 		}
 		m.Update(msg)
 	case <-time.After(100 * time.Millisecond): // таймер — не ждём
+	}
+}
+
+// Фон у radio — только под курсором.
+func TestRadioRowBackground(t *testing.T) {
+	st := theme.New()
+	bg := strings.Split(lipgloss.NewStyle().Background(st.Tint[theme.Inactive]).Render("x"), "x")[0]
+	bg = strings.TrimSuffix(strings.TrimPrefix(bg, "\x1b["), "m")
+	if strings.Contains(radioRow(st, status{}, 60, false), bg) || !strings.Contains(radioRow(st, status{}, 60, true), bg) {
+		t.Error("background must follow the cursor")
 	}
 }

@@ -156,3 +156,20 @@ func TestGroupsFile(t *testing.T) {
 		t.Errorf("%v %v", c.allGroups(), err)
 	}
 }
+
+// Под курсором в objects — инверсия; без фокуса на панели её нет.
+func TestObjectsCursorInverse(t *testing.T) {
+	m := drawModel(t)
+	m = press(t, m, key('a'), key('p'))
+	inv := func() bool {
+		return strings.Contains(m.objectsTree(m.st, 5)[0], strings.Split(m.st.List.Cursor.Render("x"), "x")[0])
+	}
+	m.focus = focusObjects
+	if !inv() {
+		t.Error("cursor row is not inverted")
+	}
+	m.focus = focusMap
+	if inv() {
+		t.Error("inverted without focus")
+	}
+}

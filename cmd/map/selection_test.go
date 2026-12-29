@@ -209,20 +209,23 @@ func TestGroupMenu(t *testing.T) {
 	}
 }
 
-// Фон у курсора и выделенных строк — до края панели, как в regions и меню;
-// у прочих — нет.
+// Под курсором — инверсия, у остальных выделенных — тихий фон, оба до края
+// панели; у прочих — ничего.
 func TestPanelRowBackground(t *testing.T) {
 	m := groupModel(t)
 	m = press(t, m, shiftTab, tab)
 	m = clickRow(m, 2, 0)
 	m = clickRow(m, 4, tea.ModCtrl)
-	bg := lipgloss.NewStyle().Background(m.st.Tint[theme.Inactive]).Render(" ")
-	code := bg[:strings.Index(bg, " ")]
+	bgCode := func(s lipgloss.Style) string {
+		code, _, _ := strings.Cut(s.Render("x"), "x")
+		return code
+	}
+	quiet, inverse := bgCode(lipgloss.NewStyle().Background(m.st.Tint[theme.Inactive])), bgCode(m.st.List.Cursor)
 	rows := m.objectsTree(m.st, 10)
-	for i, want := range []bool{false, false, true, false, true} {
-		got := strings.Contains(rows[i], code)
-		if got != want {
-			t.Errorf("row %d background %v", i, got)
+	for i, code := range []string{"", "", quiet, "", inverse} {
+		want := code != ""
+		if want && !strings.Contains(rows[i], code) || !want && (strings.Contains(rows[i], quiet) || strings.Contains(rows[i], inverse)) {
+			t.Errorf("row %d background: %q", i, rows[i])
 		}
 		if want && !strings.HasSuffix(ansi.Strip(rows[i]), " ") || lipgloss.Width(rows[i]) != ObjectsW && want {
 			t.Errorf("row %d width %d", i, lipgloss.Width(rows[i]))

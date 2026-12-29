@@ -634,14 +634,16 @@ func (m model) objectsTree(st theme.Styles, h int) []string {
 			continue
 		}
 		r := tree[i]
-		// Как в regions и меню: у курсора, выделенных и цели перетаскивания —
-		// фон до края панели (доля серого), буквы ярче.
-		lead, lit := " ", false
+		// Под курсором — инверсия: в длинном списке легко потеряться. У
+		// остальных выделенных и цели перетаскивания — тихий фон до края
+		// панели, буквы ярче. Строка с полем имени — без инверсии.
+		lead, lit, inv := " ", false, false
 		switch {
 		case i == dropAt:
 			lead, lit = "»", true
 		case i == cur && focused:
 			lead, lit = theme.GlyphCursor, true
+			inv = !(m.pg.editing && r.group != "" && m.pg.rename == r.group)
 		case selected[r.key()]:
 			lit = true
 		}
@@ -651,6 +653,10 @@ func (m model) objectsTree(st theme.Styles, h int) []string {
 			bg, nameC = lipgloss.NewStyle().Background(st.Tint[theme.Inactive]), st.Gray[3]
 		}
 		fg := func(c color.Color) lipgloss.Style { return bg.Foreground(c) }
+		if inv { // и глиф тёмный: его цвет на светлом плохо виден
+			bg = st.List.Cursor
+			fg = func(color.Color) lipgloss.Style { return bg }
+		}
 		pad := strings.Repeat("  ", r.depth)
 		var s string
 		if r.group != "" {
