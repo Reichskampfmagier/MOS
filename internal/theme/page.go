@@ -78,7 +78,7 @@ func lightPage(p *Palette) {
 	p.IconNote, p.IconBericht = c("#8D887C"), c("#A98056")
 	p.IconBoard, p.IconData = c("#718AA9"), c("#529572")
 	p.IconSuper, p.IconPass = c("#57928D"), c("#937FAE")
-	p.SelBg, p.SelFg = c("#000000"), c("#FFFFFF")
+	p.SelFg = c("#FFFFFF")
 	p.Inverse = c("#3E3C38")
 }
 

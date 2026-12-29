@@ -487,7 +487,7 @@ func TestViewListColors(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(lines["Zebra.txt"], "38;2;0;0;0") || !strings.Contains(lines["Zebra.txt"], "48;2;255;255;255") {
+	if !strings.Contains(lines["Zebra.txt"], "38;2;0;0;0") || !strings.Contains(lines["Zebra.txt"], "48;2;208;208;208") {
 		t.Fatalf("курсор не инверсия: %q", lines["Zebra.txt"])
 	}
 	if !strings.Contains(lines["sub/"], "48;2;42;42;42") || !strings.Contains(lines["sub/"], theme.GlyphSelect) {
@@ -626,7 +626,7 @@ func TestViewNoCursorWhileFiltering(t *testing.T) {
 	if !m.filterInput {
 		t.Fatal("ctrl+f не открыл поиск")
 	}
-	inv := "48;2;255;255;255"
+	inv := "48;2;208;208;208"
 	if v := viewAt(t, m, 80, 18); strings.Contains(v, inv) {
 		t.Fatal("курсор в списке во время ввода поиска")
 	}

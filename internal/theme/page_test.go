@@ -44,7 +44,7 @@ func TestPageThemes(t *testing.T) {
 				t.Errorf("%s: состояние %d — контраст %.1f", name, st, c)
 			}
 		}
-		if c := contrast(s.SelFg, s.SelBg); c < 12 {
+		if c := contrast(s.SelFg, s.SelBg); c < 10.5 || s.SelBg != s.Inverse {
 			t.Errorf("%s: выделение — контраст %.1f", name, c)
 		}
 		f := s.Faded()

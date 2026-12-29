@@ -10,7 +10,7 @@ Singleton {
 	readonly property color line: "#6E6E6E"
 	readonly property color notice: "#5C9DFF"
 	readonly property color sortKey: "#F2A65A"
-	readonly property color selBg: "#FFFFFF"
+	readonly property color selBg: "#D0D0D0"
 	readonly property color selFg: "#000000"
 	readonly property color gray0: "#4A4A4A"
 	readonly property color gray1: "#6E6E6E"

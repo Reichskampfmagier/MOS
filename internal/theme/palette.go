@@ -106,8 +106,8 @@ type Palette struct {
 	// состояние, а тип строки. Оттенок пробный.
 	Folder color.Color
 
-	// SelBg — фон строки под курсором в списке файлов: инверсия — белый
-	// фон. Пара с SelFg.
+	// SelBg — фон строки под курсором в списке файлов: инверсия, всегда тот же
+	// оттенок, что Inverse. Пара с SelFg.
 	SelBg color.Color
 
 	// SelFg — текст строки под курсором: чёрный, всегда.
@@ -186,8 +186,8 @@ type Palette struct {
 	// Обычно — как рамка.
 	Rule color.Color
 
-	// Inverse — светлое под тёмными буквами: текущая вкладка, подпись панели с
-	// фокусом.
+	// Inverse — инверсия, один оттенок на всё: текущая вкладка, подпись панели с
+	// фокусом, строка большого списка, клетка таблицы. В тёмном — светло-серый.
 	Inverse color.Color
 
 	// Bg — фон терминала (настоящий или запасной).
@@ -237,7 +237,6 @@ func newPalette(bg color.Color, tune func(*Palette)) Palette {
 	p.IconData = c("#1E8F55")    // зелёный Excel, чуть светлее: фон тёмный
 	p.IconPass = c("#8A5FC0")    // тусклый фиолетовый
 	p.Folder = c("#5C9DFF")      // синий (пробный) — пока как Notice
-	p.SelBg = c("#FFFFFF")       // инверсия: белый фон
 	p.SelFg = c("#000000")       // инверсия: чёрный текст
 	p.ListSelBg = c("#2A2A2A")   // подложка выделения (пробный)
 	p.Crosshair = c("#F04D4D")   // красный из макета карты
@@ -248,6 +247,7 @@ func newPalette(bg color.Color, tune func(*Palette)) Palette {
 	if tune != nil {
 		tune(&p)
 	}
+	p.SelBg = p.Inverse
 	if bg == nil {
 		bg = fallbackBg
 	}
