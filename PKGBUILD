@@ -19,6 +19,8 @@ depends=(
 	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock; kitty — и map (графика kitty), и компактный терминал
 	'superfile'                                                   # проводник (win+e)
 	'xdg-utils'                                                   # minicommander: F открывает файл (xdg-open)
+	'xorg-xwayland'                                               # программы только для X11 (Steam и др.): sway запускает их через Xwayland
+	'xdg-desktop-portal-wlr' 'xdg-desktop-portal-gtk'             # порталы: показ экрана в звонках и окно выбора файлов; кто за что отвечает — sway-portals.conf из пакета sway
 	'xkeyboard-config'                                            # layouttool: список раскладок
 	'greetd' 'cage'                                               # экран входа: greetd, в нём cage и kitty с greeter
 	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
