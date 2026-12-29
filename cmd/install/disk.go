@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"mos/internal/diskpic"
 )
 
 // Диски — только чтение: lsblk (без прав root) даёт диски, разделы, их
@@ -72,17 +74,6 @@ func (d blockDev) mounts() []string {
 	return out
 }
 
-// diskKind — какой это диск: от этого зависит картинка.
-type diskKind int
-
-const (
-	kindSSD  diskKind = iota // SATA SSD (и прочие без вращения)
-	kindNVMe                 // NVMe
-	kindHDD                  // жёсткий диск
-)
-
-var kindNames = [...]string{"ssd", "nvme", "hdd"}
-
 // segKind — кусок диска.
 type segKind int
 
@@ -129,7 +120,7 @@ func (s segment) size() uint64 { return s.end - s.start }
 // disk — диск со всеми кусками по порядку.
 type disk struct {
 	name, path, model string
-	kind              diskKind
+	kind              diskpic.Kind
 	size              uint64
 	table             string // таблица разделов: gpt, dos (старая MBR), "" — нет
 	logSec            uint64 // логический сектор, байт: 512 или 4096
@@ -204,9 +195,9 @@ func newDisk(b blockDev) disk {
 	}
 	switch {
 	case str(b.Tran) == "nvme":
-		d.kind = kindNVMe
+		d.kind = diskpic.NVMe
 	case b.Rota:
-		d.kind = kindHDD
+		d.kind = diskpic.HDD
 	}
 	for _, c := range b.Children {
 		if c.Type != "part" || c.Start == nil || c.Size < partMin {

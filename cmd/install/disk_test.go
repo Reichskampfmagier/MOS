@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"mos/internal/diskpic"
 	"mos/internal/theme"
 )
 
@@ -41,7 +42,7 @@ func TestParseDisks(t *testing.T) {
 	if len(d) != 2 || d[0].name != "nvme0n1" || d[1].name != "sda" {
 		t.Fatalf("disks %+v", d)
 	}
-	if d[0].kind != kindNVMe || d[1].kind != kindHDD {
+	if d[0].kind != diskpic.NVMe || d[1].kind != diskpic.HDD {
 		t.Errorf("kinds %d %d", d[0].kind, d[1].kind)
 	}
 	var kinds []string
@@ -166,9 +167,9 @@ func TestSpace(t *testing.T) {
 // зелёная.
 func TestDiskPicture(t *testing.T) {
 	st := theme.New()
-	cells := []cellLook{{frac: 0.01, c: st.Gray[2], fill: true}, {frac: 0.5, c: st.Active, fill: true, cur: true}, {frac: 0.49, c: st.Faint(st.Gray[2])}}
-	for _, k := range []diskKind{kindSSD, kindNVMe, kindHDD} {
-		img := drawDisk(st, 120, 160, 1, k, cells).Image()
+	cells := []diskpic.Cell{{Frac: 0.01, C: st.Gray[2], Fill: true}, {Frac: 0.5, C: st.Active, Fill: true, Cur: true}, {Frac: 0.49, C: st.Faint(st.Gray[2])}}
+	for _, k := range []diskpic.Kind{diskpic.SSD, diskpic.NVMe, diskpic.HDD} {
+		img := diskpic.Draw(st, 120, 160, 1, k, cells).Image()
 		green := 0
 		for i := 0; i < len(img.Pix); i += 4 {
 			r, g, a := img.Pix[i], img.Pix[i+1], img.Pix[i+3]
@@ -177,7 +178,7 @@ func TestDiskPicture(t *testing.T) {
 			}
 		}
 		if green < 50 {
-			t.Errorf("%s: %d green pixels", kindNames[k], green)
+			t.Errorf("%s: %d green pixels", k.String(), green)
 		}
 	}
 
@@ -197,7 +198,7 @@ func TestDiskKindReal(t *testing.T) {
 	m.dry = true
 	m.cw, m.ch = 10, 20
 	m = press(m, "k")
-	if m.space.kindOf(0) != kindNVMe || m.space.kindOf(1) != kindHDD {
+	if m.space.kindOf(0) != diskpic.NVMe || m.space.kindOf(1) != diskpic.HDD {
 		t.Fatalf("kinds %d %d", m.space.kindOf(0), m.space.kindOf(1))
 	}
 	m = to(t, m, "sda")

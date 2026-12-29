@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"mos/internal/diskpic"
 	"mos/internal/theme"
 )
 
@@ -64,14 +65,14 @@ func (f *layoutForm) monoSlices() []monoSlice {
 	if len(parts) == 0 {
 		return nil
 	}
-	cells := make([]cellLook, len(parts))
+	cells := make([]diskpic.Cell, len(parts))
 	for j, i := range parts {
-		cells[j].frac = float64(f.size[i]) / total
+		cells[j].Frac = float64(f.size[i]) / total
 	}
 	avail := monoBottom - monoTop - monoGap*float64(len(parts)-1)
 	var out []monoSlice
 	l := monoBottom
-	for j, s := range cellSpans(cells, monoMinF) {
+	for j, s := range diskpic.Spans(cells, monoMinF) {
 		h := (s[1] - s[0]) * avail
 		out = append(out, monoSlice{part: parts[j], lt: l - h, lb: l})
 		l -= h + monoGap
