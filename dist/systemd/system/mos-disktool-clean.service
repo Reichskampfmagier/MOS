@@ -1,0 +1,10 @@
+# Автоочистка системы: старые журналы и отчёты о падениях, старые пакеты, сироты. Что чистить — в окне disktool
+# (/etc/mos/disktool.json), по умолчанию — ничего: файла нет — служба не запускается. Срока у службы нет:
+# обрывать pacman нельзя.
+[Unit]
+Description=MOS disktool: automatic cleaning of the system
+ConditionPathExists=/etc/mos/disktool.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mos/disktool-helper auto-run

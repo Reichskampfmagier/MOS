@@ -1,0 +1,9 @@
+# Автоочистка /home: корзина и давно не нужные кэши программ. Что чистить и через сколько дней — в окне disktool
+# (~/.config/mos/disktool.json), по умолчанию — ничего. Запускает таймер mos-disktool-clean.timer.
+[Unit]
+Description=MOS disktool: automatic cleaning of /home
+ConditionPathExists=%E/mos/disktool.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/disktool clean

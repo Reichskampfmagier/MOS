@@ -228,3 +228,15 @@ func TestSizes(t *testing.T) {
 		t.Errorf("%d miniatures for one disk", n)
 	}
 }
+
+func TestHelperTalk(t *testing.T) {
+	f := newFake()
+	args := cleanArgs(f.root)
+	if want := []string{"clean", "packages", "orphans=" + disktool.Digest([]string{"go", "lib-a"})}; !slices.Equal(args, want) {
+		t.Errorf("args %q", args)
+	}
+	n, err := cleanResult("packages\t100\t\nlogs\t20\tno luck\n")
+	if n != 120 || err == nil || err.Error() != "no luck" {
+		t.Errorf("%d %v", n, err)
+	}
+}

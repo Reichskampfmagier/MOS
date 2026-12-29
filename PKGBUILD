@@ -113,14 +113,22 @@ package() {
 	ln -s ../mos-screenspy-clean.timer \
 		"$pkgdir/usr/lib/systemd/user/timers.target.wants/mos-screenspy-clean.timer"
 
-	# disktool: место на дисках. Слежение (раз в час, уведомление, когда места мало) включено пакетом, как автоочистка screenspy.
-	# Настройки системы меняет помощник через pkexec по правилу org.mos.disktool.auto.
+	# disktool: место на дисках. Слежение (раз в час, уведомление, когда места мало) и автоочистка (раз в день) включены
+	# пакетом, как автоочистка screenspy; что чистить само, выбирают в окне, по умолчанию — ничего. Систему чистит
+	# помощник: из окна — через pkexec по правилам org.mos.disktool, сам — системная служба mos-disktool-clean.
 	install -Dm755 "$srcdir/bin/disktool" "$pkgdir/usr/bin/disktool"
 	install -Dm755 "$srcdir/bin/disktool-helper" "$pkgdir/usr/lib/mos/disktool-helper"
 	install -Dm644 dist/polkit-1/actions/org.mos.disktool.policy \
 		"$pkgdir/usr/share/polkit-1/actions/org.mos.disktool.policy"
 	ln -s ../mos-disktool-watch.timer \
 		"$pkgdir/usr/lib/systemd/user/timers.target.wants/mos-disktool-watch.timer"
+	ln -s ../mos-disktool-clean.timer \
+		"$pkgdir/usr/lib/systemd/user/timers.target.wants/mos-disktool-clean.timer"
+	install -Dm644 -t "$pkgdir/usr/lib/systemd/system" \
+		dist/systemd/system/mos-disktool-clean.service dist/systemd/system/mos-disktool-clean.timer
+	install -d "$pkgdir/usr/lib/systemd/system/timers.target.wants"
+	ln -s ../mos-disktool-clean.timer \
+		"$pkgdir/usr/lib/systemd/system/timers.target.wants/mos-disktool-clean.timer"
 
 	# clock: служба clockd включена пакетом — иначе после перезагрузки будильники молчали бы, пока не откроют часы.
 	install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"

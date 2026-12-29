@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/godbus/dbus/v5"
 
@@ -14,7 +17,9 @@ import (
 
 const (
 	helperPath = "/usr/lib/mos/disktool-helper"
-	autoAction = "org.mos.disktool.auto"
+
+	autoAction  = "org.mos.disktool.auto"
+	cleanAction = "org.mos.disktool.clean"
 )
 
 // system — настоящая система.
@@ -26,7 +31,7 @@ type system struct {
 func newSystem(sys disktool.Sys) system {
 	s := system{sys: sys}
 	if conn, err := dbus.ConnectSystemBus(); err == nil {
-		if s.agent, err = polkit.New(conn, "/org/mos/disktool/polkit", autoAction); err != nil {
+		if s.agent, err = polkit.New(conn, "/org/mos/disktool/polkit", autoAction, cleanAction); err != nil {
 			s.agent = nil
 		}
 	}
@@ -57,16 +62,29 @@ func (s system) saveHome(change func(*disktool.Auto)) error {
 	return err
 }
 
-// saveRoot — настройку системы пишет помощник с правами root: пароль
-// спросит polkit, поле для него — в окне.
+// saveRoot — настройку системы пишет помощник.
 func (s system) saveRoot(k autoKind, v int) error {
+	_, err := s.helper("auto", string(k), strconv.Itoa(v))
+	return err
+}
+
+// helper запускает помощника с правами root: пароль спросит polkit, поле
+// для него — в окне.
+func (s system) helper(args ...string) (out string, err error) {
 	if s.agent == nil {
-		return errors.New("the system bus is not available")
+		return "", errors.New("the system bus is not available")
 	}
-	return s.agent.With(func() error {
-		out, err := exec.Command("/usr/bin/pkexec", "--disable-internal-agent", helperPath, "auto", string(k), strconv.Itoa(v)).CombinedOutput()
-		return helperError(out, err)
+	err = s.agent.With(func() error {
+		var stdout, stderr bytes.Buffer
+		c := exec.Command("/usr/bin/pkexec", append([]string{"--disable-internal-agent", helperPath}, args...)...)
+		c.Stdout, c.Stderr = &stdout, &stderr
+		// Своя группа: ctrl+c в терминале не оборвёт pacman посреди работы.
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		err := c.Run()
+		out = stdout.String()
+		return helperError(stderr.Bytes(), err)
 	})
+	return out, err
 }
 
 // helperError — чем кончился помощник. 126 — от пароля отказались, 127 —
@@ -98,5 +116,41 @@ func (s system) clean(items []disktool.Item) (int64, error) {
 	if !items[0].Root() {
 		return s.sys.CleanHome(items[0])
 	}
-	return 0, errors.New("system cleaning is not built in yet")
+	out, err := s.helper(cleanArgs(items)...)
+	if err != nil {
+		return 0, err
+	}
+	return cleanResult(out)
+}
+
+func cleanArgs(items []disktool.Item) []string {
+	args := []string{"clean"}
+	for _, it := range items {
+		a := string(it.Kind)
+		if it.Kind == disktool.Orphans {
+			a += "=" + disktool.Digest(it.Names)
+		}
+		args = append(args, a)
+	}
+	return args
+}
+
+// cleanResult — ответ помощника: сколько освободили и что не удалось.
+func cleanResult(out string) (freed int64, err error) {
+	var bad []string
+	for line := range strings.Lines(out) {
+		f := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		n, _ := strconv.ParseInt(f[1], 10, 64)
+		freed += n
+		if f[2] != "" && !slices.Contains(bad, f[2]) {
+			bad = append(bad, f[2])
+		}
+	}
+	if len(bad) > 0 {
+		err = errors.New(strings.Join(bad, "; "))
+	}
+	return freed, err
 }

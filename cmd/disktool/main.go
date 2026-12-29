@@ -1,8 +1,10 @@
 // disktool — строчная утилита MOS: чем занято место на /home и /, что можно
 // очистить и сколько свободно. Без аргументов — окно (строчное, прямо под
-// командой). Команда — её вызывает таймер:
+// командой). Команды — их вызывают таймеры:
 //
 //	disktool watch — места мало: уведомление (mos-disktool-watch.timer, раз в час)
+//	disktool clean — автоочистка /home (mos-disktool-clean.timer, раз в день);
+//	                 систему чистит помощник (disktool-helper auto-run)
 //
 // Настройки автоочистки — ~/.config/mos/disktool.json и /etc/mos/disktool.json
 // (internal/disktool).
@@ -23,7 +25,8 @@ import (
 
 const usage = `usage:
   disktool
-  disktool watch`
+  disktool watch
+  disktool clean`
 
 func main() {
 	sys, err := disktool.Real()
@@ -44,6 +47,14 @@ func run(sys disktool.Sys, args []string) error {
 		return err
 	case len(args) == 1 && args[0] == "watch":
 		return watch(sys)
+	case len(args) == 1 && args[0] == "clean":
+		a, err := disktool.LoadAuto(sys.HomeConf())
+		if err != nil {
+			return err
+		}
+		n, err := sys.AutoHome(a)
+		fmt.Println("freed", disktool.Human(n))
+		return err
 	}
 	return errors.New(usage)
 }

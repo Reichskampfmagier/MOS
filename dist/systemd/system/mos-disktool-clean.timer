@@ -1,0 +1,12 @@
+# Автоочистка системы раз в день; компьютер был выключен — после включения.
+# Включён пакетом (ссылка в timers.target.wants в /usr/lib/systemd/system).
+[Unit]
+Description=MOS disktool: daily cleaning of the system
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

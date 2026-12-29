@@ -6,38 +6,58 @@
 package disktool
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"mos/internal/power"
 )
 
 // Sys — где лежат файлы и как звать чужие программы: в тестах — временные
 // папки и подставные программы.
 type Sys struct {
-	Root  string // корень системы: «/»
-	Home  string // дом человека
-	Cache string // кэши программ: ~/.cache
-	Data  string // ~/.local/share: в нём корзина
-	Run   func(name string, args ...string) ([]byte, error)
+	Root  string                                            // корень системы: «/»
+	Home  string                                            // дом человека
+	Cache string                                            // кэши программ: ~/.cache
+	Data  string                                            // ~/.local/share: в нём корзина
+	Run   func(name string, args ...string) ([]byte, error) // спросить
+	Do    func(name string, args ...string) error           // изменить: ждём, сколько нужно
+	Busy  func() bool                                       // pacman работает
 	Now   func() time.Time
 }
 
-// runLimit — дольше чужую программу не ждём: зависла.
-const runLimit = 10 * time.Minute
+// runLimit — дольше ответа чужой программы не ждём: зависла. Меняющие
+// команды не обрываем: брошенный посреди работы pacman ломает систему.
+const runLimit = time.Minute
 
 // Real — настоящая система. Чужие программы — только из /usr/bin и на
 // английском: их вывод читает код.
 func Real() (Sys, error) {
-	s := Sys{Root: "/", Now: time.Now, Run: func(name string, args ...string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), runLimit)
-		defer cancel()
+	command := func(ctx context.Context, name string, args []string) *exec.Cmd {
 		c := exec.CommandContext(ctx, "/usr/bin/"+name, args...)
 		c.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=", "PATH=/usr/bin")
+		return c
+	}
+	s := Sys{Root: "/", Now: time.Now, Busy: power.PacmanBusy}
+	s.Run = func(name string, args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), runLimit)
+		defer cancel()
+		c := command(ctx, name, args)
 		c.WaitDelay = time.Second
 		return c.Output()
-	}}
+	}
+	s.Do = func(name string, args ...string) error {
+		out, err := command(context.Background(), name, args).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s: %s", name, cmp.Or(lastLine(out), err.Error()))
+		}
+		return nil
+	}
 	var err error
 	if s.Home, err = os.UserHomeDir(); err != nil {
 		return s, err
@@ -48,6 +68,12 @@ func Real() (Sys, error) {
 	s.Cache = xdg("XDG_CACHE_HOME", s.Home, ".cache")
 	s.Data = xdg("XDG_DATA_HOME", s.Home, ".local/share")
 	return s, nil
+}
+
+// lastLine — последняя строка вывода: в ней причина.
+func lastLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // xdg — папка из переменной name; чужая (не внутри дома) не годится.

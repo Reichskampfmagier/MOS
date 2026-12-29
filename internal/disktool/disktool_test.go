@@ -27,6 +27,8 @@ func fake(t *testing.T, progs map[string]func(args []string) (string, error)) Sy
 			out, err := f(args)
 			return []byte(out), err
 		}}
+	s.Do = func(name string, args ...string) error { _, err := s.Run(name, args...); return err }
+	s.Busy = func() bool { return false }
 	for _, d := range []string{home, root + "/proc"} {
 		must(t, os.MkdirAll(d, 0o755))
 	}
