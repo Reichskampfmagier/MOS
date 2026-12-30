@@ -4,6 +4,7 @@ import "testing"
 
 // Адреса в формуле сдвигаются вместе со вставкой, закреплённые — нет.
 func TestShift(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		f    string
 		c, r int
@@ -29,6 +30,7 @@ func TestShift(t *testing.T) {
 // Вставка и удаление строк и столбцов: адреса показывают на те же ячейки, а на
 // удалённые — #REF!.
 func TestAdjust(t *testing.T) {
+	t.Parallel()
 	const on, other = "One", "Two"
 	for _, c := range []struct {
 		f, page string // формула и страница, где она стоит
@@ -57,6 +59,7 @@ func TestAdjust(t *testing.T) {
 }
 
 func TestRenameInFormula(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ f, from, to, want string }{
 		{"Data!A1+A1", "Data", "Итоги", "Итоги!A1+A1"},
 		{"Data!A1", "data", "My page", "'My page'!A1"},

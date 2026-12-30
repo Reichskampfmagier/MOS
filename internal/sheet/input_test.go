@@ -4,6 +4,7 @@ import "testing"
 
 // Цифры — число, остальное — текст; дата, процент и деньги — только в своём формате.
 func TestRead(t *testing.T) {
+	t.Parallel()
 	const text = "текст"
 	for _, c := range []struct {
 		typ  Type
@@ -35,6 +36,7 @@ func TestRead(t *testing.T) {
 
 // Поле правки показывает то, что прочтётся в то же число.
 func TestWriteBack(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		typ  Type
 		v    float64
@@ -53,6 +55,7 @@ func TestWriteBack(t *testing.T) {
 
 // Свой формат узнаётся обратно, чужой — ближайшим видом.
 func TestFormatCode(t *testing.T) {
+	t.Parallel()
 	for _, f := range []Format{{}, {Type: Text}, {Type: Number, Decimals: 2}, {Type: Number}, {Type: Percent, Decimals: 1}, {Type: Date},
 		{Type: Money, Currency: "₽"}, {Type: Money, Currency: "$", Decimals: 2}} {
 		if got := readCode(f.code()); got != f {

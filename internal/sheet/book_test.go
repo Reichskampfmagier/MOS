@@ -120,6 +120,7 @@ func again(t *testing.T, d *doc) *doc {
 }
 
 func TestEnterAndCount(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "12,5", "A2", "7", "A3", "=sum(a1:a2", "A4", "15%", "B1", "=A3/0", "B2", "=foo(1)", "B3", `=if(A2>5,"да","нет")`, "B4", "=A2>5")
 	want(t, d, "A1", "12.5", "A3", "19.5", "A4", "15%", "B1", "#DIV/0!", "B2", "#NAME?", "B3", "да", "B4", "TRUE")
@@ -145,6 +146,7 @@ func TestEnterAndCount(t *testing.T) {
 
 // Формула ссылается сама на себя, прямо, через другие и через диапазон.
 func TestLoop(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "=A1+1", "B1", "=B2", "B2", "=B3*2", "B3", "=B1", "C1", "1", "C2", "=SUM(C1:C3)", "C3", "=C2", "D1", "=B1+1", "D2", "=C1+1")
 	want(t, d, "A1", "loop", "B1", "loop", "B2", "loop", "B3", "loop", "C2", "loop", "D1", "loop", "D2", "2")
@@ -156,6 +158,7 @@ func TestLoop(t *testing.T) {
 
 // Ошибка в ячейке — ошибка и у суммы, где она есть; IFERROR её ловит.
 func TestErrorsSpread(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "1", "A2", "=1/0", "A3", "=SUM(A1:A2)", "A4", "=A3+1", "A5", "=IFERROR(SUM(A1:A2),7)", "A6", "=COUNT(A1:A2)", "A7", "=IF(A1=1,3,SUM(A1:A2))", "A8", "=SUM(A3:A4)")
 	want(t, d, "A3", "#DIV/0!", "A4", "#DIV/0!", "A5", "7", "A6", "1", "A7", "3", "A8", "#DIV/0!")
@@ -165,6 +168,7 @@ func TestErrorsSpread(t *testing.T) {
 
 // Отмена возвращает файл в точности, возврат — правку.
 func TestUndo(t *testing.T) {
+	t.Parallel()
 	was := excelFile(t, "Book1.xlsx")
 	d := open(t, was)
 	fill(t, d, "A1", "новое")
@@ -204,6 +208,7 @@ func parts(t *testing.T, data []byte) map[string][]byte {
 
 // Чужой файл после правки: на месте и все его части, и остальные ячейки с видом.
 func TestKeepsForeign(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"Book1.xlsx", "CalcChain.xlsx", "MergeCell.xlsx", "OverflowNumericCell.xlsx", "SharedStrings.xlsx"} {
 		was := excelFile(t, name)
 		d := open(t, was)
@@ -262,6 +267,7 @@ func TestKeepsForeign(t *testing.T) {
 }
 
 func TestLost(t *testing.T) {
+	t.Parallel()
 	if got := open(t, excelFile(t, "Book1.xlsx")).lost.String(); got != "2 charts, 1 picture not shown" {
 		t.Errorf("%q", got)
 	}
@@ -286,6 +292,7 @@ func TestLost(t *testing.T) {
 
 // Негодный файл — слово вместо сетки.
 func TestRefuses(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{"encryptAES.xlsx": "password protected", "encryptSHA1.xlsx": "password protected", "BadWorkbook.xlsx": "damaged file", "vbaProject.bin": "password protected"} {
 		if _, err := Load(excelFile(t, name)); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v", name, err)
@@ -301,6 +308,7 @@ func TestRefuses(t *testing.T) {
 
 // Общие формулы Excel: переписали первую — остальные живы.
 func TestSharedFormula(t *testing.T) {
+	t.Parallel()
 	f := excelize.NewFile()
 	kind, area := excelize.STCellFormulaTypeShared, "C1:C4"
 	for i := 1; i <= 4; i++ {
@@ -319,6 +327,7 @@ func TestSharedFormula(t *testing.T) {
 }
 
 func TestRowsAndColumns(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "1", "A2", "2", "A3", "3", "B1", "=SUM(A1:A3)", "B2", "=A2", "B3", "=A3*10")
 	change(t, d, func(b *Book) error { _, err := b.addPage(); return err })
@@ -338,6 +347,7 @@ func TestRowsAndColumns(t *testing.T) {
 }
 
 func TestPages(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	change(t, d, func(b *Book) error { _, err := b.addPage(); return err })
 	fill(t, d, "Sheet2!A1", "5", "A1", "=Sheet2!A1*2")
@@ -360,6 +370,7 @@ func TestPages(t *testing.T) {
 }
 
 func TestReformat(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "1234.5", "A2", "24-12-1990", "A3", "15%", "A4", "слово", "A5", "=A1*2", "A6", "0.15")
 	set := func(addr string, whole Whole, fn func(*Format)) {
@@ -399,6 +410,7 @@ func TestReformat(t *testing.T) {
 }
 
 func TestCopy(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "1", "A2", "2", "B1", "=A1*$A$2")
 	paste := func(from, to string, cut bool) {
@@ -428,6 +440,7 @@ func TestCopy(t *testing.T) {
 
 // Рядом с формулами в файле — их значения, и текст при них остаётся текстом.
 func TestValuesInFile(t *testing.T) {
+	t.Parallel()
 	d := open(t, nil)
 	fill(t, d, "A1", "2", "A2", "=A1*3", "A3", `="a<"&A1`, "A4", "=1/0", "A5", "=A1=2", "A6", "=A6")
 	count(t, d)

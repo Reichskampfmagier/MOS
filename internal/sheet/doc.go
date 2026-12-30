@@ -199,7 +199,7 @@ func (b *Book) copyCells(p *page, r Range, cut bool) (*clip, bool) {
 				}
 			}
 			cells = append(cells, x)
-			texts = append(texts, field(b.cell(p, c).Text))
+			texts = append(texts, inQuotes(b.cell(p, c).Text))
 		}
 		k.rows = append(k.rows, cells)
 		lines = append(lines, strings.Join(texts, "\t"))
@@ -208,8 +208,8 @@ func (b *Book) copyCells(p *page, r Range, cut bool) (*clip, bool) {
 	return k, true
 }
 
-// field — текст ячейки в строке через Tab: с переносом или Tab внутри — в кавычках.
-func field(s string) string {
+// inQuotes — текст ячейки в строке через Tab: с переносом или Tab внутри — в кавычках.
+func inQuotes(s string) string {
 	if strings.ContainsAny(s, "\t\n\r\"") {
 		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 	}

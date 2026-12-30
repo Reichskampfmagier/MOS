@@ -60,6 +60,8 @@ func colName(n int) string {
 	return string(b[i:])
 }
 
+func rowName(n int) string { return strconv.Itoa(n) }
+
 // colNumber — номер столбца по буквам; 0 — это не столбец.
 func colNumber(s string) int {
 	n := 0
