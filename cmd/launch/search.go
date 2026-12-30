@@ -38,7 +38,7 @@ const (
 // без неё), потом в порядке списка (по алфавиту). Пустой запрос — все по
 // порядку списка: частота на него не влияет.
 func search(apps []app, q string, rank func(id string) float64) []int {
-	variants := queryVariants(q)
+	variants := theme.QueryVariants(q)
 	if len(variants) == 0 {
 		out := make([]int, len(apps))
 		for i := range apps {
@@ -71,39 +71,6 @@ func search(apps []app, q string, rank func(id string) float64) []int {
 		out[i] = h.i
 	}
 	return out
-}
-
-// queryVariants — запрос как есть и в другой раскладке, строчными; без
-// повторов. Пустой запрос — ни одного.
-func queryVariants(q string) []string {
-	q = strings.ToLower(strings.Join(strings.Fields(q), " "))
-	if q == "" {
-		return nil
-	}
-	out := []string{q}
-	for _, v := range []string{swapLayout(q, theme.LatinOf), swapLayout(q, theme.CyrillicOf)} {
-		if v != "" && !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// swapLayout переводит запрос в другую раскладку таблицей to; знаки,
-// которых в таблице нет (цифры, пробел), остаются. Если не поменялось
-// ничего — "".
-func swapLayout(q string, to func(rune) (rune, bool)) string {
-	changed := false
-	r := []rune(q)
-	for i, c := range r {
-		if t, ok := to(c); ok {
-			r[i], changed = unicode.ToLower(t), true
-		}
-	}
-	if !changed {
-		return ""
-	}
-	return string(r)
 }
 
 // appScore — сила совпадения приложения с лучшим из вариантов запроса.

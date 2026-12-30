@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"fmt"
-	"io/fs"
 	mathbig "math/big"
 	"path/filepath"
 	"slices"
@@ -100,30 +99,6 @@ func newPassword(n int, signs bool) string {
 
 // onePass — отказ: база паролей уже есть, вот она.
 func onePass(p string) error { return fmt.Errorf("only one passbase: %s", p) }
-
-// findPass — база паролей в root (сам файл или где-то в папке), путь от
-// root; "" — нет. Служебная папка базы не считается: там корзина.
-func findPass(root string) string {
-	found := ""
-	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return nil // нечитаемое пропускаем
-		case d.IsDir():
-			if p != root && d.Name() == MarkerDir {
-				return fs.SkipDir
-			}
-		case isPass(d.Name()):
-			found = filepath.Base(p)
-			if rel, err := filepath.Rel(root, p); err == nil && rel != "." {
-				found = rel
-			}
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found
-}
 
 // checkPass — можно ли файлу from ("" — новому) стать to.
 func checkPass(base, from, to string) error {

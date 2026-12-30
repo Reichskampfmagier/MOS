@@ -1,4 +1,4 @@
-// Package menuwin — окно-меню MOS: launch (win+d) и clip (win+v). Окно рисует
+// Package menuwin — окно-меню MOS: launch (win+d), clip (win+v), passbase (win+p). Окно рисует
 // графический слой (quickshell, dist/quickshell/mos/MenuPanel.qml), а всё
 // остальное — правила, список, вид — обычная программа Bubble Tea. Она
 // живёт, только пока меню открыто: держать её (и терминал для неё) весь

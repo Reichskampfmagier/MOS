@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"mos/internal/lagebase"
 	"mos/internal/theme"
 )
 
@@ -62,7 +63,7 @@ const PathMax = 4096
 
 // DefaultFolder — папка по умолчанию для базы вне архива: её же
 // сканирует поиск базы (base.go).
-const DefaultFolder = "~/Lagezentrum"
+const DefaultFolder = "~/" + lagebase.DefaultFolder
 
 // FoundShow — сколько мигает «existing data found, opening», прежде чем
 // база откроется: чтобы было видно, что произошло.
@@ -80,7 +81,7 @@ var (
 
 // Подписи экрана.
 const (
-	NoAccess    = "no access to archive" // архив недоступен (закрыт, не создан — Lagezentrum не знает)
+	NoAccess    = lagebase.NoAccess // архив недоступен (закрыт, не создан — Lagezentrum не знает)
 	NoData      = "no data in default directory or arkancrypt archive found"
 	NoDataLocal = "no data in default directory, archive not accessible"
 	FoundWord   = "existing data found, opening"

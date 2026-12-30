@@ -8,6 +8,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+
+	"mos/internal/lagebase"
 )
 
 // Настройки — как у других утилит: JSON в ~/.config/mos. Только то,
@@ -16,7 +18,7 @@ import (
 // внутри архива, в .lagezentrum/.
 
 // ConfFile — файл настроек, от домашней папки.
-const ConfFile = ".config/mos/lagezentrum.json"
+const ConfFile = lagebase.ConfFile
 
 // settings — что запоминается между запусками. Нулевое значение — как при
 // первом запуске: дерево видно, ширина по умолчанию.

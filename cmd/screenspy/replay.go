@@ -14,6 +14,7 @@ import (
 
 	"mos/internal/notify"
 	"mos/internal/screenspy"
+	"mos/internal/sdnotify"
 	"mos/internal/userbus"
 )
 
@@ -66,10 +67,10 @@ func waitOutput(output string) error {
 	waited := false
 	err := screenspy.WaitOutput(output, func() {
 		waited = true
-		sdStatus(screenspy.StatusWaiting)
+		sdnotify.Send("STATUS=" + screenspy.StatusWaiting)
 	})
 	if waited {
-		sdStatus("")
+		sdnotify.Send("STATUS=")
 		return err
 	}
 	return nil

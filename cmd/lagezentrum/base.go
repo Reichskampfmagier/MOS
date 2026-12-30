@@ -10,6 +10,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/sys/unix"
+
+	"mos/internal/lagebase"
 )
 
 // База — папка lagezentrum внутри архива arkancrypt или своя папка
@@ -24,19 +26,13 @@ import (
 // поэтому после сигнала база проверяется ещё несколько раз. Не вышло
 // следить за таблицей — проверка по таймеру.
 
-// BaseEnv — путь к тестовой папке вместо места из настроек: для
-// разработки и тестов (в помощи не упоминается).
-const BaseEnv = "LAGEZENTRUM_BASE"
-
-// Где может жить база (settings.Store).
+// Где искать базу — internal/lagebase, общее с passbase.
 const (
-	StoreArkan  = "arkancrypt"
-	StoreFolder = "folder"
+	BaseEnv     = lagebase.Env
+	StoreArkan  = lagebase.StoreArkan
+	StoreFolder = lagebase.StoreFolder
+	MarkerDir   = lagebase.MarkerDir
 )
-
-// MarkerDir — служебная папка Lagezentrum в базе. По ней видно, что база
-// есть: удалили данные — её нет, и снова экран первого входа.
-const MarkerDir = ".lagezentrum"
 
 // Когда проверять базу после изменения таблицы монтирования, и как часто
 // — без неё (запасной путь, тестовая папка).
@@ -45,53 +41,17 @@ var (
 	PollBase = time.Second
 )
 
-// arkanBase — папка базы в архиве arkancrypt: ссылка, которую ведёт
-// arkancrypt; пока архив закрыт, никуда не ведёт.
-func arkanBase() string {
-	return filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "arkancrypt", "mnt", "lagezentrum")
-}
+func arkanBase() string        { return lagebase.Arkan() }
+func defaultBase() string      { return lagebase.Default() }
+func isDir(path string) bool   { return lagebase.IsDir(path) }
+func isBase(path string) bool  { return lagebase.IsBase(path) }
+func findPass(p string) string { return lagebase.FindPass(p) }
 
-// defaultBase — папка по умолчанию для базы вне архива.
-func defaultBase() string {
-	p, err := expandPath(DefaultFolder)
-	if err != nil {
-		return ""
-	}
-	return p
-}
-
-// locate — где база. Два способа найти её: настройки и скан (архив и
-// папка по умолчанию). База одна, и у архива приоритет: база в архиве
-// открывается, что бы ни было записано в настройках. found — база есть;
-// locked — по настройкам база в архиве, а он недоступен: тогда ждём его,
-// а не сканируем дальше. Тестовая папка из BaseEnv — только она.
+// locate — где база (lagebase.Settings.Locate).
 func (m model) locate() (path, store string, found, locked bool) {
-	if m.envBase != "" {
-		return m.envBase, StoreFolder, isBase(m.envBase), false
-	}
-	if a := arkanBase(); isBase(a) {
-		return a, StoreArkan, true, false
-	}
-	if m.set.Store == StoreArkan && !m.arkanOK {
-		return "", StoreArkan, false, true
-	}
-	if m.set.Store == StoreFolder && isBase(m.set.Folder) {
-		return m.set.Folder, StoreFolder, true, false
-	}
-	if d := defaultBase(); isBase(d) {
-		return d, StoreFolder, true, false
-	}
-	return "", "", false, false
+	p := lagebase.Settings{Store: m.set.Store, Folder: m.set.Folder}.Locate(m.envBase)
+	return p.Path, p.Store, p.Found, p.Locked
 }
-
-// isDir — путь ведёт в папку.
-func isDir(path string) bool {
-	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir()
-}
-
-// isBase — в папке база Lagezentrum: есть служебная папка.
-func isBase(path string) bool { return path != "" && isDir(filepath.Join(path, MarkerDir)) }
 
 // workDir — рабочая папка Neovim: пустая служебная папка вне архива,
 // чтобы ни Lagezentrum, ни Neovim не держали архив занятым.

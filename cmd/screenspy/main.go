@@ -33,6 +33,8 @@ import (
 
 	"mos/internal/notify"
 	"mos/internal/theme"
+
+	"mos/internal/sdnotify"
 )
 
 const usage = `usage:
@@ -73,7 +75,7 @@ func report(cmd string, err error) {
 	case "shot", "record", "save":
 		notify.Error("screenspy", oneLine(err.Error()))
 	case "run":
-		sdStatus(oneLine(err.Error()))
+		sdnotify.Send("STATUS=" + oneLine(err.Error()))
 	}
 }
 

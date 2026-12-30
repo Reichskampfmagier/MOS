@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mos/internal/screenspy"
+	"mos/internal/sdnotify"
 )
 
 const (
@@ -61,7 +62,7 @@ func runRecorder(bin string, args []string, watch func() error) error {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "screenspy: gpu encoder failed, switching to cpu encoding")
-	sdStatus(screenspy.StatusCPU)
+	sdnotify.Send("STATUS=" + screenspy.StatusCPU)
 	_, err = runChild(bin, append(append([]string{}, args...), cpuArgs...), sigs, watch)
 	return err
 }
@@ -101,7 +102,7 @@ func runChild(bin string, args []string, sigs <-chan os.Signal, watch func() err
 			save = nil
 			_ = cmd.Process.Signal(syscall.SIGUSR1)
 		case <-ready:
-			sdNotify("READY=1")
+			sdnotify.Send("READY=1")
 		case <-check.C:
 			if watch == nil || stopped {
 				continue

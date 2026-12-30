@@ -142,16 +142,16 @@ func pulse() tea.Cmd {
 
 // refilter заново подбирает строки под запрос; выбор — первая.
 func (m *model) refilter() {
-	vs := queryVariants(string(m.query))
+	vs := theme.QueryVariants(string(m.query))
 	m.rows = nil
 	for i, p := range m.pins {
-		if matches(p.Preview, vs) {
+		if theme.MatchQuery(p.Preview, vs) {
 			m.rows = append(m.rows, row{pin: i, hist: -1})
 		}
 	}
 	m.npins = len(m.rows)
 	for i, e := range m.hist {
-		if !m.pinned[e.ID] && matches(e.Preview, vs) {
+		if !m.pinned[e.ID] && theme.MatchQuery(e.Preview, vs) {
 			m.rows = append(m.rows, row{pin: -1, hist: i})
 		}
 	}
