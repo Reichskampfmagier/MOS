@@ -1,8 +1,6 @@
 package sheet
 
 import (
-	"archive/zip"
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -300,6 +298,32 @@ func (v Values) put(page string, c Ref, x Value) {
 var textFunctions = map[string]bool{"TEXT": true, "LEFT": true, "RIGHT": true, "MID": true, "CONCAT": true, "CONCATENATE": true, "TEXTJOIN": true,
 	"SUBSTITUTE": true, "REPLACE": true, "UPPER": true, "LOWER": true, "PROPER": true, "TRIM": true, "REPT": true, "CHAR": true, "FIXED": true, "DOLLAR": true}
 
+// givesText — ответ формулы — текст: она вся — одна такая функция или склейка через &.
+func givesText(f string) bool {
+	f = strings.TrimSpace(cutPrefixes.Replace(f))
+	name, _, call := strings.Cut(f, "(")
+	depth, whole := 0, call
+	for i := 0; i < len(f); {
+		switch f[i] {
+		case '"', '\'':
+			i = quoted(f, i, f[i])
+			continue
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 && i < len(f)-1 {
+				whole = false
+			}
+		case '&':
+			if depth == 0 {
+				return true
+			}
+		}
+		i++
+	}
+	return whole && textFunctions[strings.ToUpper(name)]
+}
+
 // calcOne — значение формулы в ячейке c; ok — false: функции в библиотеке нет.
 func (b *Book) calcOne(p *page, c Ref) (v Value, ok bool) {
 	defer func() {
@@ -324,10 +348,9 @@ func (b *Book) calcOne(p *page, c Ref) (v Value, ok bool) {
 	if errorText[raw] != "" && raw != loopCode {
 		return failed(raw, ""), true
 	}
-	name, _, _ := strings.Cut(cutPrefixes.Replace(p.formulas[c]), "(")
 	n, err := strconv.ParseFloat(raw, 64)
 	switch {
-	case err == nil && !textFunctions[name]:
+	case err == nil && !givesText(p.formulas[c]):
 		text := raw
 		if f, e := b.f.CalcCellValue(p.name, c.String()); e == nil {
 			text = f
@@ -435,7 +458,7 @@ var brokenRe = regexp.MustCompile(`"(?:[^"]|"")*"|(?:'(?:[^']|'')+'!|[\pL_][\pL\
 
 // calculate — посчитать все формулы книги: сначала те, что видно (on, see), и всё, от
 // чего они зависят; потом — seen и остальные. stop — прекратить: книгу уже изменили.
-func (b *Book) calculate(on string, see Range, stop func() bool, done func(string, Ref, Value), seen func()) (whole bool) {
+func (b *Book) calculate(on string, see Range, stop func() bool, done func(string, Ref, Value), seen func()) {
 	var first, rest []cellAt
 	for _, p := range b.pages {
 		for c := range p.formulas {
@@ -457,7 +480,7 @@ func (b *Book) calculate(on string, see Range, stop func() bool, done func(strin
 	}
 	for _, x := range list {
 		if stop() {
-			return false
+			return
 		}
 		p, c := x.page, x.Ref
 		v, known := failed(loopCode, ""), true
@@ -485,57 +508,23 @@ func (b *Book) calculate(on string, see Range, stop func() bool, done func(strin
 			}
 		}
 	}
-	return true
 }
 
 // withValues — файл data со значениями формул рядом с ними.
 func (b *Book) withValues(data []byte, vals Values) ([]byte, error) {
-	in, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, err
-	}
 	parts := map[string]map[Ref]Value{}
 	for _, p := range b.pages {
 		if len(vals[p.name]) > 0 {
 			parts[p.part] = vals[p.name]
 		}
 	}
-	var buf bytes.Buffer
-	out := zip.NewWriter(&buf)
-	for _, f := range in.File {
-		put, ok := parts[f.Name]
+	return patch(data, func(name string) func([]byte) ([]byte, error) {
+		put, ok := parts[name]
 		if !ok {
-			if err := out.Copy(f); err != nil {
-				return nil, err
-			}
-			continue
+			return nil
 		}
-		r, err := f.Open()
-		if err != nil {
-			return nil, err
-		}
-		var text bytes.Buffer
-		_, err = text.ReadFrom(r)
-		r.Close()
-		if err != nil {
-			return nil, err
-		}
-		now, err := putValues(text.Bytes(), put)
-		if err != nil {
-			return nil, err
-		}
-		w, err := out.Create(f.Name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(now); err != nil {
-			return nil, err
-		}
-	}
-	if err := out.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+		return func(text []byte) ([]byte, error) { return putValues(text, put) }
+	})
 }
 
 // take — показать посчитанное.

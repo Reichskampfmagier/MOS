@@ -154,24 +154,6 @@ func Blank() []byte {
 	return buf.Bytes()
 }
 
-// Plain — страница текстом, как его правят: столбцы через табуляцию, пустой хвост убран.
-func (b *Book) Plain(name string) string {
-	p := b.page(name)
-	if p == nil {
-		return ""
-	}
-	end := p.last()
-	var rows []string
-	for r := 1; r <= end.Row; r++ {
-		var row []string
-		for c := 1; c <= end.Col; c++ {
-			row = append(row, b.edit(p, Ref{c, r}))
-		}
-		rows = append(rows, strings.TrimRight(strings.Join(row, "\t"), "\t"))
-	}
-	return strings.TrimRight(strings.Join(rows, "\n"), "\n")
-}
-
 // IsBlank — в книге data пусто: одна страница без содержимого.
 func IsBlank(data []byte) bool {
 	b, err := Load(data)
@@ -309,7 +291,7 @@ func (b *Book) countLost() (l Lost) {
 
 // ——— Показ ———
 
-// at — ячейка, которую видно на месте c: у объединённых — первая.
+// anchor — ячейка, которую видно на месте c: у объединённых — первая.
 func (p *page) anchor(c Ref) Ref {
 	if m, ok := p.merged(c); ok {
 		return m.A
@@ -585,8 +567,7 @@ func (b *Book) slide(p *page, col bool, at, n int) error {
 	for _, x := range puts {
 		var opts []excelize.FormulaOpts
 		if x.area != (Range{}) {
-			ref, kind := x.area.A.String()+":"+x.area.B.String(), excelize.STCellFormulaTypeArray
-			opts = append(opts, excelize.FormulaOpts{Ref: &ref, Type: &kind})
+			opts = arrayOpts(x.area)
 		} else if now, err := b.f.GetCellFormula(x.p.name, x.c.String()); err == nil && now == x.text {
 			continue
 		}
@@ -596,13 +577,25 @@ func (b *Book) slide(p *page, col bool, at, n int) error {
 	}
 	b.setNames(names, fix)
 	b.fixCharts(fix)
-	return b.reload()
+	return b.reload(&move{part: p.part, name: p.name,
+		formula: func(f, home string) string { return adjustFormula(f, home, p.name, col, at, n) },
+		shift:   func(r Range) (Range, bool) { return adjustRange(r, col, at, n) }})
 }
 
-// reload — перечитать книгу после перестановок: что где лежит, считается заново.
-func (b *Book) reload() error {
+// arrayOpts — формула массива на area.
+func arrayOpts(area Range) []excelize.FormulaOpts {
+	ref, kind := area.A.String()+":"+area.B.String(), excelize.STCellFormulaTypeArray
+	return []excelize.FormulaOpts{{Ref: &ref, Type: &kind}}
+}
+
+// reload — перечитать книгу после перестановок m (nil — адреса прежние): что где лежит,
+// считается заново.
+func (b *Book) reload(m *move) error {
 	b.data = nil
 	data, err := b.Bytes()
+	if err == nil && m != nil {
+		data, err = b.follow(data, *m)
+	}
 	if err != nil {
 		return err
 	}
@@ -663,7 +656,7 @@ func (b *Book) addPage() (string, error) {
 	if _, err := b.f.NewSheet(name); err != nil {
 		return "", err
 	}
-	return name, b.reload()
+	return name, b.reload(nil)
 }
 
 // renamePage — новое имя страницы; ссылки на неё — следом.
@@ -695,8 +688,7 @@ func (b *Book) repoint(names []string, from, to string) error {
 			}
 			var opts []excelize.FormulaOpts
 			if r, ok := p.arrays[c]; ok {
-				ref, kind := r.A.String()+":"+r.B.String(), excelize.STCellFormulaTypeArray
-				opts = append(opts, excelize.FormulaOpts{Ref: &ref, Type: &kind})
+				opts = arrayOpts(r)
 			}
 			if err := b.f.SetCellFormula(p.name, c.String(), now, opts...); err != nil {
 				return err
@@ -708,7 +700,14 @@ func (b *Book) repoint(names []string, from, to string) error {
 	}
 	b.setNames(names, fix)
 	b.fixCharts(fix)
-	return b.reload()
+	return b.reload(&move{
+		formula: func(f, _ string) string { return fix(f) },
+		page: func(s string) string {
+			if to != "" && strings.EqualFold(s, from) {
+				return to
+			}
+			return s
+		}})
 }
 
 func pageNameError(err error) error {

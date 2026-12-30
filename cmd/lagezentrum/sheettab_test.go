@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/xuri/excelize/v2"
 
 	"mos/internal/sheet"
 )
@@ -35,11 +38,25 @@ func sheetText(t *testing.T, base, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := sheet.Load(data)
+	f, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b.Plain(b.Pages()[0])
+	rows, err := f.GetRows(f.GetSheetName(0), excelize.Options{RawCellValue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for y, r := range rows {
+		for x := range r {
+			c, _ := excelize.CoordinatesToCellName(x+1, y+1)
+			if s, _ := f.GetCellFormula(f.GetSheetName(0), c); s != "" {
+				r[x] = "=" + s
+			}
+		}
+		out = append(out, strings.TrimRight(strings.Join(r, "\t"), "\t"))
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n")
 }
 
 func TestSheetTab(t *testing.T) {
@@ -159,5 +176,31 @@ func TestSheetMouse(t *testing.T) {
 	m = drive(t, m, tea.MouseWheelMsg{X: cx, Y: cy, Button: tea.MouseWheelDown})
 	if !strings.Contains(strings.Join(seen(m), "\n"), "   4 │") || strings.Contains(strings.Join(seen(m), "\n"), "│   1 │") {
 		t.Error("колесо не листает")
+	}
+}
+
+// Своя правка ещё не записана, а файл изменили: ни вкладка, ни окно не закрываются, пока
+// не выбрано, чью оставить.
+func TestSheetClash(t *testing.T) {
+	m, b := sheetModel(t, 100, 30)
+	m = tkeys(t, m, "'2 enter")
+	put(t, b, "Траты.xlsx", string(sheet.Blank()))
+	m = tkeys(t, m, "down '3 enter")
+	if !strings.Contains(strings.Join(seen(m), "\n"), "changed on disk") {
+		t.Fatal("вопроса нет")
+	}
+	for _, k := range []string{"ctrl+w", "ctrl+y", "ctrl+q"} {
+		if _, cmd := m.key(keyed(k)); cmd != nil {
+			if _, quit := cmd().(tea.QuitMsg); quit {
+				t.Error("окно закрылось")
+			}
+		}
+		if m = tkeys(t, m, k); m.sheet() == "" || !m.shownSheet().Clash() {
+			t.Fatalf("%s: ушли без ответа", k)
+		}
+	}
+	m = tkeys(t, m, "k")
+	if got := sheetText(t, b, "Траты.xlsx"); got != "2\n3" {
+		t.Errorf("%q", got)
 	}
 }

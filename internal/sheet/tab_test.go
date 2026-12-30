@@ -103,7 +103,7 @@ func (w *window) press(msg tea.KeyPressMsg) {
 
 func (w *window) screen() []string {
 	w.Helper()
-	rows := w.tab.View(Look{St: theme.New(), Now: time.Now(), Focus: true, Write: w.write})
+	rows := w.tab.View(Look{St: theme.New(), Now: time.Now(), Focus: true})
 	if len(rows) != w.tab.h {
 		w.Fatalf("строк %d, нужно %d", len(rows), w.tab.h)
 	}

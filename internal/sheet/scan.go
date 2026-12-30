@@ -17,10 +17,9 @@ type scanCell struct {
 	ref        Ref
 	attrs      []xml.Attr
 	prefix     string
-	from, body int // <c …> и что после него
-	fFrom, fTo int // <f>…</f>; 0 — формулы нет
-	to         int // после </c>
-	value      string
+	from       int  // <c …>
+	fFrom, fTo int  // <f>…</f>; 0 — формулы нет
+	to         int  // после </c>
 	full       bool // есть значение
 	formula    string
 	kind       string // shared, array, dataTable
@@ -103,7 +102,7 @@ func scanPage(data []byte) (*scanned, error) {
 				if ok {
 					row, col = ref.Row, ref.Col
 				}
-				cell = &scanCell{ref: Ref{col, row}, attrs: t.Copy().Attr, prefix: t.Name.Space, from: at, body: int(d.InputOffset())}
+				cell = &scanCell{ref: Ref{col, row}, attrs: t.Copy().Attr, prefix: t.Name.Space, from: at}
 			case "f":
 				if cell != nil {
 					cell.fFrom, cell.kind, cell.area, cell.si, in = at, attr("t"), attr("ref"), attr("si"), "f"
@@ -124,8 +123,6 @@ func scanPage(data []byte) (*scanned, error) {
 		case xml.CharData:
 			if cell != nil && in == "f" {
 				cell.formula += string(t)
-			} else if cell != nil && in == "v" {
-				cell.value += string(t)
 			}
 		case xml.EndElement:
 			switch t.Name.Local {

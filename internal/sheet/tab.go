@@ -51,13 +51,18 @@ type Tab struct {
 	note    string // ошибка словами, до следующей клавиши
 	field   *field
 	win     *formatWin
-	press   press
+	mix     struct {
+		key  lookKey
+		rows [winRows]bool
+	}
+	press press
 
 	rev      atomic.Int64 // номер последней правки
 	counting time.Time    // с какого времени считается; ноль — посчитано
 	changed  bool         // последняя правка ещё не на диске
 	unsaved  string       // запись не вышла: почему
 	edits    int          // сколько было правок
+	typed    Ref          // формула, ответа которой ждёт ширина столбца
 
 	mu    sync.Mutex
 	known []byte // файл, каким его видели в последний раз
@@ -147,9 +152,6 @@ func (t *Tab) isKnown(data []byte) bool {
 
 // Ready — лист прочитан и показан.
 func (t *Tab) Ready() bool { return t.doc != nil }
-
-// Err — почему файл не открылся.
-func (t *Tab) Err() string { return t.fail }
 
 // Clash — файл изменила другая программа, и ответа ещё нет.
 func (t *Tab) Clash() bool { return t.clash != nil }
@@ -246,6 +248,7 @@ func (t *Tab) count(save bool) tea.Cmd {
 				}
 				if t.doc.take(v); last {
 					t.counting = time.Time{}
+					return t.widenTyped()
 				}
 				return nil
 			})
@@ -272,6 +275,19 @@ func (t *Tab) count(save bool) tea.Cmd {
 		}))
 	}
 	return tea.Batch(cmds...)
+}
+
+// widenTyped — ответ только что набранной формулы не влез: столбец — по нему.
+func (t *Tab) widenTyped() tea.Cmd {
+	c, p := t.typed, t.now()
+	if t.typed = (Ref{}); c == (Ref{}) || t.clash != nil {
+		return nil
+	}
+	was := p.widths[c.Col]
+	if err := t.doc.widen(p, c); err != nil || p.widths[c.Col] == was {
+		return nil
+	}
+	return t.count(true)
 }
 
 // store — записать data, если файл на диске — тот, что видели; иначе — отдать его.
@@ -322,12 +338,16 @@ func (t *Tab) try(fn func(b *Book) error) tea.Cmd {
 
 // back — отменить или вернуть; туда же и курсор.
 func (t *Tab) back(again bool) tea.Cmd {
+	at := slices.Index(t.doc.Pages(), t.page)
 	v, ok, err := t.doc.back(again)
 	if err != nil {
 		t.note = reason(err)
 	}
 	if !ok || err != nil {
 		return nil
+	}
+	if names := t.doc.Pages(); !slices.Contains(names, v.page) { // её же и переименовали
+		v.page = names[min(max(at, 0), len(names)-1)]
 	}
 	t.show(v.page)
 	if v.sel != (Range{}) {
@@ -377,6 +397,7 @@ func (t *Tab) Check() tea.Cmd {
 
 // reload — показать чужой файл; свой можно вернуть отменой.
 func (t *Tab) reload(data []byte) tea.Cmd {
+	page, sel := t.page, t.selected() // в новом файле такой страницы может не быть
 	was, err := t.doc.Bytes()
 	if err == nil {
 		err = t.doc.load(data)
@@ -387,7 +408,7 @@ func (t *Tab) reload(data []byte) tea.Cmd {
 		return nil
 	}
 	t.know(data)
-	t.doc.undo = append(t.doc.undo, version{was, t.page, t.selected()})
+	t.doc.undo = append(t.doc.undo, version{was, page, sel})
 	t.doc.redo = nil
 	t.doc.trim()
 	t.changed, t.unsaved, t.ask, t.win = false, "", "", nil

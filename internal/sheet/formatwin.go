@@ -110,6 +110,51 @@ func (t *Tab) look() Format {
 	return t.doc.format(p, c)
 }
 
+// mixed — какие строки окошка у выделенных ячеек разные.
+func (t *Tab) mixed() (out [winRows]bool) {
+	key := lookKey{t.rev.Load(), t.page, t.selected(), t.whole}
+	if t.mix.key == key {
+		return t.mix.rows
+	}
+	p, f := t.now(), t.look()
+	ids := map[int]bool{}
+	see := func(id int, err error) {
+		if err != nil || ids[id] {
+			return
+		}
+		ids[id] = true
+		g := t.doc.formatOf(id)
+		for i := range out {
+			_, a := f.options(i)
+			_, b := g.options(i)
+			out[i] = out[i] || a != b
+		}
+	}
+	r, end := t.selected(), p.last()
+	if t.whole == Columns {
+		for c := r.A.Col; c <= r.B.Col; c++ {
+			see(t.doc.f.GetColStyle(p.name, colName(c)))
+		}
+	}
+	for row := r.A.Row; row <= min(r.B.Row, end.Row+1); row++ { // ниже и правее данных всё одинаково
+		for col := r.A.Col; col <= min(r.B.Col, end.Col+1); col++ {
+			if c := (Ref{col, row}); p.anchor(c) == c {
+				see(t.doc.styleAt(p, c))
+			}
+		}
+	}
+	t.mix.key, t.mix.rows = key, out
+	return out
+}
+
+// lookKey — для чего посчитано mixed: окошко рисуется много раз в секунду.
+type lookKey struct {
+	rev   int64
+	page  string
+	sel   Range
+	whole Whole
+}
+
 func (t *Tab) winKey(k string) tea.Cmd {
 	w := t.win
 	if w.list != nil {
@@ -136,6 +181,9 @@ func (t *Tab) winKey(k string) tea.Cmd {
 		}
 		list, now := f.options(w.sel)
 		w.list = &theme.Choice{Sel: max(now, 0), Now: now}
+		if t.mixed()[w.sel] { // зелёного нет ни у кого
+			w.list.Now = -1
+		}
 		for _, s := range list {
 			w.list.Items = append(w.list.Items, theme.ChoiceItem{Label: s})
 		}
@@ -197,7 +245,7 @@ const winInner = 28
 
 // winBox — окошко строками.
 func (t *Tab) winBox(st theme.Styles) []string {
-	f, w := t.look(), t.win
+	f, w, mixed := t.look(), t.win, t.mixed()
 	var rows []string
 	for i, name := range winNames {
 		list, now := f.options(i)
@@ -213,6 +261,8 @@ func (t *Tab) winBox(st theme.Styles) []string {
 		}
 		if !f.fits(i) {
 			label, text, value = st.Dim, st.Dim, "—"
+		} else if mixed[i] {
+			value = "mixed"
 		}
 		row := " " + mark + " " + label.Render(fmt.Sprintf("%-11s", name)) + text.Render(value)
 		switch {

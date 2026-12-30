@@ -75,15 +75,17 @@ func (t *Tab) save() (cmd tea.Cmd, ok bool) {
 	if s != f.was {
 		var err error
 		if f.name {
-			cmd, err = t.edit(func(b *Book) error { return b.renamePage(f.page, strings.TrimSpace(s)) })
-			if err == nil {
-				name := strings.TrimSpace(s)
-				t.places[name] = t.place
-				t.page = name
-				t.settle()
+			name, was := strings.TrimSpace(s), t.place
+			if cmd, err = t.edit(func(b *Book) error { return b.renamePage(f.page, name) }); err == nil {
+				t.show(name)
+				t.place = was
+				t.follow()
 			}
 		} else {
 			cmd, err = t.edit(func(b *Book) error { return b.enter(b.page(f.page), f.c, s) })
+			if t.typed = (Ref{}); err == nil && strings.HasPrefix(s, "=") {
+				t.typed = f.c
+			}
 		}
 		if err != nil {
 			f.err = err.Error()
@@ -97,11 +99,11 @@ func (t *Tab) save() (cmd tea.Cmd, ok bool) {
 // Finish — из листа уходят: набранное сохраняется. ok — false: сохранить нельзя.
 func (t *Tab) Finish() (cmd tea.Cmd, ok bool) {
 	t.win, t.ask = nil, ""
+	if t.clash != nil { // пока не решено, чей файл, своей правки на диске нет
+		return nil, false
+	}
 	if t.field == nil {
 		return nil, true
-	}
-	if t.clash != nil { // пока не решено, чей файл, писать некуда
-		return nil, false
 	}
 	return t.save()
 }

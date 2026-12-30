@@ -256,6 +256,11 @@ func (m model) closeTab(i int) model {
 	if i < 0 || i >= len(m.tabs) || m.ed == nil || m.nvimDown {
 		return m
 	}
+	if p := m.tabs[i]; isSheet(p) {
+		if m, ok := m.sheetAsks(p); ok { // sheettab.go
+			return m
+		}
+	}
 	wasCur := i == m.curTab()
 	if h := m.pairs[m.tabs[i]]; h.file != "" {
 		m = m.setPair(m.tabs[i], half{}).forget(h.file)

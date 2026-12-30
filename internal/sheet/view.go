@@ -19,7 +19,6 @@ type Look struct {
 	St    theme.Styles
 	Now   time.Time
 	Focus bool // клавиши идут сюда
-	Write bool
 }
 
 func splitLines(s string) []string { return strings.Split(s, "\n") }
@@ -464,7 +463,7 @@ func (t *Tab) Status(l Look) (out []string) {
 	}
 	if t.slow(l.Now) {
 		st := l.St.Pulse(l.Now)
-		out = append(out, lipgloss.NewStyle().Foreground(st.Color(theme.Progress)).Render("counting"))
+		out = append(out, lipgloss.NewStyle().Foreground(st.Color(theme.Progress)).Render(theme.Glyph(theme.Progress)+" counting"))
 	}
 	return out
 }

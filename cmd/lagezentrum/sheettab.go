@@ -106,6 +106,19 @@ func (m model) syncSheet() (model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+// sheetAsks — файл листа изменила другая программа, а своя правка ещё не записана: пока
+// не выбрано, чью оставить, ни окно, ни вкладка не закрываются. Показать этот лист.
+func (m model) sheetAsks(only string) (model, bool) {
+	for p, s := range m.sheets {
+		if i := m.tabAt(p); s.Clash() && i >= 0 && (only == "" || only == p) {
+			m = m.openTab(i)
+			m.focus = focusEditor
+			return m, true
+		}
+	}
+	return m, false
+}
+
 // sheetsCheck — в папках dirs что-то изменилось: не открытые ли листы.
 func (m model) sheetsCheck(dirs []string) tea.Cmd {
 	var cmds []tea.Cmd
@@ -195,7 +208,7 @@ func (m model) sheetRows(st theme.Styles, l layout) []string {
 		return fitRows(nil, l.editW, l.h)
 	}
 	s.Resize(l.editW, l.h)
-	rows := s.View(sheet.Look{St: st, Now: time.Now(), Focus: m.focus == focusEditor, Write: m.write()})
+	rows := s.View(sheet.Look{St: st, Now: time.Now(), Focus: m.focus == focusEditor})
 	if s.Clash() {
 		rows = overlay(rows, winBox(st, "changed on disk", conflictItems, s.ClashSel()), 1, 0, l.editW)
 	}

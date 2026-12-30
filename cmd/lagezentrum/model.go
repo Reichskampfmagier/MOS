@@ -231,7 +231,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
-	m, page := m.syncSheet()
+	m, sheetCmd := m.syncSheet()
 	m, board := m.syncBoard()
 	m.syncGraphSide()
 	m = m.checkStamp().checkInsert().checkSetMenu()
@@ -241,7 +241,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncNotes() // notetableview.go
 	m.syncPanel()
 	m, graph := m.syncGraph()
-	cmds := []tea.Cmd{cmd, table, page, board, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
+	cmds := []tea.Cmd{cmd, table, sheetCmd, board, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
 	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
 		cmds = append(cmds, p.syncSortPics(), p.syncMarkPics(), p.syncHeads())
 	}
@@ -598,6 +598,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	switch k {
 	case "ctrl+q":
+		if m, ok := m.sheetAsks(""); ok { // sheettab.go
+			return m, nil
+		}
 		return m, tea.Quit
 	}
 	if !m.open { // базы нет: экран первого входа или нет доступа к архиву

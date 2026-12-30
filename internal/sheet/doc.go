@@ -60,7 +60,10 @@ func (d *doc) try(fn func(b *Book) error) (err error) {
 			d.data, err = nil, errDamaged
 		}
 	}()
-	return fn(d.Book)
+	if err := fn(d.Book); err != nil {
+		return err
+	}
+	return d.tableHeads()
 }
 
 func (d *doc) trim() {

@@ -142,6 +142,7 @@ func (t *Tab) show(name string) {
 	if name == t.page {
 		return
 	}
+	t.typed = Ref{}
 	if t.page != "" {
 		t.places[t.page] = t.place
 	}
@@ -229,16 +230,21 @@ func (t *Tab) cols() []colSpan {
 	return out
 }
 
-// frozen — закреплённые столбцы и строки; заняли бы больше половины экрана — их нет.
-func (t *Tab) frozen() Ref {
-	p := t.now()
-	f, w := p.freeze, 0
-	for c := 1; c <= f.Col && w <= t.w; c++ {
+// wide — сколько занимают первые n столбцов; больше limit — точно уже неважно.
+func (p *page) wide(n, limit int) (w int) {
+	for c := 1; c <= n && w <= limit; c++ {
 		if !p.hidCols[c] {
 			w += p.colWide(c) + 1
 		}
 	}
-	if w > (t.w-t.gutter())/2 {
+	return w
+}
+
+// frozen — закреплённые столбцы и строки; заняли бы больше половины экрана — их нет.
+func (t *Tab) frozen() Ref {
+	p := t.now()
+	f := p.freeze
+	if p.wide(f.Col, t.w) > (t.w-t.gutter())/2 {
 		f.Col = 0
 	}
 	if f.Row > t.body()/2 {
@@ -316,12 +322,7 @@ func (t *Tab) reveal(c Ref) {
 	}
 	if t.whole != Rows && c.Col > frozen.Col {
 		t.top.Col = max(min(t.top.Col, c.Col), frozen.Col+1)
-		room, fixed := t.w-t.gutter(), 0
-		for col := 1; col <= frozen.Col; col++ {
-			if !p.hidCols[col] {
-				fixed += p.colWide(col) + 1
-			}
-		}
+		room, fixed := t.w-t.gutter(), p.wide(frozen.Col, t.w)
 		used, top := 0, c.Col // столько влезает левее курсора
 		for col := c.Col; col > frozen.Col; col-- {
 			if p.hidCols[col] {
