@@ -52,9 +52,7 @@ func TestTreeBig(t *testing.T) {
 		if what == "чтение (в фоне)" {
 			lim = BigRead
 		}
-		if d > lim {
-			t.Errorf("%s: %v — дольше %v", what, d, lim)
-		}
+		inTime(t, what, d, lim)
 		return d
 	}
 	var msg tea.Msg

@@ -33,7 +33,8 @@ func TestMain(m *testing.M) {
 
 // Почти всё время тесты ждут: Neovim, автосохранение, проверку файлов. По
 // очереди это минуты, поэтому весь набор идёт частями — несколькими
-// процессами разом: у каждого свой HOME, а t.Parallel с ним не работает.
+// процессами разом: у каждого свой HOME, а t.Parallel с ним не работает. Тесты
+// на скорость (speed_test.go) — потом и по одному.
 
 // maxParts — на сколько частей делить самое большее.
 const maxParts = 8
@@ -61,7 +62,7 @@ func inParts() int {
 	n := min(max(runtime.NumCPU(), 2), maxParts)
 	parts, i := make([][]string, n), 0
 	for _, name := range strings.Fields(string(list)) {
-		if !strings.HasPrefix(name, "Benchmark") {
+		if !strings.HasPrefix(name, "Benchmark") && !slices.Contains(speedTests, name) {
 			parts[i%n] = append(parts[i%n], name)
 			i++
 		}
@@ -70,8 +71,8 @@ func inParts() int {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	code := 0
-	for _, names := range parts {
-		wg.Go(func() {
+	run := func(names []string) func() {
+		return func() {
 			c := exec.Command(os.Args[0], append(slices.Clone(args), "-test.run=^("+strings.Join(names, "|")+")$")...)
 			c.Env = append(os.Environ(), partEnv+"=1")
 			out, err := c.CombinedOutput()
@@ -81,8 +82,12 @@ func inParts() int {
 			if err != nil {
 				code = 1
 			}
-		})
+		}
+	}
+	for _, names := range parts {
+		wg.Go(run(names))
 	}
 	wg.Wait()
+	run(speedTests)()
 	return code
 }

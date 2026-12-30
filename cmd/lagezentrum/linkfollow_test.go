@@ -178,9 +178,7 @@ func TestFollowLinksBig(t *testing.T) {
 	}
 	d := time.Since(start)
 	t.Log("первое чтение:", first, "перенос:", d)
-	if d > 500*time.Millisecond {
-		t.Error("долго:", d)
-	}
+	inTime(t, "перенос", d, 500*time.Millisecond)
 	start = time.Now()
 	if err := moved(t, b, "Книги", "Полки"); err != nil {
 		t.Fatal(err)

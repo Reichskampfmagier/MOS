@@ -63,7 +63,8 @@ build() {
 check() {
 	cd "$startdir"
 	# Не ./...: makepkg кладёт src/ и pkg/ в этот же каталог, Go в них не нужен.
-	go test ./cmd/... ./internal/...
+	# MOS_BUILD: тесты на скорость только пишут время — сборка не зависит от того, чем занят компьютер.
+	MOS_BUILD=1 go test ./cmd/... ./internal/...
 }
 
 package() {

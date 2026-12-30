@@ -449,9 +449,7 @@ func TestBoardFast(t *testing.T) {
 			b.hit(f, f.middle(), true, names)
 		}
 		t.Logf("масштаб %.2f: кадр %v, что под мышью %v", zoom, took, time.Since(start)/n)
-		if took > 120*time.Millisecond {
-			t.Errorf("кадр рисуется %v", took)
-		}
+		inTime(t, "кадр", took, 120*time.Millisecond)
 	}
 	boardShot(t, h.m, "big")
 }

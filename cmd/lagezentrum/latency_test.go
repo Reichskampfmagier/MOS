@@ -84,7 +84,5 @@ func latency(t *testing.T, lv *live) {
 	slices.Sort(view)
 	t.Logf("Neovim:      медиана %v, 95%% %v, худший %v", pct(nv, 50), pct(nv, 95), nv[n-1])
 	t.Logf("сборка кадра: медиана %v, 95%% %v, худший %v", pct(view, 50), pct(view, 95), view[n-1])
-	if sum := pct(nv, 95) + pct(view, 95); sum > Frame/2 {
-		t.Errorf("Neovim и кадр вместе — %v: дольше полукадра (%v)", sum, Frame/2)
-	}
+	inTime(t, "Neovim и кадр вместе", pct(nv, 95)+pct(view, 95), Frame/2)
 }

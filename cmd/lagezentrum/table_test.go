@@ -360,9 +360,7 @@ func TestTableBig(t *testing.T) {
 		f()
 		d := time.Since(start)
 		t.Logf("%-32s %v", what, d)
-		if d > lim {
-			t.Errorf("%s: %v — дольше %v", what, d, lim)
-		}
+		inTime(t, what, d, lim)
 	}
 	read := readTable(b, "Книги.database", m.noteCache, nil)
 	var msg tea.Msg

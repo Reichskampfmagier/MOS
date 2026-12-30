@@ -596,9 +596,7 @@ func TestSideBig(t *testing.T) {
 	m = tkeys(t, row(t, m, "c:автор"), "ctrl+n ctrl+backspace 'кто enter")
 	start := time.Now()
 	mm, cmd := m.Update(txt("y")[0])
-	if d := time.Since(start); d > 300*time.Millisecond {
-		t.Error("экран ждал", d)
-	}
+	inTime(t, "экран ждал", time.Since(start), 300*time.Millisecond)
 	m = mm.(model)
 	m.jobs.wait(QuitWait)
 	t.Log("записано за", time.Since(start))

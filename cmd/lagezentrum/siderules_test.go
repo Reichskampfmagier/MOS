@@ -381,9 +381,7 @@ func TestFollowBig(t *testing.T) {
 	if err := followDatabases(m.base, [][2]string{{"Книги", "Полки"}}); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Error("долго:", d)
-	}
+	inTime(t, "перенос", time.Since(start), 500*time.Millisecond)
 }
 
 // То же с настоящим Neovim: папку с открытой заметкой переименовали, база в
