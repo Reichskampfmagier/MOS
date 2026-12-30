@@ -204,3 +204,14 @@ func TestSheetClash(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// Кадр не тяжелеет с шириной окна: цветовые коды в линиях рамки не множатся.
+func TestSheetFrameSize(t *testing.T) {
+	size := func(w int) int {
+		m, _ := sheetModel(t, w, 40)
+		return len(m.render())
+	}
+	if narrow, wide := size(120), size(200); wide > 3*narrow {
+		t.Errorf("120 столбцов — %d байт, 200 — %d", narrow, wide)
+	}
+}

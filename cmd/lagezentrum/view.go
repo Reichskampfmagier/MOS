@@ -467,10 +467,7 @@ func joint(st theme.Styles, r string) string {
 // lineJoint — стык r в столбце at линии рамки s; там подпись — линия под
 // неё просто уходит.
 func lineJoint(st theme.Styles, s, r string, at int) string {
-	if ansi.Strip(ansi.Cut(s, at, at+1)) != "─" {
-		return s
-	}
-	return ansi.Cut(s, 0, at) + joint(st, r) + ansi.TruncateLeft(s, at+1, "")
+	return theme.Splice(s, theme.Patch{X: at, W: 1, Text: joint(st, r), Over: "─"})
 }
 
 // fillLine — s, добитая линией рамки до ширины w (длинная — обрезается).
@@ -509,9 +506,9 @@ func overlay(rows, box []string, x, y, w int) []string {
 		if r < 0 || r >= len(out) {
 			continue
 		}
-		base := out[r]
-		bw := min(lipgloss.Width(b), max(w-x, 0))
-		out[r] = ansi.Truncate(base, x, "") + ansi.Truncate(b, bw, "") + ansi.TruncateLeft(base, x+bw, "")
+		if bw := min(lipgloss.Width(b), w-x); bw > 0 {
+			out[r] = theme.Splice(out[r], theme.Patch{X: x, W: bw, Text: ansi.Truncate(b, bw, "")})
+		}
 	}
 	return out
 }

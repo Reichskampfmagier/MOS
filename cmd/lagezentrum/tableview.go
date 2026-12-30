@@ -99,9 +99,11 @@ func (m model) tableRows(st theme.Styles, l layout) []string {
 		from := len(rows)
 		rows = fitRows(rows, w, low)
 		for i := from; i < low; i++ { // линии столбцов — до самых итогов
+			var list []theme.Patch
 			for _, a := range t.seps(w) {
-				rows[i] = ansi.Truncate(rows[i], a.x, "") + tableSep(st, a.lit).Render("│") + ansi.TruncateLeft(rows[i], a.x+1, "")
+				list = append(list, theme.Patch{X: a.x, W: 1, Text: tableSep(st, a.lit).Render("│")})
 			}
+			rows[i] = theme.Splice(rows[i], list...)
 		}
 		rows = append(rows, t.totalLine(st, spans, w))
 	}
@@ -147,13 +149,16 @@ func (m model) tableJoint(st theme.Styles, j string, lit bool) string {
 // tableCross — линия s, где в столбцах at её пересекают линии таблицы. Там
 // подпись — линия столбца под неё просто уходит.
 func (m model) tableCross(st theme.Styles, s, j string, at []sepAt) string {
-	for _, a := range at {
-		x := a.x
-		if ansi.Strip(ansi.Cut(s, x, x+1)) == "─" {
-			s = ansi.Truncate(s, x, "") + m.tableJoint(st, j, a.lit) + ansi.TruncateLeft(s, x+1, "")
+	list := make([]theme.Patch, len(at))
+	for i, a := range at {
+		if i > 0 && a.lit == at[i-1].lit {
+			list[i].Text = list[i-1].Text
+		} else {
+			list[i].Text = m.tableJoint(st, j, a.lit)
 		}
+		list[i].X, list[i].W, list[i].Over = a.x, 1, "─"
 	}
-	return s
+	return theme.Splice(s, list...)
 }
 
 // drawnTable — таблица сейчас на экране: не подсказки и не ошибка.
