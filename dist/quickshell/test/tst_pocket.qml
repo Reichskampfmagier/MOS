@@ -41,5 +41,7 @@ TestCase {
 			compare(Object.keys(seen).length, n, n + " мест")
 		}
 	}
+	function test_opposite_is_direct() { for (const n of [2, 4, 8]) { make(n); m.arrow(-90); m.arrow(90); compare(m.sel, n / 2) } }
+	function test_no_columns_yet() { make(0); m.point(0, 50, 20); compare(m.sel, -1) }
 	function test_arrow_stays_at_its_side() { make(5); m.arrow(-90); m.arrow(-90); compare(m.sel, 0) }
 }

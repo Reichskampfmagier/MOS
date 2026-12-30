@@ -27,18 +27,22 @@ QtObject {
 
 	// point — мышь в (dx, dy) от середины; внутри inner ничего не выбрано.
 	function point(dx, dy, inner) {
+		if (columns.length === 0)
+			return
 		sel = Math.hypot(dx, dy) < inner ? -1 : nearest(Math.atan2(dy, dx) * 180 / Math.PI)
 	}
 
 	// arrow — стрелка в сторону a: первая ставит на ближайшее место, дальше —
-	// шаг по кругу в эту сторону; до любого места можно дойти.
+	// шаг по кругу в эту сторону, а напротив — сразу; до любого места можно дойти.
 	function arrow(a) {
 		if (sel < 0) {
 			sel = nearest(a)
 			return
 		}
 		const d = turn(angles[sel], a)
-		if (Math.abs(d) >= step / 2 + 0.001)
-			sel = (sel + (d > 0 || d === -180 ? 1 : -1) + columns.length) % columns.length
+		if (Math.abs(d) > 179.999) // напротив — прямо туда
+			sel = nearest(a)
+		else if (Math.abs(d) >= step / 2 + 0.001)
+			sel = (sel + (d > 0 ? 1 : -1) + columns.length) % columns.length
 	}
 }

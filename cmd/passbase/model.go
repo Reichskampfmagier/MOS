@@ -298,7 +298,13 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, menuwin.Hide()
 	case "enter":
 		r, ok := m.selected()
-		if !ok || !m.inBase(r) {
+		if !ok {
+			return m, nil
+		}
+		if !m.inBase(r) { // осталась только в кармане
+			if m.lost == nil {
+				m.err = errNoRow.Error()
+			}
 			return m, nil
 		}
 		m.busy, m.err = true, ""

@@ -258,3 +258,16 @@ func TestPutLate(t *testing.T) {
 		t.Errorf("спрятано: %v\n%s", hidden, screen(m))
 	}
 }
+
+// Строку удалили из базы, а в кармане она ещё есть: Enter об этом говорит.
+func TestRowGone(t *testing.T) {
+	_, p := home(t, "mail")
+	if err := serve(t, p); err != nil {
+		t.Fatal(err)
+	}
+	p.put(entry{ID: "нет", Name: "old"})
+	m, hidden := keys(opened(t), "enter")
+	if hidden || m.err != errNoRow.Error() || p.held().Name != "old" {
+		t.Error(hidden, m.err, p.held())
+	}
+}

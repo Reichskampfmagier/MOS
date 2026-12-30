@@ -28,6 +28,7 @@ Scope {
 	property string row: ""     // id строки; "" — карман пуст
 	property string name: ""
 	property bool open: false
+	property bool ready: false  // столбцы известны
 	property bool placed: false // круг поставлен (под указателем или в середине)
 	property bool moved: false  // мышь сдвинули: выбор — за ней
 	property real sx: 0         // откуда
@@ -48,8 +49,16 @@ Scope {
 	onGuardedChanged: if (guarded) finish(false)
 
 	function press() {
-		if (!open && !guarded && !data.running)
-			data.running = true
+		if (open || guarded || data.running)
+			return
+		ready = placed = moved = false
+		row = name = ""
+		model.sel = -1
+		model.columns = []
+		win.screen = focusedScreen()
+		opened()
+		open = true // сразу: чем раньше у окна клавиатура, тем вернее оно узнает, что сочетание отпустили
+		data.running = true
 	}
 
 	Process {
@@ -61,23 +70,26 @@ Scope {
 					menu.show(JSON.parse(text))
 				} catch (e) {
 					console.warn("passbase --menu-data:", e)
+					menu.finish(false)
 				}
 			}
 		}
 	}
 
 	function show(d) {
-		if (guarded)
+		if (!open) // уже отпустили
 			return
 		row = d.id
 		name = d.name
-		model.sel = -1
 		model.columns = d.columns
-		placed = false
-		moved = false
-		win.screen = focusedScreen()
-		opened()
-		open = true
+		ready = true
+	}
+
+	// Столбцы так и не пришли: невидимое окно не должно держать клавиатуру.
+	Timer {
+		interval: 6000 // дольше, чем passbase ждёт службу
+		running: menu.open && !menu.ready
+		onTriggered: menu.finish(false)
 	}
 
 	// place ставит круг серединой в (x, y), но целиком на экране.
@@ -114,6 +126,15 @@ Scope {
 			const d = JSON.parse(event.data)
 			if (d.binding && d.binding.command === "nop mos-pocketmenu open")
 				menu.press()
+		}
+	}
+
+	// Монитор круга отключили.
+	Connections {
+		target: Quickshell
+		function onScreensChanged() {
+			if (menu.open && !Quickshell.screens.includes(win.screen))
+				menu.finish(false)
 		}
 	}
 
@@ -175,7 +196,7 @@ Scope {
 		}
 
 		Ring {
-			visible: menu.placed && menu.row !== ""
+			visible: menu.placed && menu.ready && menu.row !== ""
 			x: menu.cx - width / 2
 			y: menu.cy - height / 2
 			width: menu.size
@@ -190,7 +211,7 @@ Scope {
 			labelW: menu.outer - menu.inner - menu.labelPx * 0.4
 		}
 		Text { // имя строки — в середине
-			visible: menu.placed && menu.row !== ""
+			visible: menu.placed && menu.ready && menu.row !== ""
 			x: menu.cx - width / 2
 			y: menu.cy - height / 2
 			width: menu.inner * 1.7
@@ -202,7 +223,7 @@ Scope {
 			font.pixelSize: menu.labelPx
 		}
 		Rectangle { // карман пуст
-			visible: menu.placed && menu.row === ""
+			visible: menu.placed && menu.ready && menu.row === ""
 			x: menu.cx - width / 2
 			y: menu.cy - height / 2
 			width: empty.implicitWidth + menu.labelPx * 2
