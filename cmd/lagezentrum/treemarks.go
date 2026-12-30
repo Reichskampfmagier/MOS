@@ -40,6 +40,7 @@ const (
 	markSuper
 	markBoard
 	markData
+	markSheet
 	markPass
 	markRecord // запись базы данных (tableview.go)
 	nMarks
@@ -48,7 +49,7 @@ const (
 // glyph — метка знаком.
 func (k mark) glyph() string {
 	return [nMarks]string{theme.GlyphFolded, theme.GlyphUnfolded, theme.GlyphFold, theme.GlyphUnfold, theme.GlyphMove, theme.GlyphUp,
-		theme.GlyphNote, theme.GlyphBericht, theme.GlyphSuperfile, theme.GlyphBoard, theme.GlyphData, theme.GlyphPass, theme.GlyphRecord}[k]
+		theme.GlyphNote, theme.GlyphBericht, theme.GlyphSuperfile, theme.GlyphBoard, theme.GlyphData, theme.GlyphSheet, theme.GlyphPass, theme.GlyphRecord}[k]
 }
 
 // draw — метка картинкой на две клетки w×h.
@@ -60,7 +61,7 @@ func (k mark) draw(w, h int, c color.Color) []byte {
 		return theme.MoveMark(w, h, c)
 	case markLayer:
 		return theme.UpArrow(w, h, c)
-	case markNote, markBericht, markSuper, markBoard, markData, markPass, markRecord:
+	case markNote, markBericht, markSuper, markBoard, markData, markSheet, markPass, markRecord:
 		return theme.IconMark(w, h, c, icons[k])
 	}
 	return theme.FoldMark(w, h, c, k == markUnfolded)

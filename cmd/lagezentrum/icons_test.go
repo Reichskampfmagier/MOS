@@ -78,7 +78,7 @@ func TestCreateTypes(t *testing.T) {
 // Столбцы таблицы одинаковые при любой ширине клетки.
 func TestIconColumns(t *testing.T) {
 	st := sized(settings{}, 80, 14).st
-	for _, k := range []mark{markBoard, markData} {
+	for _, k := range []mark{markSheet, markData} {
 		for cw := 8; cw <= 24; cw++ {
 			img, err := png.Decode(bytes.NewReader(theme.IconMark(cw, cw*2+2, st.Gray[3], icons[k])))
 			if err != nil {

@@ -155,6 +155,20 @@ func TestTableKeys(t *testing.T) {
 	at(3, 6)
 	press(tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: tea.KeyHome}, tea.KeyPressMsg{Code: tea.KeyLeft})
 	at(0, 0)
+	// Ctrl+←→ — на 5 столбцов, и по заголовкам тоже.
+	ctrl := func(c rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: c, Mod: tea.ModCtrl} }
+	press(ctrl(tea.KeyRight))
+	at(0, 5)
+	press(ctrl(tea.KeyRight))
+	at(0, 6)
+	press(ctrl(tea.KeyLeft), tea.KeyPressMsg{Code: tea.KeyUp})
+	at(0, 1)
+	press(ctrl(tea.KeyRight))
+	if at(0, 6); !m.shownTable().head {
+		t.Fatal("ушли с заголовка")
+	}
+	press(tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyHome})
+	at(0, 0)
 	// Клавиши дерева и буквы в таблице дерево не трогают.
 	for _, k := range []tea.KeyPressMsg{{Code: 'a', Mod: tea.ModCtrl}, {Code: 'x', Mod: tea.ModAlt}, {Code: 's', Mod: tea.ModCtrl}, {Code: 'z', Mod: tea.ModCtrl}, {Code: 'ф', Text: "ф"}} {
 		press(k)

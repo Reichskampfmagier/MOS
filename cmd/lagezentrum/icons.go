@@ -62,7 +62,7 @@ var icons = loadIcons()
 // loadIcons — значки типов. Файлы вшиты в программу, поэтому негодный —
 // ошибка сборки: его ловит тест, а здесь — сразу стоп.
 func loadIcons() map[mark]theme.Icon {
-	names := map[mark]string{markRecord: "record"}
+	names := map[mark]string{markRecord: "record", markSheet: "sheet"}
 	for _, t := range fileTypes {
 		names[t.mark] = t.name
 	}

@@ -23,7 +23,7 @@ func viewsShelf(t *testing.T, w, h int) model {
 
 func topRow(m model) string { return strings.Split(ansi.Strip(m.render()), "\n")[0] }
 
-// Виды в верхней линии: щелчок и Ctrl+←/→; за краем — никуда.
+// Виды в верхней линии: щелчок и Ctrl+Alt+↑/↓; за краем — никуда.
 func TestTableViews(t *testing.T) {
 	m := viewsShelf(t, 130, 14)
 	if s := topRow(m); !strings.HasSuffix(s, "─ all  reading  last ─┐") {
@@ -35,11 +35,11 @@ func TestTableViews(t *testing.T) {
 			t.Fatalf("%s, нужно %s", got, want)
 		}
 	}
-	m = tkeys(t, m, "ctrl+left")
+	m = tkeys(t, m, "ctrl+alt+up")
 	is("all")
-	m = tkeys(t, m, "ctrl+right")
+	m = tkeys(t, m, "ctrl+alt+down")
 	is("reading")
-	m = tkeys(t, m, "ctrl+right ctrl+right")
+	m = tkeys(t, m, "ctrl+alt+down ctrl+alt+down")
 	is("last")
 	x := ansi.StringWidth(topRow(m)[:strings.Index(topRow(m), "reading")])
 	m = drive(t, m, tea.MouseClickMsg{X: x, Y: 0, Button: tea.MouseLeft})
@@ -69,7 +69,7 @@ func TestTableQuery(t *testing.T) {
 		}
 	}
 	query(" from Книги 3")
-	m = tkeys(t, m, "ctrl+right") // недописанного условия нет
+	m = tkeys(t, m, "ctrl+alt+down") // недописанного условия нет
 	query(" from Книги 3 › автор filled 2 › any of (2) 1")
 	tb := m.shownTable()
 	for w, want := range map[int]string{37: " from Книги 3 › … › any of (2) 1", 14: " from … (2) 1"} {

@@ -419,7 +419,7 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 			return mm, cmd, true
 		}
 	}
-	if d, ok := map[string]int{"ctrl+left": -1, "ctrl+right": 1}[k]; ok {
+	if d, ok := map[string]int{"ctrl+alt+up": -1, "ctrl+alt+down": 1}[k]; ok {
 		m, cmd := m.nearView(t, d)
 		return m, cmd, true
 	}
@@ -428,7 +428,7 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 	}
 	if !t.picked {
 		switch k {
-		case "up", "down", "left", "right", "ctrl+up", "ctrl+down", "shift+up", "shift+down", "shift+left", "shift+right", "pgup", "pgdown", "home", "end":
+		case "up", "down", "left", "right", "ctrl+up", "ctrl+down", "ctrl+left", "ctrl+right", "shift+up", "shift+down", "shift+left", "shift+right", "pgup", "pgdown", "home", "end":
 			if len(t.rows) > 0 { // первая клавиша — на первую ячейку
 				t.pick(0, 0)
 			}
@@ -465,6 +465,10 @@ func (m model) tableKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		t.moveTo(t.row-TreeJump, t.col)
 	case "ctrl+down":
 		t.moveTo(t.row+TreeJump, t.col)
+	case "ctrl+left":
+		t.moveTo(t.row, t.col-TreeJump)
+	case "ctrl+right":
+		t.moveTo(t.row, t.col+TreeJump)
 	case "shift+up":
 		t.moveTo(0, t.col)
 	case "shift+down":
@@ -508,6 +512,10 @@ func (m model) headerKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cm
 		t.pickHead(t.col - 1)
 	case "right":
 		t.pickHead(t.col + 1)
+	case "ctrl+left":
+		t.pickHead(t.col - TreeJump)
+	case "ctrl+right":
+		t.pickHead(t.col + TreeJump)
 	case "alt+left", "alt+right":
 		if !m.write() { // в соседнюю зону
 			return m, nil, false
@@ -741,7 +749,7 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
 	case t != nil && t.err == "" && !t.picked:
 		h = []theme.KeyHint{{Key: "↑↓←→", Do: "select"}}
-		h = append(h, theme.KeyHint{Key: "ctrl+←→", Do: "view"})
+		h = append(h, theme.KeyHint{Key: "ctrl+alt+↑↓", Do: "view"})
 		if m.write() {
 			h = append(h, theme.KeyHint{Key: "ctrl+a", Do: "new"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"}, theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"})
 		}
@@ -751,13 +759,13 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 		if m.write() {
 			h = append(h, theme.KeyHint{Key: "alt+←→", Do: "move"})
 		}
-		return append(h, theme.KeyHint{Key: "ctrl+←→", Do: "view"}, theme.KeyHint{Key: "esc", Do: "unselect"}), false
+		return append(h, theme.KeyHint{Key: "ctrl+alt+↑↓", Do: "view"}, theme.KeyHint{Key: "esc", Do: "unselect"}), false
 	case t != nil && t.run != nil:
 		return []theme.KeyHint{{Key: "enter", Do: "edit all"}, {Key: "shift+←→", Do: "select"}, {Key: "esc", Do: "unselect"}}, true
 	case !m.write() || t == nil || t.err != "":
-		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
+		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+alt+↑↓", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 	}
 	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "edit"}, {Key: "shift+←→", Do: "select"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+a", Do: "new"},
 		{Key: "ctrl+n", Do: "rename"}, {Key: "x", Do: "delete"}, {Key: "ctrl+c/v", Do: "copy/paste"},
-		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+←→", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
+		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+alt+↑↓", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 }

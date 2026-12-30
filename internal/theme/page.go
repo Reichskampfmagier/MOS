@@ -62,8 +62,9 @@ func darkPage(p *Palette) {
 	p.Inverse = c("#D0D0D0")
 	// Значки файлов — приглушённые: дерево уступает тексту.
 	p.IconNote, p.IconBericht = c("#68645B"), c("#75593C")
-	p.IconBoard, p.IconData = c("#4D6480"), c("#3F7257")
+	p.IconData, p.IconSheet = c("#4D6480"), c("#3F7257")
 	p.IconSuper, p.IconPass = c("#3F6A66"), c("#64507F")
+	p.IconBoard = p.IconSuper
 }
 
 // lightPage — цвета светлой страницы, кроме серых: те у каждой свои.
@@ -76,8 +77,9 @@ func lightPage(p *Palette) {
 	p.Notice, p.Folder = c("#0060F1"), c("#0060F1")
 	p.Accent, p.Accent2 = c("#21893D"), c("#C01CC6")
 	p.IconNote, p.IconBericht = c("#8D887C"), c("#A98056")
-	p.IconBoard, p.IconData = c("#718AA9"), c("#529572")
+	p.IconData, p.IconSheet = c("#718AA9"), c("#529572")
 	p.IconSuper, p.IconPass = c("#57928D"), c("#937FAE")
+	p.IconBoard = p.IconSuper
 	p.SelFg = c("#FFFFFF")
 	p.Inverse = c("#3E3C38")
 }

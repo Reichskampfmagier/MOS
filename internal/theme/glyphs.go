@@ -59,8 +59,9 @@ const (
 	GlyphNote      = "▯"
 	GlyphBericht   = "▤"
 	GlyphSuperfile = "§"
-	GlyphBoard     = "▦"
+	GlyphBoard     = "▭"
 	GlyphData      = "▥"
+	GlyphSheet     = "▦"
 	GlyphPass      = "⚿"
 	GlyphRecord    = "▫" // запись базы данных: файла у неё нет
 
