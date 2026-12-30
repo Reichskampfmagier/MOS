@@ -445,7 +445,10 @@ func (b *Book) enter(p *page, c Ref, s string) error {
 		return nil
 	}
 	if v, ok := f.read(s, b.mac); ok {
-		return b.setNumber(p, c, v)
+		if err := b.setNumber(p, c, v); err != nil {
+			return err
+		}
+		return b.widen(p, c)
 	}
 	return b.setText(p, c, s)
 }

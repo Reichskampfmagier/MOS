@@ -3,6 +3,8 @@ package sheet
 import (
 	"reflect"
 	"slices"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Вид ячеек. Меняется только выбранное: запись стиля копируется и правится, поэтому
@@ -242,8 +244,25 @@ func (b *Book) reformat(p *page, r Range, whole Whole, change func(*Format)) err
 		if err := b.convert(p, x.c, b.formatOf(x.was), b.formatOf(x.now), x.text); err != nil {
 			return err
 		}
+		if err := b.widen(p, x.c); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// widen — столбец, ширину которого никто не выбирал, — по числу в ячейке c, как в Excel:
+// иначе на его месте были бы решётки.
+func (b *Book) widen(p *page, c Ref) error {
+	if m, ok := p.merged(c); p.widths[c.Col] != 0 || ok && m.A.Col != m.B.Col {
+		return nil
+	}
+	v := b.cell(p, c)
+	n := ansi.StringWidth(v.Text) + 2
+	if !v.Number || v.Err != "" || n <= p.colWide(c.Col) {
+		return nil
+	}
+	return b.setWidth(p, c.Col, fileWidth(min(n, colMax)))
 }
 
 // convert — содержимое ячейки после смены вида с was на now; text — каким оно было.

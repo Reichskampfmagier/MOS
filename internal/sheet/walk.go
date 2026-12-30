@@ -121,6 +121,9 @@ func (t *Tab) step(dc, dr int, more bool) {
 	default:
 		to := p.moved(t.cur, dc, dr)
 		if to == t.cur && !more {
+			if dc < -1 || dr < -1 { // шаг по пять на заголовок не проваливается
+				return
+			}
 			if dr < 0 {
 				t.whole = Columns
 			} else if dc < 0 {

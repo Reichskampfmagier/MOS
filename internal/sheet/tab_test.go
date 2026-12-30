@@ -165,7 +165,7 @@ func TestWalk(t *testing.T) {
 	t.Parallel()
 	w := sheet(t, nil)
 	w.keys("ctrl+right", "ctrl+down").top("F6").keys("shift+right", "shift+down").top("F6:G7").keys("ctrl+shift+left").top("B6:F7")
-	w.keys("esc").top("B7").keys("'1", "enter", "ctrl+home").top("A1").keys("ctrl+end").top("B7  1")
+	w.keys("esc", "ctrl+left", "ctrl+left", "ctrl+up", "ctrl+up", "ctrl+up").top("A1").keys("right", "ctrl+down", "down").top("B7").keys("'1", "enter", "ctrl+home").top("A1").keys("ctrl+end").top("B7  1")
 	w.keys("ctrl+home", "up").top("column A").keys("shift+right").top("column A:B").keys("down").top("B1")
 	w.keys("left", "left").top("row 1").keys("ctrl+down").top("row 6").keys("right").top("A6")
 	w.keys("ctrl+down", "ctrl+down", "ctrl+down").top("A21")
@@ -238,7 +238,7 @@ func TestPageKeys(t *testing.T) {
 func TestFormatKeys(t *testing.T) {
 	t.Parallel()
 	w := sheet(t, nil).keys("'1234.5", "enter", "ctrl+b", "enter", "down", "down", "down", "enter") // type: money
-	if got := w.screen()[4]; !strings.Contains(got, "€1,234.50") && !strings.Contains(got, "#") {
+	if got := w.screen()[4]; !strings.Contains(got, "€1,234.50") {                                  // столбец раздвинулся
 		t.Errorf("деньги: %q", got)
 	}
 	w.keys("down", "down", "enter", "down", "enter", "down", "enter", "down", "enter", "esc") // $, bold on
