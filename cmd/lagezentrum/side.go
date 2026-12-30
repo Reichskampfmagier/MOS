@@ -141,6 +141,7 @@ const (
 	rowColumn
 	rowKind // у столбца: вид, ширина, вариант
 	rowWidth
+	rowPocket // виден ли в кармане passbase
 	rowOption
 	rowRule     // условие
 	rowGroup    // группа условий
@@ -261,6 +262,9 @@ func (t *table) sideRows(write bool) []sideRow {
 			w = strconv.Itoa(width)
 		}
 		add(sideRow{kind: rowWidth, key: "w:" + name, col: name, depth: 2, pad: 7, text: "width", value: w})
+		if own && t.db.Pass {
+			add(sideRow{kind: rowPocket, key: "p:" + name, col: name, depth: 2, pad: 7, dots: true, dot: onOff(t.db.InPocket(name)), text: "in pocket"})
+		}
 		if own && (kind == database.Choice || kind == database.Multi) {
 			for _, c := range t.db.Columns {
 				if c.Name == name {
@@ -563,6 +567,8 @@ func (m model) sideEnter(t *table, r sideRow) (model, tea.Cmd) {
 		return m.sideKinds(t, r)
 	case rowWidth:
 		return m.sideWidth(t, r)
+	case rowPocket:
+		return m.baseDo(t, func(db *database.Database) error { return db.SetPocket(r.col, r.dot != theme.Active) })
 	case rowUnit:
 		return m.sideUnit(t, r)
 	case rowFree:
@@ -1341,7 +1347,7 @@ func (m model) sideHints(t *table) (h []theme.KeyHint, own bool) {
 	}
 	h = append(h, theme.KeyHint{Key: "ctrl+alt+←→", Do: "screen"})
 	r := rows[s.index(rows)]
-	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowUnit: "change", rowTotal: "change", rowAdd: "add"}[r.kind]
+	do := map[sideKind]string{rowSection: "fold", rowView: "show", rowLevel: "reverse", rowColumn: "show/hide", rowKind: "change", rowWidth: "change", rowPocket: "show/hide", rowRule: "change", rowGroup: "change", rowSource: "fold", rowNewFiles: "change", rowNewType: "change", rowFree: "change", rowUnit: "change", rowTotal: "change", rowAdd: "add"}[r.kind]
 	if do != "" && (m.write() || r.kind <= rowView || r.kind == rowSource) {
 		h = append(h, theme.KeyHint{Key: "enter", Do: do})
 	}

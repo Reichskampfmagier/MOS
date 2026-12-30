@@ -79,6 +79,9 @@ func safe(t *testing.T, w, h int) model {
 	t.Helper()
 	b := treeBase(t)
 	db := database.NewPass()
+	if err := db.AddColumn(database.Column{Name: "code", Kind: database.Totp}, 0); err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range [][3]string{{"mail", "ivan", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}, {"bank", "x[[заметка]]", ""}} {
 		id := db.AddRecord(r[0], 0)
 		if err := errors.Join(db.Set(id, "login", r[1]), db.Set(id, "password", "p-"+r[0]), db.Set(id, "code", r[2])); err != nil {
@@ -207,5 +210,27 @@ func TestPassbaseLeaks(t *testing.T) {
 	m.askValue(tb, &sideInput{}, tb.db, database.Rule{Field: "password", Op: database.Is}, database.Text, save)
 	if in := tb.side.input; in == nil || len(in.list) != 0 {
 		t.Errorf("в фильтре — значения: %+v", in)
+	}
+}
+
+// Столбцу паролей в меню говорят, попадает ли он в карман; отмена возвращает.
+func TestPassbasePocket(t *testing.T) {
+	m := safe(t, 200, 30)
+	m.set.HideSide, m.focus = false, focusSide
+	m.shownTable().side.row = false
+	m.shownTable().side.open[sideColumns] = true
+	m = tkeys(t, row(t, m, "c:login"), "right")
+	if s := menuText(m); strings.Count(s, "● in pocket") != 1 {
+		t.Fatalf("\n%s", s)
+	}
+	m = tkeys(t, row(t, m, "p:login"), "enter")
+	if db := m.shownTable().db; db.InPocket("login") || !db.InPocket("password") || !strings.Contains(menuText(m), "○ in pocket") {
+		t.Errorf("\n%s", menuText(m))
+	}
+	if m = tkeys(t, m, "ctrl+z"); !m.shownTable().db.InPocket("login") {
+		t.Error("отмена не вернула")
+	}
+	if m = tkeys(t, row(t, m, "c:file.name"), "right"); strings.Count(menuText(m), "in pocket") != 1 {
+		t.Errorf("имя в кармане:\n%s", menuText(m))
 	}
 }

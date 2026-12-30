@@ -312,7 +312,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, func() tea.Msg {
 			e, err := readRow(r.ID)
 			if err == nil && len(e.Values) == 0 {
-				err = errors.New("row is empty")
+				err = errors.New("nothing to paste")
 			}
 			if err == nil {
 				err = putRow(e)

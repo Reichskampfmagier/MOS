@@ -64,7 +64,7 @@ func listRows() (path string, out []listed, err error) {
 }
 
 // readRow — строка id целиком, какая она сейчас. Столбцы — в порядке первого
-// вида, спрятанные тоже.
+// вида, спрятанные в таблице тоже; без тех, которым в кармане не место.
 func readRow(id string) (entry, error) {
 	_, db, err := readPass()
 	if err != nil {
@@ -77,7 +77,7 @@ func readRow(id string) (entry, error) {
 	r := db.Records[i]
 	e := entry{ID: r.ID, Name: r.Name}
 	for _, f := range db.Fields(0) {
-		if v := r.Values[f.Name]; f.Name != database.FileName && !v.Empty() {
+		if v := r.Values[f.Name]; db.InPocket(f.Name) && !v.Empty() {
 			e.Values = append(e.Values, value{f.Name, db.KindOf(f.Name), v})
 		}
 	}

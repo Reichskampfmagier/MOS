@@ -48,6 +48,8 @@ type Column struct {
 	Kind    Kind     `json:"kind"`
 	Options []string `json:"options,omitempty"` // варианты для Choice и Multi
 	Unit    string   `json:"unit,omitempty"`    // единица для Number: «kg»
+
+	NoPocket bool `json:"noPocket,omitempty"` // у базы паролей: в карман passbase не попадает
 }
 
 // Record — запись внутри базы. ID не меняется никогда: по нему на запись

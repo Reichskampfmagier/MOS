@@ -8,13 +8,19 @@ import (
 
 func TestPassbase(t *testing.T) {
 	db, err := ParseFile("Мои.PASSBASE", "")
-	if err != nil || !db.Pass || len(db.Columns) != 5 {
+	if err != nil || !db.Pass || len(db.Columns) != 2 {
 		t.Fatal(db, err)
 	}
 	for _, f := range db.Fields(0) {
 		if f.Hidden || strings.HasPrefix(f.Name, FilePrefix) && f.Name != FileName {
 			t.Error("столбец", f)
 		}
+	}
+	if err := db.AddColumn(Column{Name: "code", Kind: Totp}, 0); err != nil || !db.InPocket("code") || db.InPocket(FileName) {
+		t.Fatal(err, "новый столбец — в кармане, имя — нет")
+	}
+	if err := db.SetPocket("login", false); err != nil || db.SetPocket(FileName, true) == nil {
+		t.Error(err)
 	}
 	id := db.AddRecord("почта", 0)
 	if err := db.Set(id, "code", "jbsw y3dp ehpk 3pxp"); err != nil {
@@ -31,7 +37,7 @@ func TestPassbase(t *testing.T) {
 		t.Fatal(err)
 	}
 	back, err := ParseFile("Мои.passbase", text)
-	if err != nil || back.Records[0].Values["code"].String() != "JBSWY3DPEHPK3PXP" {
+	if err != nil || back.Records[0].Values["code"].String() != "JBSWY3DPEHPK3PXP" || back.InPocket("login") || !back.InPocket("password") {
 		t.Error(back, err)
 	}
 	if _, err := ParseFile("а.database", text); err == nil {

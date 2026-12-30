@@ -26,10 +26,10 @@ var PassKinds = []Kind{Text, Totp}
 // IsPass — файл с таким именем — база паролей.
 func IsPass(name string) bool { return strings.HasSuffix(strings.ToLower(name), PassExt) }
 
-// NewPass — новая база паролей: обычные столбцы уже есть.
+// NewPass — новая база паролей: логин и пароль, остальное человек добавит сам.
 func NewPass() Database {
 	db := Database{Pass: true, Views: []View{{Name: FirstView}}}
-	for _, c := range []Column{{Name: "login", Kind: Text}, {Name: "password", Kind: Text}, {Name: "code", Kind: Totp}, {Name: "link", Kind: Text}, {Name: "note", Kind: Text}} {
+	for _, c := range []Column{{Name: "login", Kind: Text}, {Name: "password", Kind: Text}} {
 		db.Columns = append(db.Columns, c)
 		db.Views[0].Fields = append(db.Views[0].Fields, Field{Name: c.Name})
 	}
@@ -64,6 +64,24 @@ func (db Database) checkPass() error {
 			return fmt.Errorf("view %q: passbase has no files", v.Name)
 		}
 	}
+	return nil
+}
+
+// InPocket — попадает ли столбец в карман. Имя строки — никогда: в кармане оно и
+// так подписано.
+func (db Database) InPocket(column string) bool {
+	i := db.column(column)
+	return i >= 0 && !db.Columns[i].NoPocket
+}
+
+// SetPocket — показывать ли столбец в кармане.
+func (db *Database) SetPocket(column string, on bool) error {
+	i := db.column(column)
+	if i < 0 {
+		return fmt.Errorf("no column %q", column)
+	}
+	db.Columns = slices.Clone(db.Columns)
+	db.Columns[i].NoPocket = !on
 	return nil
 }
 

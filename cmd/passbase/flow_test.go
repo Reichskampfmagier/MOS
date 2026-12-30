@@ -33,8 +33,16 @@ func home(t *testing.T, names ...string) (base string, p *pocket) {
 	t.Setenv("XDG_RUNTIME_DIR", run)
 	t.Setenv(lagebase.Env, "")
 	db := database.NewPass()
+	for _, c := range []string{"note", "hidden"} {
+		if err := db.AddColumn(database.Column{Name: c, Kind: database.Text, NoPocket: c == "hidden"}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, n := range names {
 		id := db.AddRecord(n, 0)
+		if err := db.Set(id, "hidden", "y"); err != nil { // в карман не попадает и у «пусто»
+			t.Fatal(err)
+		}
 		if n != "пусто" {
 			if err := errors.Join(db.Set(id, "password", "p-"+n), db.Set(id, "note", "x")); err != nil {
 				t.Fatal(err)
@@ -158,7 +166,7 @@ func TestWindow(t *testing.T) {
 		t.Errorf("карман не виден:\n%s", s)
 	}
 	m, hidden = keys(m, "пусто enter")
-	if hidden || m.err != "row is empty" || p.held().Name != "mail" {
+	if hidden || m.err != "nothing to paste" || p.held().Name != "mail" {
 		t.Error("пустая строка в кармане", m.err)
 	}
 
