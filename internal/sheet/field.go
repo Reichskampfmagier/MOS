@@ -434,7 +434,7 @@ func (t *Tab) Paste(text string) tea.Cmd {
 		f.text, f.pos, f.picked, f.pick = now, pos, time.Now(), nil
 		return nil
 	}
-	if !t.editable() || t.onPages {
+	if !t.editable() || t.onPages || t.none {
 		return nil
 	}
 	k, own := copied, copied != nil && strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n") == strings.TrimRight(copied.Text, "\n")

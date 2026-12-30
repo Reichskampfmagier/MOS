@@ -79,6 +79,7 @@ type place struct {
 	cur   Ref   // курсор
 	mark  Ref   // другой угол выделенного
 	whole Whole // выделены столбцы или строки целиком
+	none  bool  // ничего не выбрано (Esc); cur — где курсор был
 	top   Ref   // первая строка и столбец на экране, не считая закреплённых
 }
 
@@ -221,7 +222,7 @@ func (t *Tab) back(again bool) tea.Cmd {
 			}
 			t.show(v.page)
 			if v.sel != (Range{}) {
-				t.whole, t.mark, t.cur = Cells, v.sel.A, v.sel.A
+				t.whole, t.mark, t.cur, t.none = Cells, v.sel.A, v.sel.A, false
 				if v.sel.B.Row < MaxRows && v.sel.B.Col < MaxCols {
 					t.cur, t.mark = v.sel.A, v.sel.B
 				}

@@ -166,7 +166,7 @@ func TestSheetMouse(t *testing.T) {
 		t.Fatal("щелчок по имени страницы")
 	}
 	seps := m.shownSheet().Seps()
-	cx, cy := l.editX+seps[1]+3, 1+4+1 // B2
+	cx, cy := l.editX+seps[1].X+3, 1+4+1 // B2
 	m = drive(t, m, tea.MouseClickMsg{X: cx, Y: cy, Button: tea.MouseLeft})
 	m = drive(t, m, tea.MouseReleaseMsg{X: cx, Y: cy, Button: tea.MouseLeft})
 	m = tkeys(t, m, "'= up left enter")

@@ -333,3 +333,35 @@ func TestSizes(t *testing.T) {
 		}
 	}
 }
+
+// Esc снимает всё, вместе с ячейкой курсора; стрелка возвращает её.
+func TestEscUnpicks(t *testing.T) {
+	t.Parallel()
+	w := sheet(t, nil).keys("'1", "enter", "down", "right", "shift+down", "shift+right", "esc").top("")
+	w.keys("'5", "ctrl+x", "ctrl+b", "delete").top("").disk("A1", "1", "B2", "")
+	w.tab.Paste("чужое")
+	w.keys("down").top("C3").keys("down").top("C4")
+	w.keys("up", "up", "up", "up", "esc").top("").keys("right").top("C1") // и столбец целиком
+	w.keys("esc", "ctrl+z").top("A1").disk("A1", "")
+	w.keys("esc")
+	w.tab.Wheel(2, 200)
+	w.keys("right").top("C201")
+}
+
+// Колесо не держится за данные и за курсор.
+func TestWheelFar(t *testing.T) {
+	t.Parallel()
+	w := sheet(t, nil)
+	for range 100 {
+		w.tab.Wheel(0, 3)
+		w.tab.Wheel(1, 0)
+	}
+	if s := strings.Join(w.screen(), "\n"); !strings.Contains(s, " 301 ") || !strings.Contains(s, " CW ") {
+		t.Error(s)
+	}
+	w.top("A1")
+	w.tab.Wheel(2*MaxCols, 2*MaxRows)
+	w.screen()
+	w.tab.Wheel(-2*MaxCols, -2*MaxRows)
+	holds(t, "экран", w.screen()[4], "1 ")
+}

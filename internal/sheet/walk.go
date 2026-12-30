@@ -90,6 +90,7 @@ func (p *page) moved(c Ref, dc, dr int) Ref {
 
 // moveTo — курсор на c; more — выделенное тянется за ним.
 func (t *Tab) moveTo(c Ref, more bool) {
+	t.none = false
 	if t.cur = c; !more {
 		t.mark = c
 	}
@@ -293,7 +294,23 @@ func (t *Tab) Resize(w, h int) {
 }
 
 // follow — сдвинуть страницу, чтобы курсор был виден.
-func (t *Tab) follow() { t.reveal(t.cur) }
+func (t *Tab) follow() {
+	if !t.none {
+		t.reveal(t.cur)
+	}
+}
+
+// unpick — ничего не выбрано.
+func (t *Tab) unpick() { t.whole, t.mark, t.none = Cells, t.cur, true }
+
+// pick — снова выбрать ячейку: где курсор был, а если там не видно — первую на экране.
+func (t *Tab) pick() {
+	c := t.now().anchor(t.cur)
+	if _, _, _, ok := t.cellPlace(c); !ok {
+		c = t.now().anchor(t.seen().A)
+	}
+	t.moveTo(c, false)
+}
 
 func (t *Tab) reveal(c Ref) {
 	if t.w == 0 || t.h == 0 {
@@ -337,13 +354,9 @@ func (t *Tab) reveal(c Ref) {
 	}
 }
 
-// scroll — колесо: страница едет, курсор на месте.
+// scroll — колесо: страница едет до края листа, курсор на месте.
 func (t *Tab) scroll(dc, dr int) {
-	p, frozen := t.now(), t.frozen()
+	frozen := t.frozen()
 	at := Ref{max(t.top.Col, frozen.Col+1) + dc, max(t.top.Row, frozen.Row+1) + dr}
-	at = Ref{min(max(at.Col, frozen.Col+1), MaxCols), min(max(at.Row, frozen.Row+1), MaxRows)}
-	// Дальше данных — не больше экрана: пустым листом ехать можно бесконечно.
-	end := p.last()
-	at.Row, at.Col = min(at.Row, max(end.Row, t.cur.Row, t.top.Row)), min(at.Col, max(end.Col, t.cur.Col, t.top.Col))
-	t.top = at
+	t.top = Ref{min(max(at.Col, frozen.Col+1), MaxCols), min(max(at.Row, frozen.Row+1), MaxRows)}
 }

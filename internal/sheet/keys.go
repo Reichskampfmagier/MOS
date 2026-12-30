@@ -45,6 +45,11 @@ func (t *Tab) Key(msg tea.KeyPressMsg, k string, write bool) (cmd tea.Cmd, ok bo
 	if t.onPages {
 		return t.pagesKey(k, write)
 	}
+	if t.none {
+		if cmd, done := t.noneKey(msg, k, write); done {
+			return cmd, true
+		}
+	}
 	if dc, dr, more, ok := arrow(k); ok {
 		t.step(dc, dr, more)
 		return nil, true
@@ -74,10 +79,10 @@ func (t *Tab) Key(msg tea.KeyPressMsg, k string, write bool) (cmd tea.Cmd, ok bo
 	case "ctrl+c":
 		return t.copy(false), true
 	case "esc", "backspace":
-		if !t.many() {
+		if t.none {
 			return nil, false
 		}
-		t.whole, t.mark = Cells, t.cur
+		t.unpick()
 	default:
 		if write {
 			return t.writeKey(msg, k)
@@ -85,6 +90,31 @@ func (t *Tab) Key(msg tea.KeyPressMsg, k string, write bool) (cmd tea.Cmd, ok bo
 		return nil, map[string]bool{"ctrl+a": true, "ctrl+n": true, "ctrl+x": true, "ctrl+v": true, "ctrl+z": true, "ctrl+shift+z": true, "ctrl+b": true}[k]
 	}
 	return nil, true
+}
+
+// noneKey — ничего не выбрано: стрелка выбирает ячейку, а менять нечего. done — false:
+// клавиша работает как обычно.
+func (t *Tab) noneKey(msg tea.KeyPressMsg, k string, write bool) (cmd tea.Cmd, done bool) {
+	if _, _, _, ok := arrow(k); ok {
+		t.pick()
+		return nil, true
+	}
+	switch k {
+	case "tab", "shift+tab", "enter":
+		t.pick()
+		return nil, true
+	case "home", "end", "pgup", "pgdown":
+		t.pick() // и дальше — от неё
+	case "ctrl+z", "ctrl+shift+z", "ctrl+n":
+		if write {
+			return t.writeKey(msg, k)
+		}
+	case "ctrl+a", "ctrl+b", "ctrl+c", "ctrl+v", "ctrl+x", "delete":
+		return nil, true
+	default:
+		return nil, msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0
+	}
+	return nil, false
 }
 
 // writeKey — клавиши, которые меняют лист.
@@ -296,6 +326,16 @@ func (t *Tab) Hints(write bool) (h []theme.KeyHint, whole bool) {
 		}
 		return h, false
 	}
+	if t.none {
+		add("↑↓←→", "select")
+		if write {
+			add("ctrl+z", "undo")
+			add("ctrl+shift+z", "redo")
+			add("ctrl+n", "rename page")
+		}
+		pages()
+		return h, false
+	}
 	add("↑↓←→", "move")
 	add("shift+↑↓←→", "select")
 	add("ctrl+↑↓←→", fmt.Sprintf("by %d", Step))
@@ -318,6 +358,7 @@ func (t *Tab) Hints(write bool) (h []theme.KeyHint, whole bool) {
 		add("ctrl+n", "rename page")
 	}
 	add("ctrl+home/end", "start/end")
+	add("esc", "deselect")
 	pages()
 	return h, false
 }

@@ -151,8 +151,10 @@ func (m model) tableJoint(st theme.Styles, j string, lit bool) string {
 func (m model) tableCross(st theme.Styles, s, j string, at []sepAt) string {
 	list := make([]theme.Patch, len(at))
 	for i, a := range at {
-		if i > 0 && a.lit == at[i-1].lit {
+		if i > 0 && a.lit == at[i-1].lit && a.strong == at[i-1].strong {
 			list[i].Text = list[i-1].Text
+		} else if a.strong {
+			list[i].Text = joint(st, j)
 		} else {
 			list[i].Text = m.tableJoint(st, j, a.lit)
 		}
@@ -174,15 +176,15 @@ func (t *table) seps(w int) []sepAt {
 	var out []sepAt
 	spans := t.spans(w)
 	for i, s := range spans[1:] {
-		out = append(out, sepAt{s.x - 1, t.lit(spans[i].col, s.col)})
+		out = append(out, sepAt{x: s.x - 1, lit: t.lit(spans[i].col, s.col)})
 	}
 	return out
 }
 
 // sepAt — линия между столбцами: где она и яркая ли.
 type sepAt struct {
-	x   int
-	lit bool
+	x           int
+	lit, strong bool // strong — цвета рамки: стык одного цвета
 }
 
 // sortMark — две маленькие стрелки у столбца, по которому идёт сортировка.

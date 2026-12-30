@@ -208,7 +208,8 @@ func (m model) sheetRows(st theme.Styles, l layout) []string {
 		return fitRows(nil, l.editW, l.h)
 	}
 	s.Resize(l.editW, l.h)
-	rows := s.View(sheet.Look{St: st, Now: time.Now(), Focus: m.focus == focusEditor})
+	rows := s.View(sheet.Look{St: st, Now: time.Now(), Focus: m.focus == focusEditor,
+		Joint: func(j string, lit bool) string { return m.tableJoint(st, j, lit) }})
 	if s.Clash() {
 		rows = overlay(rows, winBox(st, "changed on disk", conflictItems, s.ClashSel()), 1, 0, l.editW)
 	}
@@ -237,7 +238,7 @@ func (s *sheetTab) sheetJoints(x int) (rules []int, at []sepAt) {
 		return nil, nil
 	}
 	for _, c := range s.Seps() {
-		at = append(at, sepAt{x: c + x})
+		at = append(at, sepAt{x: c.X + x, lit: c.Lit, strong: c.Strong})
 	}
 	return s.Rules(), at
 }

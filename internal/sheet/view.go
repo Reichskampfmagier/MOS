@@ -19,6 +19,9 @@ type Look struct {
 	St    theme.Styles
 	Now   time.Time
 	Focus bool // клавиши идут сюда
+	// Joint — стык j тусклой линии столбца с линией рамки (┬ ┼); lit — линию тянут.
+	// nil — знаком цвета рамки.
+	Joint func(j string, lit bool) string
 }
 
 func splitLines(s string) []string { return strings.Split(s, "\n") }
@@ -49,18 +52,26 @@ func (t *Tab) address() string {
 // Rules — номера строк, где линии во всю ширину: они входят в рамку.
 func (t *Tab) Rules() []int { return []int{1, headLines - 1} }
 
-// Seps — где линии между столбцами, от начала листа: стыки с рамкой.
-func (t *Tab) Seps() []int {
+// Sep — линия между столбцами: X — от начала листа, Strong — цвета рамки (у номеров строк
+// и закреплённых столбцов), Lit — её тянут.
+type Sep struct {
+	X           int
+	Strong, Lit bool
+}
+
+// Seps — линии между столбцами: стыки с рамкой.
+func (t *Tab) Seps() []Sep {
 	if !t.Ready() {
 		return nil
 	}
-	var out []int
+	var out []Sep
 	if x := t.gutter() - 1; x < t.w {
-		out = append(out, x)
+		out = append(out, Sep{X: x, Strong: true})
 	}
+	frozen := t.frozen()
 	for _, c := range t.cols() {
 		if x := t.gutter() + c.x + c.w; x < t.w {
-			out = append(out, x)
+			out = append(out, Sep{x, c.col == frozen.Col, t.press.width > 0 && t.press.col == c.col})
 		}
 	}
 	return out
@@ -77,11 +88,17 @@ func (t *Tab) View(l Look) []string {
 		return t.fit(nil) // ещё читается
 	}
 	rule := func(j string) string {
-		s := []rune(strings.Repeat("─", t.w))
-		for _, x := range t.Seps() {
-			s[x] = []rune(j)[0]
+		var list []theme.Patch
+		for _, s := range t.Seps() {
+			text := ""
+			if l.Joint != nil && !s.Strong {
+				text = l.Joint(j, s.Lit)
+			} else {
+				text = lipgloss.NewStyle().Foreground(st.Line).Render(j)
+			}
+			list = append(list, theme.Patch{X: s.X, W: 1, Text: text})
 		}
-		return lipgloss.NewStyle().Foreground(st.Line).Render(string(s))
+		return theme.Splice(st.FrameLine(t.w), list...)
 	}
 	out := []string{t.contentLine(l), rule("┬"), t.lettersLine(l), rule("┼")}
 	out = append(t.fit(out)[:min(len(out), t.h)], t.grid(l)...)
@@ -151,6 +168,7 @@ func (t *Tab) contentLine(l Look) string {
 	}
 	s := ""
 	switch {
+	case t.none:
 	case t.onPages:
 		s = head(theme.Safe(t.page)) + chip
 	case t.whole != Cells:
@@ -187,7 +205,7 @@ func (t *Tab) lettersLine(l Look) string {
 	r := span(t.mark, t.cur)
 	frozen := t.frozen()
 	for _, c := range t.cols() {
-		in := c.col >= r.A.Col && c.col <= r.B.Col && t.whole != Rows && !t.onPages
+		in := c.col >= r.A.Col && c.col <= r.B.Col && t.whole != Rows && !t.onPages && !t.none
 		style := st.Header
 		switch {
 		case in && t.whole == Columns && l.Focus:
@@ -296,7 +314,7 @@ func (t *Tab) grid(l Look) []string {
 	rows, cols, frozen := t.rows(), t.cols(), t.frozen()
 	sel, picked := t.marks()
 	corners, cursor := span(t.mark, t.cur), p.anchor(t.cur)
-	atCell := l.Focus && t.whole == Cells && !t.onPages && t.field == nil
+	atCell := l.Focus && t.whole == Cells && !t.onPages && !t.none && t.field == nil
 	inks := &inks{st, map[ink][2]string{}}
 	width := w // сколько знаков в строке
 	if n := len(cols); n > 0 {
@@ -322,7 +340,7 @@ func (t *Tab) grid(l Look) []string {
 			}
 		}
 		num := ink{kind: 'n', under: under}
-		if r >= corners.A.Row && r <= corners.B.Row && t.whole != Columns && !t.onPages && l.Focus {
+		if r >= corners.A.Row && r <= corners.B.Row && t.whole != Columns && !t.onPages && !t.none && l.Focus {
 			if num.on = 's'; t.whole == Rows {
 				num.on = 'c'
 			}
