@@ -1,0 +1,12 @@
+# Карман passbase: строка базы паролей, выбранная в окне (win+p), лежит здесь 15 минут, отсюда же — вставка
+# выбранного столбца (win+ctrl+v, потом ctrl+v). Запускает службу само окно, когда кладёт строку; карман пуст —
+# она выходит сама. Перезапускать упавшую незачем: карман был только в её памяти.
+[Unit]
+Description=MOS password pocket (passbase)
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/passbase --hold
+UMask=0077
+LimitCORE=0
+MemorySwapMax=0

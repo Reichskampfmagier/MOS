@@ -1,6 +1,6 @@
-// Меню launch (win+d) и clip (win+v): окна для программ, которые работают,
+// Меню launch (win+d), clip (win+v) и passbase (win+p): окна для программ, которые работают,
 // только пока меню открыто (internal/menuwin). Сочетания в sway — сигналы
-// (nop mos-launch toggle, nop mos-clip toggle). Открыто не больше одного.
+// (nop mos-launch toggle, nop mos-clip toggle…). Открыто не больше одного.
 import QtQuick
 import Quickshell
 import Quickshell.I3
@@ -17,6 +17,7 @@ Scope {
 	function hide() {
 		launch.hide()
 		clip.hide()
+		passbase.hide()
 	}
 
 	function toggle(menu) {
@@ -30,6 +31,7 @@ Scope {
 
 	MenuPanel { id: launch; name: "launch"; cols: 64 }
 	MenuPanel { id: clip; name: "clip"; cols: 80 }
+	MenuPanel { id: passbase; name: "passbase"; cols: 64 }
 
 	I3IpcListener {
 		subscriptions: ["binding"]
@@ -40,6 +42,8 @@ Scope {
 				menus.toggle(launch)
 			else if (command === "nop mos-clip toggle")
 				menus.toggle(clip)
+			else if (command === "nop mos-passbase toggle")
+				menus.toggle(passbase)
 		}
 	}
 }

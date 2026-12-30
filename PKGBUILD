@@ -3,7 +3,7 @@
 pkgname=mos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, bluetooth, screenspy, superfetch, disktool, defapp, ex, arkancrypt, lagezentrum, herald'
+pkgdesc='MOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, monitortool, intrusive, map, launch, clip, volume, bluetooth, screenspy, superfetch, disktool, defapp, ex, arkancrypt, lagezentrum, passbase, herald'
 arch=('x86_64')
 license=('GPL-3.0-only' 'CC-BY-4.0') # MOS — GPL-3.0; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -55,7 +55,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper disktool disktool-helper defapp aliastool minicommander arkancrypt gatekeeper lagezentrum; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool monitortool intrusive map launch clip volume screenspy superfetch superfetch-helper disktool disktool-helper defapp aliastool minicommander arkancrypt gatekeeper lagezentrum passbase; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -161,6 +161,8 @@ package() {
 	install -Dm755 "$srcdir/bin/launch" "$pkgdir/usr/bin/launch"
 	# История буфера обмена (win+v): окно рисует графический слой, служба mos-clipboard (запись, cliphist) и правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/clip" "$pkgdir/usr/bin/clip"
+	# Пароли из lagezentrum (win+p, win+ctrl+v): окно и круг рисует графический слой, служба mos-passbase и правило sway — ниже, со всеми.
+	install -Dm755 "$srcdir/bin/passbase" "$pkgdir/usr/bin/passbase"
 	# Полноэкранные утилиты MOS (map, clock, powermenu, wifi, volume, superfetch, lagezentrum) — обычные .desktop-файлы: их видят лаунчер и другие меню.
 	install -Dm644 -t "$pkgdir/usr/share/applications" dist/applications/*.desktop
 

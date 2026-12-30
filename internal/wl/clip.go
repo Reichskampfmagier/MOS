@@ -35,7 +35,8 @@ type Clip struct {
 type Source struct {
 	Types []string
 	Data  func(Request) []byte
-	Lost  func() // буфер занял кто-то другой; не зовётся, когда заменяем сами
+	Sent  func(Request, error) // чтение кончилось; ошибка — на том конце уже никого; может быть nil
+	Lost  func()               // буфер занял кто-то другой; не зовётся, когда заменяем сами
 }
 
 // Request — одно чтение буфера.
@@ -285,9 +286,13 @@ func serve(s Source, t string, f int) {
 	unix.SetNonblock(f, true)
 	w := os.NewFile(uintptr(f), "clipboard")
 	defer w.Close()
-	data := s.Data(Request{Type: t, Readers: readers(f)})
+	r := Request{Type: t, Readers: readers(f)}
+	data := s.Data(r)
 	w.SetWriteDeadline(time.Now().Add(sendWait))
-	w.Write(data)
+	_, err := w.Write(data)
+	if s.Sent != nil {
+		s.Sent(r, err)
+	}
 }
 
 // readers — у каких процессов другой конец трубы f открыт на чтение.

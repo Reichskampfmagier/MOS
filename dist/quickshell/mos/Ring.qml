@@ -13,9 +13,11 @@ Item {
 	property int sel: -1
 	property real outer: 0
 	property real inner: 0
+	property real labelW: width // шире подпись не бывает
+	property bool glyphs: true // глифы состояния у мест
 
 	readonly property real lineW: Math.max(1.5, width / 200)
-	readonly property real labelPx: width * 0.11
+	property real labelPx: width * 0.11
 
 	// Фон места i: выбранное — цветом состояния, остальные — чёрные.
 	function fill(i) {
@@ -96,9 +98,11 @@ Item {
 			x: ring.width / 2 + mid * Math.cos(a) - width / 2
 			y: ring.height / 2 + mid * Math.sin(a) - height / 2
 			spacing: ring.labelPx * 0.35
+			visible: ring.layouts[index] !== undefined
 
 			// Глиф состояния: ● — включённая (залит), ○ — остальные.
 			Rectangle {
+				visible: ring.glyphs
 				anchors.verticalCenter: parent.verticalCenter
 				width: ring.labelPx * 0.6
 				height: width
@@ -112,6 +116,8 @@ Item {
 				color: parent.fg
 				font.family: "monospace"
 				font.pixelSize: ring.labelPx
+				elide: Text.ElideRight
+				width: Math.min(implicitWidth, ring.labelW)
 			}
 		}
 	}

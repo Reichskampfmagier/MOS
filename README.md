@@ -70,6 +70,7 @@ MOS also has applications that stand entirely on their own, such as a map and a 
 | **mnt** | System control | Disks and flash drives: mounting and ejecting | Ready | Command `mnt` |
 | **disktool** | System control | Disk space: what takes it up, cleaning and low-space warnings | Ready | Command `disktool` |
 | **clip** | System control | Clipboard history | Ready | `Win+V` |
+| **passbase** | System control | Passwords from lagezentrum: pick a row, paste its columns one by one | Ready | `Win+P`, `Win+Ctrl+V` |
 | **herald** | System control | Notifications: history, permissions for programs and a quiet mode | Ready | `Win+N` |
 | **gatekeeper** | System control | Password window for programs that need administrator rights | Ready | Appears by itself |
 | **layouttool** | System control | Keyboard layouts | Ready | Command `layouttool` |

@@ -4,7 +4,7 @@
 // ужелтение экрана, принудительное меню выключения) и охрана neugier-guard
 // (рамка и невидимые окна, которые забирают ввод);
 // закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a);
-// уведомления herald (win+n), среди них — низкий заряд ноутбука и устройств Bluetooth; окна меню launch (win+d) и clip (win+v);
+// уведомления herald (win+n), среди них — низкий заряд ноутбука и устройств Bluetooth; окна меню launch (win+d), clip (win+v) и passbase (win+p), круг со столбцами строки в кармане (win+ctrl+v);
 // окно пароля gatekeeper.
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
@@ -35,7 +35,19 @@ ShellRoot {
 		id: menus
 		focusedScreen: herald.focusedScreen
 		guarded: herald.guarded || gatekeeper.open // набирают пароль — меню не открываются
-		onOpened: herald.model.hide()
+		onOpened: {
+			herald.model.hide()
+			pocketMenu.finish(false)
+		}
+	}
+	PocketMenu {
+		id: pocketMenu
+		focusedScreen: herald.focusedScreen
+		guarded: menus.guarded
+		onOpened: {
+			herald.model.hide()
+			menus.hide()
+		}
 	}
 	Connections { // окно с вводом на экране одно
 		target: herald.model
