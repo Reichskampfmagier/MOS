@@ -343,7 +343,7 @@ func (o tableOp) write(base, path string, v *nvim.Nvim) ([]textEdit, error) {
 		if err != nil {
 			return nil, err
 		}
-		db, err := database.Parse(old)
+		db, err := database.ParseFile(path, old)
 		if err == nil {
 			err = o.change(&db)
 		}

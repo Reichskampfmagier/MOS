@@ -384,6 +384,12 @@ func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd)
 		return m, copyText(string(f.text))
 	case "ctrl+v":
 		return m, pasteCell(t.pasteHere(""))
+	case "ctrl+g": // новый пароль вместо набранного
+		if t.newPass(f) {
+			f.text = []rune(newPassword(m.set.passLen(), !m.set.PlainPass))
+			f.pos, f.picked, m.err = len(f.text), time.Now(), ""
+		}
+		return m, nil
 	case "enter":
 		if f.pick {
 			return m.pickItem(t)
@@ -397,6 +403,11 @@ func (m model) cellKey(t *table, msg tea.KeyPressMsg, k string) (model, tea.Cmd)
 		m.err = ""
 	}
 	return m, nil
+}
+
+// newPass — в поле f бывает пароль: Ctrl+G его придумает.
+func (t *table) newPass(f *cellField) bool {
+	return t.db.Pass && f.kind == database.Text && f.name != database.FileName
 }
 
 // edit — клавиша в самом поле: каретка, набор, строка списка; v — что сейчас стоит.
@@ -577,6 +588,10 @@ func (t *table) copied() string {
 	r := t.rows[t.row]
 	if t.onName() {
 		return r.Name
+	}
+	if v := r.Values[t.fieldName(t.col)]; t.kinds[t.col] == database.Totp && !v.Empty() { // код, а не ключ
+		code, _ := database.Totp.Secret(v, passNow())
+		return code
 	}
 	return cellText(t.kinds[t.col], r.Values[t.fieldName(t.col)])
 }

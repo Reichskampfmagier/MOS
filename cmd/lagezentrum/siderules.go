@@ -322,7 +322,9 @@ func (m model) askRule(t *table, at, folder string, r database.Rule, save func(m
 		loose, kinds = db.Loose(t.notes)
 		fields = append(fields, loose...)
 	}
-	fields = append(fields, database.FileFolder, database.FileCreated, database.FileChanged)
+	if !t.db.Pass {
+		fields = append(fields, database.FileFolder, database.FileCreated, database.FileChanged)
+	}
 	in := &sideInput{at: at, typing: true}
 	for i, f := range fields {
 		in.list = append(in.list, sideItem{name: f, label: fieldTitle(f), state: true, on: f == r.Field}) // у нового условия выбранного ещё нет: все ○

@@ -34,7 +34,7 @@ func followDatabases(base string, moves [][2]string) error {
 	var files []string
 	walkFolders(base, func(dir string, list []fs.DirEntry) {
 		for _, d := range list {
-			if !d.IsDir() && !strings.HasPrefix(d.Name(), ".") && isTable(d.Name()) {
+			if !d.IsDir() && !strings.HasPrefix(d.Name(), ".") && isDatabase(d.Name()) {
 				files = append(files, filepath.Join(dir, d.Name()))
 			}
 		}

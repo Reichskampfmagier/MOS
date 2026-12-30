@@ -36,6 +36,7 @@ type Database struct {
 	NewType  string   // их вид (FileTypes); "" — спрашивать
 	Views    []View   // хотя бы один (view.go)
 	Records  []Record
+	Pass     bool // база паролей (pass.go); видно по имени файла, в нём самом не записано
 }
 
 // New — пустая база.
@@ -63,6 +64,10 @@ func Parse(text string) (Database, error) {
 	if strings.TrimSpace(text) == "" {
 		return New(), nil
 	}
+	return parseFile(text, false)
+}
+
+func parseFile(text string, pass bool) (Database, error) {
 	var db Database
 	var v struct {
 		Version int `json:"version"`
@@ -90,7 +95,7 @@ func Parse(text string) (Database, error) {
 	if _, err := d.Token(); err != io.EOF {
 		return db, errors.New("not a database: text after the end")
 	}
-	db = Database{f.Columns, f.Sources, f.NewFiles, f.NewType, f.Views, f.Records}
+	db = Database{f.Columns, f.Sources, f.NewFiles, f.NewType, f.Views, f.Records, pass}
 	if len(db.Views) == 0 {
 		db.Views = New().Views
 	}
@@ -108,7 +113,7 @@ func (db Database) check() error {
 		if seen[c.Name] {
 			return fmt.Errorf("column %q twice", c.Name)
 		}
-		if !c.Kind.known() {
+		if !slices.Contains(db.Kinds(), c.Kind) {
 			return fmt.Errorf("column %q: unknown kind %q", c.Name, c.Kind)
 		}
 		if err := checkUnit(c.Unit); err != nil {
@@ -125,6 +130,11 @@ func (db Database) check() error {
 	}
 	if err := db.checkSources(); err != nil {
 		return err
+	}
+	if db.Pass {
+		if err := db.checkPass(); err != nil {
+			return err
+		}
 	}
 	return db.checkViews()
 }
@@ -265,7 +275,7 @@ func (db *Database) AddColumn(c Column, view int) error {
 	if db.column(c.Name) >= 0 {
 		return fmt.Errorf("column %q exists", c.Name)
 	}
-	if !c.Kind.known() {
+	if !slices.Contains(db.Kinds(), c.Kind) {
 		return fmt.Errorf("unknown kind %q", c.Kind)
 	}
 	db.Columns = append(slices.Clone(db.Columns), c)
@@ -495,7 +505,7 @@ func (db *Database) SetKind(column string, k Kind) error {
 	switch {
 	case i < 0:
 		return fmt.Errorf("no column %q", column)
-	case !k.known():
+	case !slices.Contains(db.Kinds(), k):
 		return fmt.Errorf("unknown kind %q", k)
 	}
 	db.Columns = slices.Clone(db.Columns)

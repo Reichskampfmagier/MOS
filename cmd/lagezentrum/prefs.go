@@ -88,6 +88,12 @@ var prefSections = []prefSection{
 			[]string{fmt.Sprint(JournalMax), "50", "500"}, []int{0, 50, 500})},
 		{name: "empty trash", act: actTrash},
 	}},
+	{"new passwords", []pref{
+		{name: "length", opts: options(func(s *settings) *int { return &s.PassLen },
+			[]string{fmt.Sprint(PassLen), "16", "20", "24", "64"}, []int{0, 16, 20, 24, 64})},
+		{name: "symbols", opts: options(func(s *settings) *bool { return &s.PlainPass },
+			[]string{"on", "off"}, []bool{false, true})},
+	}},
 	{"data", []pref{
 		{name: "reset panel widths", act: actWidths},
 		{name: "reset settings", act: actReset},

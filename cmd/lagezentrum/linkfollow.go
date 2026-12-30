@@ -188,7 +188,7 @@ func linksOf(p, text string) []string {
 		}
 	}
 	look := func(s string) string { add(partLinks(s, 0)); return s }
-	if isTable(p) {
+	if isDatabase(p) {
 		if db, err := database.Parse(text); err == nil {
 			db.Relink(look)
 		}
@@ -400,7 +400,7 @@ func followLinks(base string, v *nvim.Nvim, moves [][2]string) error {
 // relink — в файле p с текстом text имена в ссылках — новые (to: прежнее → новое).
 func relink(p, text string, to map[string]string) (string, error) {
 	value := func(s string) string { return renamed(s, partLinks(s, 0), to) }
-	if isTable(p) {
+	if isDatabase(p) {
 		db, err := database.Parse(text)
 		if err != nil || !db.Relink(value) {
 			return text, err

@@ -57,6 +57,10 @@ type settings struct {
 	Startup    string `json:"startup,omitempty"`       // стартовое окружение: StartupEmpty; "" — прежнее
 	UndoDepth  int    `json:"undoDepth,omitempty"`     // сколько действий можно отменить
 
+	// Новый пароль в базе паролей (Ctrl+G, passbase.go): длина; без символов.
+	PassLen   int  `json:"passwordLength,omitempty"`
+	PlainPass bool `json:"plainPasswords,omitempty"`
+
 	// Где база (экран первого входа, setup.go): StoreArkan — в архиве
 	// arkancrypt, StoreFolder — в папке Folder (полный путь); "" — базу
 	// ещё не создавали.
@@ -85,6 +89,9 @@ func (s settings) textMax() int {
 
 // undoMax — сколько действий можно отменить.
 func (s settings) undoMax() int { return cmp.Or(max(s.UndoDepth, 0), JournalMax) }
+
+// passLen — длина нового пароля.
+func (s settings) passLen() int { return cmp.Or(min(max(s.PassLen, 0), CellMax), PassLen) }
 
 func confPath() (string, error) {
 	home, err := os.UserHomeDir()

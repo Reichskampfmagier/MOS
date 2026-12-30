@@ -239,7 +239,7 @@ func readGraph(base string, files *baseFiles) tea.Cmd {
 		})
 		notes := map[int32][]int32{}
 		for i, p := range paths {
-			if !isTable(p) {
+			if !isDatabase(p) {
 				continue
 			}
 			for _, n := range tableNotes(base, p, paths) {

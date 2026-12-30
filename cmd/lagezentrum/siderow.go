@@ -296,6 +296,9 @@ func (m model) cardLines(t *table, r database.Row, w int) []cardLine {
 	out = append(out, facts, cardLine{})
 	prop := func(name string) {
 		s, odd := t.show(r, name)
+		if t.db.Pass && s != "" && !m.passOpen(t) {
+			s, odd = PassMask, true
+		}
 		out = append(out, cardLine{kind: cardProp, key: "p:" + name, name: name, text: t.heading(name), value: s, dim: odd})
 	}
 	for _, f := range t.db.Fields(t.view) {
@@ -303,8 +306,10 @@ func (m model) cardLines(t *table, r database.Row, w int) []cardLine {
 			prop(f.Name)
 		}
 	}
-	for _, f := range []string{database.FileFolder, database.FileCreated, database.FileChanged} {
-		prop(f)
+	if !t.db.Pass {
+		for _, f := range []string{database.FileFolder, database.FileCreated, database.FileChanged} {
+			prop(f)
+		}
 	}
 	if c.read == nil || c.read.path != r.File {
 		return out // запись или ещё не прочитано

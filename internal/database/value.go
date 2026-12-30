@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"mos/internal/totp"
 )
 
 // Kind — вид столбца: как значение проверяется, показывается и сравнивается.
@@ -27,8 +29,6 @@ const (
 
 // Kinds — все виды, в порядке меню.
 var Kinds = []Kind{Text, Number, Date, Check, Choice, Multi}
-
-func (k Kind) known() bool { return slices.Contains(Kinds, k) }
 
 // Value — значение ячейки ровно так, как оно записано: одна строка, у Multi —
 // сколько угодно. Вид знает столбец, а не значение: сменили вид столбца —
@@ -108,6 +108,12 @@ func (k Kind) Read(input ...string) (Value, error) {
 		if s != "true" && s != "false" {
 			return nil, errCheck
 		}
+	case Totp:
+		key, err := totp.Key(s)
+		if err != nil {
+			return nil, err
+		}
+		return Value{key}, nil
 	}
 	return in, nil
 }
@@ -130,6 +136,9 @@ func (k Kind) Fits(v Value) bool {
 		return ok
 	case Check:
 		return v[0] == "true" || v[0] == "false"
+	case Totp:
+		_, err := totp.Key(v[0])
+		return err == nil
 	}
 	return true
 }

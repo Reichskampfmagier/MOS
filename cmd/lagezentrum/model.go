@@ -345,6 +345,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 
 	case mountsMsg:
 		return m.mountsChanged(msg) // base.go
+	case passTickMsg: // passbase.go: следующий тик, если он ещё нужен, — в syncTable
+		msg.t.ticking = false
+		return m, nil
 	case baseCheckMsg:
 		return m.baseCheck()
 	case blinkMsg:

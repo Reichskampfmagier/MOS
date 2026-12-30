@@ -1,6 +1,6 @@
 // Package wl — маленький клиент Wayland для того, чего не умеет quickshell
 // (графический слой MOS): метод ввода, который пишет подсказку прямо
-// в поле (InputMethod). Только то, что нужно, без сторонних библиотек:
+// в поле (InputMethod), простой, гамма, буфер обмена. Только то, что нужно, без сторонних библиотек:
 // протокол Wayland — это сообщения по сокету.
 package wl
 
@@ -61,6 +61,17 @@ func (c *conn) newID(h func(op uint16, m *msg)) uint32 {
 		c.handlers[id] = h
 	}
 	return id
+}
+
+// handle — обработчик объекта id, который завёл композитор; nil — убрать.
+func (c *conn) handle(id uint32, h func(op uint16, m *msg)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h == nil {
+		delete(c.handlers, id)
+		return
+	}
+	c.handlers[id] = h
 }
 
 // send — запрос op к объекту id. Аргументы: uint32, int32, string, fd.

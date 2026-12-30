@@ -58,7 +58,7 @@ func readTable(base, path string, cache *noteCache, watch *treeWatch) tea.Cmd {
 		data, err := os.ReadFile(filepath.Join(base, path))
 		if err == nil {
 			msg.text = string(data)
-			msg.db, err = database.Parse(msg.text)
+			msg.db, err = database.ParseFile(path, msg.text)
 		}
 		if err != nil {
 			msg.err = err
@@ -251,7 +251,7 @@ func (m model) syncTable() (model, tea.Cmd) {
 	pull := m.tables[p].pull
 	m.tables[p].side.fit(m.tables[p].sideRows(m.write()), l.h, pull != nil && pull.side)
 	m, card := m.syncCard(m.tables[p], l) // siderow.go
-	return m, tea.Batch(cmd, card)
+	return m, tea.Batch(cmd, card, m.passTick(m.tables[p]))
 }
 
 // dateText — дата, как её читают: 24-12-1990, 24-12 (год неизвестен), со

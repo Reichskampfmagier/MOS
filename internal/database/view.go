@@ -132,8 +132,10 @@ func (db Database) Fields(i int) []Field {
 	for _, c := range db.Columns {
 		add(c.Name)
 	}
-	for _, name := range fileFields {
-		add(name)
+	if !db.Pass {
+		for _, name := range fileFields {
+			add(name)
+		}
 	}
 	return out
 }

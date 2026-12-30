@@ -69,6 +69,8 @@ func Ops(field string, k Kind) []Op {
 		return []Op{Is, More, AtLeast, Less, AtMost, Empty, Filled}
 	case Check:
 		return []Op{Is}
+	case Totp:
+		return []Op{Empty, Filled}
 	case Choice:
 		return []Op{Is, Not, Empty, Filled}
 	case Multi:

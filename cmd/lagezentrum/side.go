@@ -289,7 +289,7 @@ func (t *table) sideRows(write bool) []sideRow {
 			add(sideRow{kind: rowTotal, key: "t:" + f, col: f, depth: 1, pad: 5, text: fieldTitle(f), value: orNone(t.totals[i].name)})
 		}
 	}
-	if section(sideSource, t.sourcesTotal()) {
+	if !t.db.Pass && section(sideSource, t.sourcesTotal()) {
 		t.sourceRows(add, write)
 	}
 	return rows
@@ -1055,8 +1055,8 @@ func (m model) sideWidth(t *table, r sideRow) (model, tea.Cmd) {
 }
 
 // kindItems — виды столбца списком; now — нынешний.
-func kindItems(now database.Kind) (list []sideItem, sel int) {
-	for i, k := range database.Kinds {
+func (t *table) kindItems(now database.Kind) (list []sideItem, sel int) {
+	for i, k := range t.db.Kinds() {
 		if k == now {
 			sel = i
 		}
@@ -1068,7 +1068,7 @@ func kindItems(now database.Kind) (list []sideItem, sel int) {
 // sideKinds — выбрать вид столбца.
 func (m model) sideKinds(t *table, r sideRow) (model, tea.Cmd) {
 	now := t.db.KindOf(r.col)
-	list, sel := kindItems(now)
+	list, sel := t.kindItems(now)
 	return m, m.openInput(t, &sideInput{at: r.key, list: list, sel: sel, done: func(m model, _, pick string) (model, tea.Cmd, bool) {
 		if pick == string(now) {
 			return m, nil, true
@@ -1192,8 +1192,8 @@ func (m model) addColumn(t *table, in *sideInput) {
 		if k, ok := kinds[name]; ok {
 			kind = k
 		}
-		list, sel := kindItems("")
-		sel = max(slices.Index(database.Kinds, kind), sel)
+		list, sel := t.kindItems("")
+		sel = max(slices.Index(t.db.Kinds(), kind), sel)
 		t.side.input = &sideInput{at: in.at, back: in.back, ask: safeName(name), list: list, sel: sel, done: func(m model, _, pick string) (model, tea.Cmd, bool) {
 			t.side.cur = "c:" + name
 			m, cmd := m.viewDo(t, add(database.Kind(pick)))

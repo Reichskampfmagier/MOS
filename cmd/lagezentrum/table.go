@@ -67,6 +67,7 @@ type table struct {
 	log     tableLog // история правок (tableedit.go)
 	pending int      // сколько правок ещё пишется
 	edits   int      // сколько их было всего
+	ticking bool     // идёт тик кода (passbase.go)
 	dirty   bool     // правка не записалась: на экране не то, что на диске
 }
 
@@ -80,8 +81,12 @@ const (
 // isTable — файл p показывается таблицей.
 func isTable(p string) bool {
 	t, ok := typeOf(p)
-	return ok && t.kind == kindData
+	return ok && (t.kind == kindData || t.kind == kindPass)
 }
+
+// isDatabase — файл p — база данных: в отличие от базы паролей, она говорит о других
+// файлах и показывает ссылки.
+func isDatabase(p string) bool { return isTable(p) && !isPass(p) }
 
 // table — база данных в текущей вкладке; "" — там не она.
 func (m model) table() string {
@@ -141,7 +146,13 @@ func (t *table) build() {
 	for _, r := range t.rows {
 		for i := range t.fields {
 			s, _ := t.cell(r, i)
-			t.widths[i] = max(t.widths[i], ansi.StringWidth(s)+nameIconW*btoi(i == t.nameAt()))
+			w := ansi.StringWidth(s) + nameIconW*btoi(i == t.nameAt())
+			if t.kinds[i] == database.Totp && s != "" {
+				w = passCodeW
+			} else if t.db.Pass && s != "" {
+				w = max(w, len(PassMask))
+			}
+			t.widths[i] = max(t.widths[i], w)
 		}
 	}
 	t.countTotals()
@@ -574,7 +585,7 @@ func (m model) openHere(t *table) (model, tea.Cmd) {
 // tableOpen — открыть заметку строки под курсором — в новой вкладке, чтобы
 // таблица осталась; уже открыта — перейти к ней. У записи — сначала создать её.
 func (m model) tableOpen(t *table) (model, tea.Cmd) {
-	if t.row < len(t.rows) && t.rows[t.row].File == "" && m.write() {
+	if t.row < len(t.rows) && t.rows[t.row].File == "" && m.write() && !t.db.Pass {
 		return m.makeNote(t, t.rows[t.row].Key(), "", "") // tonote.go
 	}
 	if t.row >= len(t.rows) || t.rows[t.row].File == "" || t.rows[t.row].File == t.making || m.ed == nil || m.nvimDown {
@@ -736,7 +747,9 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 	case t != nil && t.pull != nil:
 		return []theme.KeyHint{{Key: "esc", Do: "cancel"}}, true
 	case t != nil && t.field != nil:
-		h = t.field.hints()
+		if h = t.field.hints(); t.newPass(t.field) {
+			h = append(h, theme.KeyHint{Key: "ctrl+g", Do: "new password"})
+		}
 		if t.run != nil && t.run.on { // дальше — по выделенным
 			for i := range h {
 				if h[i].Do == "save" || h[i].Do == "pick" {
@@ -765,7 +778,11 @@ func (m model) tableHints() (h []theme.KeyHint, own bool) {
 	case !m.write() || t == nil || t.err != "":
 		return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+alt+↑↓", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
 	}
-	return []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "edit"}, {Key: "shift+←→", Do: "select"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+a", Do: "new"},
+	h = []theme.KeyHint{{Key: "↑↓←→", Do: "move"}, {Key: "enter", Do: "edit"}, {Key: "shift+←→", Do: "select"}, {Key: "ctrl+enter", Do: "open"}, {Key: "ctrl+a", Do: "new"},
 		{Key: "ctrl+n", Do: "rename"}, {Key: "x", Do: "delete"}, {Key: "ctrl+c/v", Do: "copy/paste"},
-		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+alt+↑↓", Do: "view"}, {Key: "esc", Do: "unselect"}}, false
+		{Key: "ctrl+z", Do: "undo"}, {Key: "ctrl+shift+z", Do: "redo"}, {Key: "ctrl+alt+↑↓", Do: "view"}, {Key: "esc", Do: "unselect"}}
+	if t.db.Pass { // файлов за строками нет
+		h = slices.DeleteFunc(h, func(x theme.KeyHint) bool { return x.Do == "open" })
+	}
+	return h, false
 }

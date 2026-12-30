@@ -55,6 +55,8 @@ func (t *table) show(r database.Row, name string) (text string, odd bool) {
 		}
 	case v.Empty():
 		return "", false
+	case kind == database.Totp:
+		return passCode(v)
 	case kind == database.Date && kind.Fits(v):
 		s, _ := dateText(v[0])
 		return s, false
@@ -318,7 +320,9 @@ func (m model) tableLine(st theme.Styles, t *table, spans []tableSpan, w, i int,
 		}
 		text, odd := "", false
 		if !last {
-			text, odd = t.cell(r, s.col)
+			if text, odd = t.cell(r, s.col); t.db.Pass && !cursor && !named && text != "" {
+				text, odd = PassMask, true
+			}
 		} else if j == 0 && !t.adding() {
 			text, odd = "+ add", true
 		}
