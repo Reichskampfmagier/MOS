@@ -33,6 +33,9 @@ const PassMask = "********"
 // passCodeW — ширина кода с остатком секунд: «492039  17s».
 const passCodeW = 11
 
+// passTextW — ширина столбца со значениями, какими бы они ни были.
+const passTextW = 20
+
 // passNow — время, по которому показан код; в тестах своё.
 var passNow = time.Now
 

@@ -83,7 +83,7 @@ func TestClip(t *testing.T) {
 		if err := p.Own(src(s)); err != nil {
 			t.Fatal(err)
 		}
-		if got := paste(t); got != s || !p.Mine() {
+		if got := paste(t); got != s {
 			t.Fatalf("вставлено %q, нужно %q", got, s)
 		}
 		r := <-sent
@@ -102,14 +102,14 @@ func TestClip(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Error("не узнал, что буфер заняли")
 	}
-	if got := paste(t); got != "новое" || p.Mine() {
+	if got := paste(t); got != "новое" {
 		t.Errorf("вставлено %q", got)
 	}
 	if err := p.Own(src("три")); err != nil {
 		t.Fatal(err)
 	}
 	p.Own(Source{})
-	if got := strings.TrimSpace(paste(t)); got != "" || p.Mine() {
+	if got := strings.TrimSpace(paste(t)); got != "" {
 		t.Errorf("буфер не пуст: %q", got)
 	}
 }

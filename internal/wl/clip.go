@@ -165,13 +165,6 @@ func (p *Clip) Done() <-chan struct{} { return p.done }
 // Close отдаёт буфер и закрывает соединение.
 func (p *Clip) Close() error { return p.c.c.Close() }
 
-// Mine — буфер сейчас наш.
-func (p *Clip) Mine() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.source != 0
-}
-
 // Types — какие типы сейчас в буфере.
 func (p *Clip) Types() []string {
 	p.mu.Lock()

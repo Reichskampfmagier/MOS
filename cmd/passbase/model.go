@@ -30,7 +30,10 @@ type (
 		held    held
 		heldErr error
 	}
-	putMsg     struct{ err error } // строка в кармане (или нет)
+	putMsg struct { // строка в кармане (или нет)
+		gen int
+		err error
+	}
 	clearedMsg struct{ err error } // карман пуст (или нет)
 	pulseMsg   time.Time
 )
@@ -166,6 +169,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			return m.failed(msg.err.Error())
 		}
+		if msg.gen != m.gen { // окно успели спрятать и открыть снова: оно уже другое
+			return m, m.reload()
+		}
 		m.busy = false
 		m.reset()
 		return m, menuwin.Hide()
@@ -296,6 +302,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.busy, m.err = true, ""
+		gen := m.gen
 		return m, func() tea.Msg {
 			e, err := readRow(r.ID)
 			if err == nil && len(e.Values) == 0 {
@@ -304,10 +311,16 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if err == nil {
 				err = putRow(e)
 			}
-			return putMsg{err}
+			return putMsg{gen, err}
 		}
 	case "alt+x":
-		m.ask = m.held.ID != ""
+		if m.ask = m.held.ID != ""; m.ask { // вопрос — у самой строки: она первая, если её не спрятал поиск
+			if len(m.rows) == 0 || m.rows[0].ID != m.held.ID {
+				m.typed(nil)
+			}
+			m.sel = 0
+			m.scroll()
+		}
 		return m, nil
 	case "alt+h":
 		m.help = !m.help || m.releases // без сообщений об отпускании — переключатель

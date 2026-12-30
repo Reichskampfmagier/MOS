@@ -29,6 +29,9 @@ Scope {
 	property string name: ""
 	property bool open: false
 	property bool placed: false // круг поставлен (под указателем или в середине)
+	property bool moved: false  // мышь сдвинули: выбор — за ней
+	property real sx: 0         // откуда
+	property real sy: 0
 	property real cx: 0
 	property real cy: 0
 
@@ -71,6 +74,7 @@ Scope {
 		model.sel = -1
 		model.columns = d.columns
 		placed = false
+		moved = false
 		win.screen = focusedScreen()
 		opened()
 		open = true
@@ -79,6 +83,8 @@ Scope {
 	// place ставит круг серединой в (x, y), но целиком на экране.
 	function place(x, y) {
 		const r = size / 2
+		sx = x
+		sy = y
 		cx = Math.min(Math.max(x, r), Math.max(win.width - r, r))
 		cy = Math.min(Math.max(y, r), Math.max(win.height - r, r))
 		placed = true
@@ -159,7 +165,7 @@ Scope {
 			onPositionChanged: mouse => {
 				if (!menu.placed)
 					menu.place(mouse.x, mouse.y) // первое, что сообщили, — где указатель
-				else
+				else if (menu.moved = menu.moved || Math.hypot(mouse.x - menu.sx, mouse.y - menu.sy) > menu.labelPx) // у края экрана указатель сразу вне середины: дрожь — не выбор
 					model.point(mouse.x - menu.cx, mouse.y - menu.cy, menu.inner)
 			}
 			onPressed: mouse => {

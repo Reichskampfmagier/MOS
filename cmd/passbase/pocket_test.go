@@ -149,18 +149,18 @@ func TestPasteTimes(t *testing.T) {
 	p, b := filled(t)
 	pick(t, p, 0)
 	b.at = PasteFor - time.Second
-	p.tick()
+	p.held()
 	if b.src == nil || p.paste == nil {
 		t.Fatal("убрано раньше минуты")
 	}
 	b.at = PasteFor
-	p.tick()
+	p.held()
 	want(t, b.from(1, nil), "старое")
 
 	pick(t, p, 0)
 	b.copied("новое")
 	want(t, b.from(1, nil), "новое")
-	p.tick()
+	p.held()
 	want(t, b.from(1, nil), "новое")
 	pick(t, p, 0)
 	want(t, b.from(1, nil), "ivan")

@@ -191,3 +191,21 @@ func TestPassbaseNoLinks(t *testing.T) {
 		t.Error(got, err)
 	}
 }
+
+// Ширина столбца не выдаёт длину паролей, а условие фильтра — сами пароли.
+func TestPassbaseLeaks(t *testing.T) {
+	m := safe(t, 200, 20)
+	width := func() int { tb := m.shownTable(); return tb.widths[tb.column("password")] }
+	was := width()
+	m = tkeys(t, on(t, m, "mail", "password"), "enter ctrl+g enter")
+	if w := width(); w != was {
+		t.Errorf("столбец был %d, стал %d", was, w)
+	}
+	m = tkeys(t, m, "esc")
+	tb := m.shownTable()
+	save := func(m model, _ database.Rule) (model, tea.Cmd) { return m, nil }
+	m.askValue(tb, &sideInput{}, tb.db, database.Rule{Field: "password", Op: database.Is}, database.Text, save)
+	if in := tb.side.input; in == nil || len(in.list) != 0 {
+		t.Errorf("в фильтре — значения: %+v", in)
+	}
+}

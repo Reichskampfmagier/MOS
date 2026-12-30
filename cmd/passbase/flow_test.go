@@ -181,6 +181,9 @@ func TestWindow(t *testing.T) {
 	if !strings.Contains(screen(m), "clear?") {
 		t.Errorf("нет вопроса:\n%s", screen(m))
 	}
+	if h, _ := keys(m, "банк alt+x"); !strings.Contains(screen(h), "clear?") {
+		t.Errorf("вопрос спрятан поиском:\n%s", screen(h))
+	}
 	if m, _ = keys(m, "alt+x esc"); m.ask || p.held().ID == "" {
 		t.Error("очищено без Enter")
 	}
@@ -241,4 +244,17 @@ func TestMain(m *testing.M) {
 	os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
 	notify.Run = func(string, ...string) error { return nil }
 	os.Exit(m.Run())
+}
+
+// Окно спрятали, пока строка шла в карман, и открыли снова: ответ его не прячет.
+func TestPutLate(t *testing.T) {
+	home(t, "mail")
+	m := opened(t)
+	mm, put := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	late := put()
+	m, _ = update(mm.(model), tea.BlurMsg{})
+	m, _ = update(m, tea.FocusMsg{})
+	if m, hidden := update(m, late); hidden || !strings.Contains(screen(m), "● mail") {
+		t.Errorf("спрятано: %v\n%s", hidden, screen(m))
+	}
 }

@@ -417,7 +417,7 @@ func (m *model) askValue(t *table, in *sideInput, db database.Database, r databa
 		}
 	default:
 		next.field.was = r.Value
-		if r.Field != database.FileName {
+		if r.Field != database.FileName && !db.Pass { // список значений показал бы все пароли
 			for _, v := range db.Choices(r.Field, t.notes) {
 				next.list = append(next.list, sideItem{name: v, label: safeName(v), state: k == database.Choice || k == database.Multi, on: v == r.Value})
 			}

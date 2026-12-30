@@ -139,14 +139,8 @@ func (p *pocket) clear() {
 	p.woke()
 }
 
-// tick — сроки: кармана и вставки. Карман опустел, а столбец уже выбран —
+// expire — сроки: кармана и вставки. Карман опустел, а столбец уже выбран —
 // он дождётся своей минуты.
-func (p *pocket) tick() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.expire()
-}
-
 func (p *pocket) expire() {
 	t := p.clock()
 	if p.row != nil && t >= p.until {

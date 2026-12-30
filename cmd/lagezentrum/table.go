@@ -147,10 +147,11 @@ func (t *table) build() {
 		for i := range t.fields {
 			s, _ := t.cell(r, i)
 			w := ansi.StringWidth(s) + nameIconW*btoi(i == t.nameAt())
-			if t.kinds[i] == database.Totp && s != "" {
-				w = passCodeW
-			} else if t.db.Pass && s != "" {
-				w = max(w, len(PassMask))
+			if t.db.Pass && i != t.nameAt() && s != "" { // по значению ширины нет: она выдала бы его длину
+				w = passTextW
+				if t.kinds[i] == database.Totp {
+					w = passCodeW
+				}
 			}
 			t.widths[i] = max(t.widths[i], w)
 		}
