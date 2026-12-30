@@ -113,6 +113,16 @@ func TestClip(t *testing.T) {
 		t.Errorf("буфер не пуст: %q", got)
 	}
 
+	// Обработчики прежних источников не копятся.
+	count := func() int { p.c.mu.Lock(); defer p.c.mu.Unlock(); return len(p.c.handlers) }
+	was := count()
+	for range 50 {
+		p.Own(src("ещё"))
+	}
+	if got := paste(t); got != "ещё" || count() > was+3 {
+		t.Errorf("вставлено %q, обработчиков было %d, стало %d", got, was, count())
+	}
+
 	// Один тип отдают медленно — остальные всё равно на месте.
 	q, err := OpenClip()
 	if err != nil {

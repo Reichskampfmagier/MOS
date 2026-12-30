@@ -64,6 +64,7 @@ var (
 // clipboard — буфер обмена (wl.Clip).
 type clipboard interface {
 	Types() []string
+	Turn() int
 	Read(types []string, wait time.Duration) []wl.Item
 	Own(wl.Source) error
 }
@@ -197,7 +198,12 @@ func (p *pocket) pick(id string, n int) error {
 		return errors.New(v.Column + ": " + err.Error())
 	}
 	if !p.ours { // иначе прежнее уже у нас
-		p.old = p.clip.Read(wanted(p.clip.Types()), oldWait)
+		for range 3 {
+			turn := p.clip.Turn()
+			if p.old = p.clip.Read(wanted(p.clip.Types()), oldWait); p.clip.Turn() == turn {
+				break
+			}
+		} // иначе, пока читали, скопировали новое: прежнее — уже оно
 	}
 	s := &paste{value: v, until: p.clock() + PasteFor}
 	p.paste = s

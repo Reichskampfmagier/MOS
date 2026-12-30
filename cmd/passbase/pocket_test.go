@@ -17,11 +17,13 @@ import (
 
 // board — буфер обмена в памяти и время, которое идёт по команде.
 type board struct {
-	items []wl.Item // чужое
-	src   *wl.Source
-	at    time.Duration
-	later []func()
-	reads int
+	items  []wl.Item // чужое
+	src    *wl.Source
+	at     time.Duration
+	later  []func()
+	reads  int
+	turn   int
+	during func() // что случилось, пока буфер читали
 }
 
 func (b *board) Types() (out []string) {
@@ -32,6 +34,10 @@ func (b *board) Types() (out []string) {
 }
 func (b *board) Read(types []string, _ time.Duration) (out []wl.Item) {
 	b.reads++
+	if f := b.during; f != nil {
+		b.during = nil
+		defer f()
+	}
 	for _, i := range b.items {
 		if slices.Contains(types, i.Type) {
 			out = append(out, i)
@@ -39,6 +45,7 @@ func (b *board) Read(types []string, _ time.Duration) (out []wl.Item) {
 	}
 	return
 }
+func (b *board) Turn() int { return b.turn }
 func (b *board) Own(s wl.Source) error {
 	b.items, b.src = nil, &s
 	if len(s.Types) == 0 {
@@ -49,6 +56,7 @@ func (b *board) Own(s wl.Source) error {
 
 // copied — человек скопировал s в другой программе.
 func (b *board) copied(s string) {
+	b.turn++
 	old := b.src
 	b.src, b.items = nil, []wl.Item{{Type: "text/plain", Data: []byte(s)}}
 	if old != nil {
@@ -133,6 +141,16 @@ func TestPasteOnce(t *testing.T) {
 	if b.reads != 1 {
 		t.Error("прочитано раз", b.reads)
 	}
+}
+
+// Скопировали новое, пока читали прежнее: вернётся новое.
+func TestCopiedMeanwhile(t *testing.T) {
+	p, b := filled(t)
+	b.during = func() { b.copied("новое") }
+	pick(t, p, 0)
+	want(t, b.from(1, nil), "ivan")
+	b.settle()
+	want(t, b.from(1, nil), "новое")
 }
 
 func TestPickAgain(t *testing.T) {

@@ -24,6 +24,7 @@ type Clip struct {
 	mgr    uint32
 	device uint32
 	offers map[uint32][]string // что предлагают чужие: номер → типы
+	turn   int                 // сколько раз буфер менялся
 	now    uint32              // чей сейчас буфер; 0 — пуст
 	source uint32              // наш источник; 0 — буфер не наш
 	own    Source
@@ -66,6 +67,14 @@ func OpenClip() (*Clip, error) {
 		return nil, err
 	}
 	p := &Clip{c: c, offers: map[uint32][]string{}, done: make(chan struct{})}
+	// Источники сменяются с каждой вставкой. Обработчик прежнего нужен, пока
+	// композитор не подтвердит, что его больше нет (delete_id): чтение, которое
+	// уже в пути, приносит дескриптор, и кто-то должен его забрать.
+	c.handle(1, func(op uint16, ms *msg) {
+		if op == 1 {
+			c.handle(ms.uint(), nil)
+		}
+	})
 	var reg, seat uint32
 	reg = c.newID(func(op uint16, ms *msg) {
 		if op != 0 { // global
@@ -135,6 +144,7 @@ func (p *Clip) deviceEvent(op uint16, ms *msg) {
 		})
 	case 1: // selection
 		p.now = ms.uint()
+		p.turn++
 		p.drop(p.now)
 	case 3: // primary_selection — выделение мышью, оно не наше
 		if id := ms.uint(); id != 0 && id != p.now {
@@ -170,6 +180,13 @@ func (p *Clip) Types() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.offers[p.now])
+}
+
+// Turn — номер содержимого буфера: сменилось — другой.
+func (p *Clip) Turn() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.turn
 }
 
 // Read — содержимое буфера типов types, в том же порядке. Кто не ответил за
