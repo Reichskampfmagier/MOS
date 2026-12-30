@@ -159,6 +159,9 @@ func (m model) animated() bool {
 		if m.prefs.open {
 			return m.move != nil || m.prefs.word != nil || m.prefs.path != nil
 		}
+		if s := m.shownSheet(); s != nil && (s.Animated() || s.Counting()) { // sheettab.go
+			return true
+		}
 		return m.tree.field != nil || m.editing() != nil || m.sideInput() != nil || m.panel.field != nil || m.stamp != nil || m.insert != nil || m.notes.field != nil || m.shownBoard() != nil && m.shownBoard().field != nil // поле имени в дереве (treeops.go), ячейка (tablefield.go), свойство (propedit.go), время блока (berichttime.go), вставка (insert.go), карточка (boardfield.go)
 	}
 	f := m.setup

@@ -123,6 +123,12 @@ func (m model) frame(st theme.Styles, l layout) string {
 			}
 		}
 	}
+	if s := m.drawnSheet(); s != nil {
+		var at []sepAt
+		if rules, at = s.sheetJoints(l.editX - 1); m.scr == nil || !m.scr.cmdLineOn() {
+			bottom = m.tableCross(st, bottom, "┴", at)
+		}
+	}
 	var side []string
 	heads := []int{} // названия разделов панели графа и низа панели заметки — тоже в линиях рамки
 	if l.open {      // боковое меню: рядом с таблицей или поверх её края (side.go)
@@ -265,6 +271,8 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 	switch {
 	case m.table() != "":
 		left = m.tableItems(st)
+	case m.sheet() != "":
+		left = m.sheetItems(st)
 	case m.graphOn():
 		left = m.graphItems(st)
 	case m.board() != "":
@@ -357,6 +365,8 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		rows = fitRows(rows, l.editW, l.h)
 	} else if m.table() != "" {
 		rows = m.tableRows(st, l) // tableview.go
+	} else if m.sheet() != "" {
+		rows = m.sheetRows(st, l) // sheettab.go
 	} else if m.graphOn() {
 		rows = m.graphRows(st, l) // graph.go
 	} else if p, a := m.boardSeen(); p != "" && !l.two {

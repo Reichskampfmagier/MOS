@@ -297,7 +297,7 @@ func eachFile(files []string, do func(p string)) {
 func (f *baseFiles) linking() []string {
 	var out []string
 	for _, x := range f.all {
-		if t, ok := typeOf(x.path); ok && t.kind != kindPass {
+		if t, ok := typeOf(x.path); ok && t.kind != kindPass && t.kind != kindSheet {
 			out = append(out, x.path)
 		}
 	}

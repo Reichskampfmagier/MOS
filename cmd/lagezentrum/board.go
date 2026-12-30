@@ -80,7 +80,7 @@ func isBoard(p string) bool {
 // canPair — файлы a и b могут стоять рядом в двойной вкладке: таблица и граф — никогда, а
 // доска — не с доской.
 func canPair(a, b string) bool {
-	alone := func(p string) bool { return p == graphTab || isTable(p) }
+	alone := func(p string) bool { return p == graphTab || isTable(p) || isSheet(p) }
 	return !alone(a) && !alone(b) && !(isBoard(a) && isBoard(b))
 }
 
@@ -92,8 +92,10 @@ func (m model) board() string {
 	return ""
 }
 
-// drawn — там, где курсор, — не текст: таблица, граф или доска.
-func (m model) drawn() bool { return m.table() != "" || m.graphOn() || m.board() != "" }
+// drawn — там, где курсор, — не текст: таблица, лист расчётов, граф или доска.
+func (m model) drawn() bool {
+	return m.table() != "" || m.sheet() != "" || m.graphOn() || m.board() != ""
+}
 
 // doc — открытый файл с боковой панелью: заметка или доска.
 func (m model) doc() string { return cmp.Or(m.board(), m.file) }

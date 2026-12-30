@@ -26,13 +26,21 @@ type viewSpan struct {
 	x0, x1 int
 }
 
-// viewsLine — подписи видов, не шире room, с «─» в конце, и где каждая; не
-// влезает и одна — пусто.
+// viewsLine — подписи видов, не шире room, с «─» в конце, и где каждая.
 func (t *table) viewsLine(st theme.Styles, room int) (string, []viewSpan) {
 	var names []string
-	cur := t.view
 	for _, v := range t.db.Views {
-		names = append(names, ansi.Truncate(safeName(v.Name), max(room-3, 0), "…"))
+		names = append(names, v.Name)
+	}
+	return namesLine(st, names, t.view, st.Selected.Background(st.MarkBg[theme.Inactive]), room)
+}
+
+// namesLine — имена для верхней линии, открытое (cur) — стилем on; не влезают — те, что
+// вокруг него, не влезает и одно — пусто.
+func namesLine(st theme.Styles, all []string, cur int, on lipgloss.Style, room int) (string, []viewSpan) {
+	var names []string
+	for _, s := range all {
+		names = append(names, ansi.Truncate(safeName(s), max(room-3, 0), "…"))
 	}
 	width := func(from, to int) int {
 		n := 1
@@ -57,17 +65,18 @@ func (t *table) viewsLine(st theme.Styles, room int) (string, []viewSpan) {
 	for i := from; i <= to; i++ {
 		s := lipgloss.NewStyle().Foreground(st.Gray[1])
 		if i == cur {
-			s = st.Selected.Background(st.MarkBg[theme.Inactive])
+			s = on
 		}
 		w := ansi.StringWidth(names[i]) + 2
 		b.WriteString(s.Render(" " + names[i] + " "))
-		spans = append(spans, viewSpan{t.db.Views[i].Name, x, x + w})
+		spans = append(spans, viewSpan{all[i], x, x + w})
 		x += w
 	}
 	return b.String() + st.FrameLine(1), spans
 }
 
-// tabsLine — вкладки в линии шириной w и где каждая; у таблицы справа — её виды.
+// tabsLine — вкладки в линии шириной w и где каждая; у таблицы справа — её виды, у
+// листа расчётов — страницы.
 func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 	s, tabs, _ := m.topParts(st, w)
 	return s, tabs
@@ -77,15 +86,19 @@ func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 // меньше половины.
 func (m model) topParts(st theme.Styles, w int) (string, []tabSpan, []viewSpan) {
 	s, tabs := m.tabsPart(st, w)
-	t := m.shownTable()
-	if t == nil || !t.ready || t.err != "" {
+	names := func(int) (string, []viewSpan) { return "", nil }
+	if t := m.shownTable(); t != nil && t.ready && t.err == "" {
+		names = func(room int) (string, []viewSpan) { return t.viewsLine(st, room) }
+	} else if x := m.shownSheet(); x != nil && x.Ready() {
+		names = func(room int) (string, []viewSpan) { return x.sheetPages(st, room) }
+	} else {
 		return s, tabs, nil
 	}
 	used := 3
 	if len(tabs) > 0 {
 		used = tabs[len(tabs)-1].x1
 	}
-	views, spans := t.viewsLine(st, max(w-used-1, w/2))
+	views, spans := names(max(w-used-1, w/2))
 	vw := lipgloss.Width(views)
 	if used+vw+1 > w {
 		s, tabs = m.tabsPart(st, w-vw)
@@ -104,8 +117,13 @@ func (m model) viewAt(x, y int) (string, bool) {
 		return "", false
 	}
 	_, _, spans := m.topParts(m.st, l.editW)
+	return spanAt(spans, x-l.editX)
+}
+
+// spanAt — чья подпись в столбце x.
+func spanAt(spans []viewSpan, x int) (string, bool) {
 	for _, s := range spans {
-		if x-l.editX >= s.x0 && x-l.editX < s.x1 {
+		if x >= s.x0 && x < s.x1 {
 			return s.name, true
 		}
 	}

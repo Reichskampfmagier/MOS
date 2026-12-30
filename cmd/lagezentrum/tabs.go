@@ -365,6 +365,7 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 	m.trailsFollow(moves, gone) // links.go
 	m.graph.follow(moves)       // graph.go
 	m.boardsFollow(moves)       // board.go
+	m.sheetsFollow(moves)       // sheettab.go
 	closedCur := false
 	for _, f := range m.openFiles() {
 		if f != "" && slices.ContainsFunc(gone, func(p string) bool { return under(f, p) }) {

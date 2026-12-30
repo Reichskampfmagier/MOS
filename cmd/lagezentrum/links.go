@@ -146,6 +146,9 @@ func (m model) goTo(v visit, head string, new bool) (model, tea.Cmd) {
 	if t := m.tables[v.to]; t != nil {
 		v.edits = t.edits
 	}
+	if s := m.sheets[v.to]; s != nil {
+		v.edits = s.Edits()
+	}
 	if b := m.boards[v.to]; b != nil {
 		v.edits = b.edits
 	}

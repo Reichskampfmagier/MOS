@@ -18,9 +18,9 @@ import (
 // цветом: прозрачные kitty смешивает по-своему, и тусклое выходит ярким.
 
 const (
-	inkTop     = 175 // самый яркий серый
+	inkTop     = 159 // самый яркий серый
 	inkFaint   = 9   // линии не ярче рисуются проще
-	inkTypes   = 5   // цветных типов файлов
+	inkTypes   = 6   // цветных типов файлов
 	inkShades  = 16  // оттенков у каждого
 	graphBand  = 16  // на столько полос делится картинка: их рисуют все ядра
 	graphCores = 8   // больше ядер не занимать
@@ -55,6 +55,8 @@ func typeHue(k kind) int {
 		return 3
 	case kindPass:
 		return 4
+	case kindSheet:
+		return 5
 	}
 	return -1
 }

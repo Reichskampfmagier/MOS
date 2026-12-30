@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/neovim/go-client/nvim"
 
+	"mos/internal/sheet"
 	"mos/internal/theme"
 )
 
@@ -330,7 +331,15 @@ func createIn(base, rel string, dir bool) error {
 	} else {
 		var f *os.File
 		if f, err = os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-			err = f.Close()
+			if isSheet(p) { // у .xlsx и пустого есть содержимое: его откроет и другая программа
+				_, err = f.Write(sheet.Blank())
+			}
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(p)
+			}
 		}
 	}
 	if errors.Is(err, fs.ErrExist) {

@@ -50,6 +50,7 @@ const (
 	kindSuper             // суперфайл
 	kindBoard             // доска
 	kindData              // база данных
+	kindSheet             // лист расчётов
 	kindPass              // база паролей
 )
 
@@ -746,7 +747,7 @@ func (m model) menuAt(w, h int, l layout) (x, y int) {
 	if t.cur != "" {
 		i = t.index()
 	}
-	if file := cmp.Or(m.file, m.table(), m.board()); i < 0 && file != "" {
+	if file := cmp.Or(m.file, m.table(), m.sheet(), m.board()); i < 0 && file != "" {
 		for j, r := range t.rows {
 			if r.path == file {
 				i = j

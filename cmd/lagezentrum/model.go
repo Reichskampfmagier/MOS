@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"mos/internal/sheet"
 	"mos/internal/theme"
 )
 
@@ -95,6 +96,8 @@ type model struct {
 	nearHeads   nvimHeadsMsg            // заголовки на экране и рядом
 	tables      map[string]*table       // базы данных во вкладках (table.go)
 	load        tableLoad               // их чтение (tabledata.go)
+	sheets      map[string]*sheetTab    // листы расчётов во вкладках (sheettab.go)
+	sheetOn     string                  // какой из них на экране
 	boards      map[string]*boardTab    // доски во вкладках (board.go)
 	boardOn     string                  // какая из них на экране
 	boardPic    *boardPic               // её картинка у терминала
@@ -228,6 +231,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
 	m, table := m.syncTable()
+	m, page := m.syncSheet()
 	m, board := m.syncBoard()
 	m.syncGraphSide()
 	m = m.checkStamp().checkInsert().checkSetMenu()
@@ -237,7 +241,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncNotes() // notetableview.go
 	m.syncPanel()
 	m, graph := m.syncGraph()
-	cmds := []tea.Cmd{cmd, table, board, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
+	cmds := []tea.Cmd{cmd, table, page, board, graph, m.syncNear(), m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads()}
 	if p := m.painted(); p.faded { // и картинки того, что под окном настроек
 		cmds = append(cmds, p.syncSortPics(), p.syncMarkPics(), p.syncHeads())
 	}
@@ -319,8 +323,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				read = m.readBoard(p)
 			}
 			m, cmd := m.loadFiles(msg.dirs...)
-			return m, tea.Batch(cmd, read)
+			return m, tea.Batch(cmd, read, m.sheetsCheck(msg.dirs))
 		}
+	case sheet.Msg:
+		return m, msg.Handle() // sheettab.go
 	case boardReadMsg:
 		return m.boardRead(msg) // boardfile.go
 	case boardDoneMsg:
@@ -565,6 +571,16 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m, cmd := m.key(msg)
 		return m, tea.Batch(saved, cmd)
 	}
+	if s := m.shownSheet(); s != nil && !m.help && leaves { // и с ячейкой листа (sheettab.go)
+		saved, ok := s.Finish()
+		if !ok && k != "ctrl+q" {
+			return m, nil
+		}
+		if saved != nil {
+			m, cmd := m.key(msg)
+			return m, tea.Batch(saved, cmd)
+		}
+	}
 	if m.stamp != nil && !m.help && leaves { // то же со временем блока (berichttime.go)
 		m, _ = m.stampSave()
 	}
@@ -669,6 +685,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if m.focus == focusEditor && m.table() != "" && (m.scr == nil || !m.scr.cmdLineOn()) {
 		if mm, cmd, ok := m.tableKey(msg, k); ok { // table.go; остальное — общее, а «:» — командная строка
+			return mm, cmd
+		}
+	}
+	if m.focus == focusEditor && m.sheet() != "" && !m.help && (m.scr == nil || !m.scr.cmdLineOn()) {
+		if mm, cmd, ok := m.sheetKey(msg, k); ok { // sheettab.go
 			return mm, cmd
 		}
 	}
@@ -832,6 +853,13 @@ func (m model) actions() (own []theme.KeyHint, whole bool) {
 			return th, true
 		}
 		h = append(h, th...)
+	}
+	if s := m.shownSheet(); m.focus == focusEditor && s != nil {
+		sh, own := s.Hints(m.write())
+		if own {
+			return sh, true
+		}
+		h = append(h, sh...)
 	}
 	if m.focus == focusEditor && m.graphOn() {
 		h = append(h, m.graphHints()...)

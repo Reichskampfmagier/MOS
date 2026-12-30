@@ -451,7 +451,7 @@ func undoStep(base string, s step) error {
 			if list, err := os.ReadDir(p); err != nil || len(list) > 0 {
 				return fmt.Errorf("%s: not empty", s.To)
 			}
-		} else if !st.Mode().IsRegular() || st.Size() > 0 && !blank(p) {
+		} else if !st.Mode().IsRegular() || st.Size() > 0 && !blank(p) && !blankSheet(p) {
 			return fmt.Errorf("%s: not empty", s.To)
 		}
 		return os.Remove(p)

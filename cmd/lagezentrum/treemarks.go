@@ -165,6 +165,8 @@ func iconColor(st *theme.Styles, t fileType) color.Color {
 		return st.IconBoard
 	case kindData:
 		return st.IconData
+	case kindSheet:
+		return st.IconSheet
 	case kindPass:
 		return st.IconPass
 	}

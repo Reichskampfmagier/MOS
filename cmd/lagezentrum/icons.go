@@ -30,6 +30,7 @@ var fileTypes = []fileType{
 	{kindSuper, "superfile", "s", ".super", markSuper},
 	{kindBoard, "board", "o", ".board", markBoard},
 	{kindData, "database", "d", ".database", markData},
+	{kindSheet, "sheet", "e", ".xlsx", markSheet},
 	{kindPass, "passbase", "p", PassExt, markPass}, // одна на базу (passbase.go)
 }
 
@@ -62,7 +63,7 @@ var icons = loadIcons()
 // loadIcons — значки типов. Файлы вшиты в программу, поэтому негодный —
 // ошибка сборки: его ловит тест, а здесь — сразу стоп.
 func loadIcons() map[mark]theme.Icon {
-	names := map[mark]string{markRecord: "record", markSheet: "sheet"}
+	names := map[mark]string{markRecord: "record"}
 	for _, t := range fileTypes {
 		names[t.mark] = t.name
 	}

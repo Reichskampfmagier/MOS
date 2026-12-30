@@ -131,6 +131,11 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 		}
 		m, saved = mm, tea.Batch(saved, cmd)
 	}
+	if mm, cmd, done := m.sheetClick(ms); done { // sheettab.go
+		return mm, tea.Batch(saved, cmd)
+	} else {
+		saved = tea.Batch(saved, cmd)
+	}
 	if m.noteFieldAt(ms) { // notetablemouse.go
 		return m, nil
 	}
@@ -315,6 +320,14 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f == focusEditor && m.shownTable() != nil && !m.menu && !m.help {
 		return m.tableWheel(ms), nil // table.go
 	}
+	if _, _, ok := m.sheetPlace(ms); ok { // sheettab.go
+		d := map[tea.MouseButton][2]int{tea.MouseWheelUp: {0, -1}, tea.MouseWheelDown: {0, 1}, tea.MouseWheelLeft: {-1, 0}, tea.MouseWheelRight: {1, 0}}[ms.Button]
+		if ms.Mod.Contains(tea.ModShift) && d[0] == 0 {
+			d[0], d[1] = d[1], 0
+		}
+		m.shownSheet().Wheel(d[0], d[1]*3)
+		return m, nil
+	}
 	if m.graphWheel(ms) || m.boardWheel(ms) { // graph.go, boardmouse.go
 		return m, nil
 	}
@@ -412,6 +425,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if m.boardPressed() || m.boardTyping() {
 		return m.boardMotion(ms) // boardmouse.go
 	}
+	if s := m.shownSheet(); s != nil && (s.Drag(ms.X-m.layout().editX, ms.Y-1) || s.Typing()) { // sheettab.go
+		return m, nil
+	}
 	if m.notes.press.on {
 		return m.noteDrag(ms), nil // notetablemouse.go
 	}
@@ -494,6 +510,11 @@ func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if m.boardPressed() {
 		return m.boardUp(ms) // boardmouse.go
+	}
+	if s := m.shownSheet(); s != nil {
+		if cmd, ok := s.Release(); ok {
+			return m, cmd
+		}
 	}
 	if m.notes.press.on {
 		return m.noteUp(), nil // notetablemouse.go

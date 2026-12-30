@@ -154,6 +154,30 @@ func Blank() []byte {
 	return buf.Bytes()
 }
 
+// Plain — страница текстом, как его правят: столбцы через табуляцию, пустой хвост убран.
+func (b *Book) Plain(name string) string {
+	p := b.page(name)
+	if p == nil {
+		return ""
+	}
+	end := p.last()
+	var rows []string
+	for r := 1; r <= end.Row; r++ {
+		var row []string
+		for c := 1; c <= end.Col; c++ {
+			row = append(row, b.edit(p, Ref{c, r}))
+		}
+		rows = append(rows, strings.TrimRight(strings.Join(row, "\t"), "\t"))
+	}
+	return strings.TrimRight(strings.Join(rows, "\n"), "\n")
+}
+
+// IsBlank — в книге data пусто: одна страница без содержимого.
+func IsBlank(data []byte) bool {
+	b, err := Load(data)
+	return err == nil && len(b.pages) == 1 && len(b.pages[0].used)+len(b.pages[0].formulas) == 0 && b.lost.String() == ""
+}
+
 // unpacked — сколько в книге байт без сжатия, всего и на страницах.
 func unpacked(data []byte) (size, sheets uint64, err error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))

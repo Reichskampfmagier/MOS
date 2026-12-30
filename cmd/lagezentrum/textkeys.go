@@ -85,6 +85,12 @@ func (m model) paste(text string) (model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if s := m.shownSheet(); s != nil && !cmdline {
+		if m.open && m.focus == focusEditor && !m.menu && m.write() {
+			return m, s.Paste(text) // sheettab.go
+		}
+		return m, nil
+	}
 	if b := m.shownBoard(); b != nil && !cmdline {
 		if m.open && m.focus == focusEditor && !m.menu {
 			return m.boardPaste(m.boardPasteHere(b, text)) // boardkeys.go

@@ -57,6 +57,7 @@ type Tab struct {
 	counting time.Time    // с какого времени считается; ноль — посчитано
 	changed  bool         // последняя правка ещё не на диске
 	unsaved  string       // запись не вышла: почему
+	edits    int          // сколько было правок
 
 	mu    sync.Mutex
 	known []byte // файл, каким его видели в последний раз
@@ -294,8 +295,20 @@ func (t *Tab) edit(fn func(b *Book) error) (tea.Cmd, error) {
 	if err := t.doc.do(t.page, t.selected(), fn); err != nil {
 		return nil, err
 	}
+	t.edits++
 	t.settle()
 	return t.count(true), nil
+}
+
+// Edits — сколько правок было с открытия.
+func (t *Tab) Edits() int { return t.edits }
+
+// Retry — записать правку, которая ещё не на диске: файл переехал.
+func (t *Tab) Retry() tea.Cmd {
+	if !t.changed || t.doc == nil || t.clash != nil {
+		return nil
+	}
+	return t.count(true)
 }
 
 // try — то же, а ошибка — словами над сеткой.
