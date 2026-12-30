@@ -41,10 +41,8 @@ func (d *doc) do(on string, sel Range, fn func(b *Book) error) error {
 		return err
 	}
 	if err := d.try(fn); err != nil {
-		if d.data == nil { // успела измениться
-			if e := d.load(was); e != nil {
-				return e
-			}
+		if e := d.load(was); e != nil { // могла измениться наполовину
+			return e
 		}
 		return err
 	}

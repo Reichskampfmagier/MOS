@@ -3,6 +3,7 @@ package sheet
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -192,4 +193,22 @@ func TestMixedFormat(t *testing.T) {
 	}
 	w.keys("enter") // стоит на number: теперь он у всех
 	holds(t, "окошко", strings.Join(w.screen(), "\n"), "type       number")
+}
+
+// Правка упала на полпути — книга прежняя, и следующая правка половину не запишет.
+func TestHalfDone(t *testing.T) {
+	t.Parallel()
+	d := open(t, nil)
+	fill(t, d, "A1", "1", "A2", "=A1")
+	broken := errors.New("не вышло")
+	if err := d.do("Sheet1", Range{}, func(b *Book) error {
+		if err := b.f.InsertRows("Sheet1", 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		return broken
+	}); err != broken {
+		t.Fatal(err)
+	}
+	fill(t, d, "B1", "2")
+	formulas(t, d, "A1", "1", "A2", "=A1", "B1", "2", "A3", "")
 }

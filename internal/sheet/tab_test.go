@@ -325,7 +325,9 @@ func TestSizes(t *testing.T) {
 			w.screen()
 			w.keys("ctrl+b")
 			w.screen()
-			w.keys("esc", "'=s")
+			w.keys("esc", "ctrl+home", "left", "ctrl+b") // и у строки целиком
+			w.screen()
+			w.keys("esc", "right", "'=s")
 			w.screen()
 			w.keys("esc")
 		}

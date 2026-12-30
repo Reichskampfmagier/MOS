@@ -410,8 +410,8 @@ func (f *field) line(st theme.Styles, now time.Time, style lipgloss.Style, w int
 func (t *Tab) near(c Ref, w, h int) (x, y int) {
 	if t.whole == Columns {
 		c.Row = 0
-	} else if t.whole == Rows {
-		c.Col = t.cols()[0].col
+	} else if cols := t.cols(); t.whole == Rows && len(cols) > 0 {
+		c.Col = cols[0].col
 	}
 	x, y = t.gutter(), headLines
 	if cx, cy, cw, ok := t.cellPlace(t.now().anchor(c)); ok {
