@@ -52,16 +52,17 @@ func (d *doc) do(on string, sel Range, fn func(b *Book) error) error {
 	return nil
 }
 
-func (d *doc) try(fn func(b *Book) error) (err error) {
+// try — правка fn; библиотека на испорченном файле падает.
+func (b *Book) try(fn func(b *Book) error) (err error) {
 	defer func() {
 		if recover() != nil {
-			d.data, err = nil, errDamaged
+			b.data, err = nil, errDamaged
 		}
 	}()
-	if err := fn(d.Book); err != nil {
+	if err := fn(b); err != nil {
 		return err
 	}
-	return d.tableHeads()
+	return b.tableHeads()
 }
 
 func (d *doc) trim() {
@@ -77,17 +78,32 @@ func (d *doc) trim() {
 	}
 }
 
-// load — книга из data; посчитанное остаётся у формул, которые не изменились.
+// load — книга из data.
 func (d *doc) load(data []byte) error {
 	b, err := Load(data)
 	if err != nil {
 		return err
 	}
-	b.keepValues(d.Book)
 	d.Book = b
 	return nil
 }
 
+// replace — чужой файл data вместо книги; она остаётся в отмене.
+func (d *doc) replace(data []byte, page string, sel Range) error {
+	was, err := d.Bytes()
+	if err != nil {
+		return err
+	}
+	if err := d.load(data); err != nil {
+		return err
+	}
+	d.undo = append(d.undo, version{was, page, sel})
+	d.redo = nil
+	d.trim()
+	return nil
+}
+
+// keepValues — посчитанное в книге was остаётся у формул, которые не изменились.
 func (b *Book) keepValues(was *Book) {
 	for _, p := range b.pages {
 		q := was.page(p.name)

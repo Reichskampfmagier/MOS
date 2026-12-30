@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -664,12 +665,12 @@ func (b *Book) renamePage(from, to string) error {
 	if to == from {
 		return nil
 	}
-	if !strings.EqualFold(to, from) && slices.ContainsFunc(b.f.GetSheetList(), func(s string) bool { return strings.EqualFold(s, to) }) {
-		return errPageName
+	if err := b.nameError(from, to); err != nil {
+		return err
 	}
 	names := b.definedNames()
 	if err := b.f.SetSheetName(from, to); err != nil {
-		return pageNameError(err)
+		return err
 	}
 	if p := b.page(from); p != nil {
 		p.name = to
@@ -710,18 +711,21 @@ func (b *Book) repoint(names []string, from, to string) error {
 		}})
 }
 
-func pageNameError(err error) error {
+// nameError — почему страницу from нельзя назвать to.
+func (b *Book) nameError(from, to string) error {
 	switch {
-	case errors.Is(err, excelize.ErrSheetNameBlank):
+	case !strings.EqualFold(to, from) && slices.ContainsFunc(b.f.GetSheetList(), func(s string) bool { return strings.EqualFold(s, to) }):
+		return errPageName
+	case to == "":
 		return errors.New("empty name")
-	case errors.Is(err, excelize.ErrSheetNameLength):
+	case len(utf16.Encode([]rune(to))) > excelize.MaxSheetNameLength:
 		return errors.New("longer than 31 characters")
-	case errors.Is(err, excelize.ErrSheetNameInvalid):
+	case strings.ContainsAny(to, `:\/?*[]`):
 		return errors.New(`no : \ / ? * [ ] in names`)
-	case errors.Is(err, excelize.ErrSheetNameSingleQuote):
+	case strings.HasPrefix(to, "'") || strings.HasSuffix(to, "'"):
 		return errors.New("no ' at the ends")
 	}
-	return err
+	return nil
 }
 
 // removePage — удалить страницу; последнюю видимую — нельзя.

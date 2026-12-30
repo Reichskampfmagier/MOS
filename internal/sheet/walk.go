@@ -146,7 +146,7 @@ func (t *Tab) show(name string) {
 	if t.page != "" {
 		t.places[t.page] = t.place
 	}
-	if p := t.doc.Book.page(name); p == nil {
+	if p := t.doc.page(name); p == nil {
 		name = t.doc.Pages()[0]
 	}
 	t.page = name

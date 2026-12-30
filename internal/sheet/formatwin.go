@@ -112,7 +112,7 @@ func (t *Tab) look() Format {
 
 // mixed — какие строки окошка у выделенных ячеек разные.
 func (t *Tab) mixed() (out [winRows]bool) {
-	key := lookKey{t.rev.Load(), t.page, t.selected(), t.whole}
+	key := lookKey{t.doc, t.rev.Load(), t.page, t.selected(), t.whole}
 	if t.mix.key == key {
 		return t.mix.rows
 	}
@@ -149,6 +149,7 @@ func (t *Tab) mixed() (out [winRows]bool) {
 
 // lookKey — для чего посчитано mixed: окошко рисуется много раз в секунду.
 type lookKey struct {
+	doc   *Book
 	rev   int64
 	page  string
 	sel   Range
@@ -201,26 +202,26 @@ func (t *Tab) reformat(i, n int) tea.Cmd {
 		t.note = "too many cells"
 		return nil
 	}
-	return t.try(func(b *Book) error {
-		p := b.page(t.page)
-		round, scale := true, 1.0
-		if i == winType && Type(n) == Percent {
-			scale = 100
-		}
-		exact := func(v float64) bool { v = precise(v * scale); return v == float64(int64(v)) }
-		_ = p.each(r, func(c Ref) error {
-			if b.isNumber(p, c) {
-				raw, _ := b.f.GetCellValue(p.name, c.String(), rawValue)
-				v, _ := parseFloat(raw)
+	b, p, page := t.doc, t.now(), t.page
+	round, scale := true, 1.0
+	if i == winType && Type(n) == Percent {
+		scale = 100
+	}
+	exact := func(v float64) bool { v = precise(v * scale); return v == float64(int64(v)) }
+	_ = p.each(r, func(c Ref) error {
+		if b.isNumber(p, c) {
+			raw, _ := b.f.GetCellValue(p.name, c.String(), rawValue)
+			v, _ := parseFloat(raw)
+			round = round && exact(v)
+		} else if _, ok := p.formulas[c]; ok {
+			if v, err := parseFloat(p.values[c].raw); err == nil {
 				round = round && exact(v)
-			} else if _, ok := p.formulas[c]; ok {
-				if v, err := parseFloat(p.values[c].raw); err == nil {
-					round = round && exact(v)
-				}
 			}
-			return nil
-		})
-		return b.reformat(p, r, whole, func(f *Format) { f.set(i, n, round) })
+		}
+		return nil
+	})
+	return t.try(func(b *Book) error {
+		return b.reformat(b.page(page), r, whole, func(f *Format) { f.set(i, n, round) })
 	})
 }
 

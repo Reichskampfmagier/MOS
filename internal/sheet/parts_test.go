@@ -117,7 +117,7 @@ func TestTableHeads(t *testing.T) {
 	if v := w.tab.doc.cell(w.tab.now(), Ref{2, 1}); v.Number {
 		t.Error("заголовок таблицы стал числом")
 	}
-	w.keys("'Дата", "enter").top("B1  Дата2").keys("ctrl+x").top("B1  Column2")
+	w.keys("'Дата", "enter").top("B1  Дата2").keys("enter", "ctrl+backspace", "enter").top("B1  Column2")
 }
 
 func TestForeignPageGone(t *testing.T) {

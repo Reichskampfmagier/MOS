@@ -197,8 +197,8 @@ func TestEditInTurn(t *testing.T) {
 	w.disk("A1", "1", "A2", "2", "B1", "3", "B2", "4").top("B2  4")
 }
 
+// Не вместе с другими: «что скопировано последним» — одно на всю программу.
 func TestCopyKeys(t *testing.T) {
-	t.Parallel()
 	w := sheet(t, nil).keys("'2", "enter", "right", "'=A1*2", "enter", "ctrl+c", "down", "shift+down", "ctrl+v")
 	w.disk("B2", "=A2*2", "B3", "=A3*2").keys("ctrl+home", "right", "ctrl+x").disk("B1", "")
 	w.keys("ctrl+right", "ctrl+v").disk("G1", "=A1*2")

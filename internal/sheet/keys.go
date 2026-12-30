@@ -18,6 +18,9 @@ func (t *Tab) Key(msg tea.KeyPressMsg, k string, write bool) (cmd tea.Cmd, ok bo
 	if t.clash != nil {
 		return t.clashKey(k)
 	}
+	if mine(k) && t.later(func() tea.Cmd { cmd, _ := t.Key(msg, k, write); return cmd }) {
+		return nil, true
+	}
 	write = write && !t.doc.heavy
 	t.note = ""
 	switch k { // страницы — и посреди ввода: адрес бывает и с другой
@@ -107,15 +110,14 @@ func (t *Tab) writeKey(msg tea.KeyPressMsg, k string) (tea.Cmd, bool) {
 		if col {
 			at = t.selected().B.Col
 		}
-		cmd := t.try(func(b *Book) error { return b.insert(b.page(t.page), col, at+1, at) })
-		if cmd != nil {
+		page := t.page
+		return t.arrange(func(b *Book) error { return b.insert(b.page(page), col, at+1, at) }, func(t *Tab) {
 			if col {
 				t.moveTo(Ref{at + 1, t.cur.Row}, false)
 			} else {
 				t.moveTo(Ref{t.cur.Col, at + 1}, false)
 			}
-		}
-		return cmd, true
+		}), true
 	case "enter":
 		if t.many() {
 			t.openRun()
@@ -156,32 +158,29 @@ func (t *Tab) askKey(k string) tea.Cmd {
 	}
 	if t.onPages {
 		name := t.page
-		return t.try(func(b *Book) error { return b.removePage(name) })
+		return t.arrange(func(b *Book) error { return b.removePage(name) }, nil)
 	}
-	r, col := t.selected(), t.whole == Columns
+	r, col, page := t.selected(), t.whole == Columns, t.page
 	at, n := r.A.Row, r.B.Row-r.A.Row+1
 	if col {
 		at, n = r.A.Col, r.B.Col-r.A.Col+1
 	}
-	cmd := t.try(func(b *Book) error {
-		p := b.page(t.page)
+	return t.arrange(func(b *Book) error {
+		p := b.page(page)
 		if end := p.last(); !col { // дальше данных удалять нечего
 			n = min(n, max(end.Row-at+1, 1))
 		} else {
 			n = min(n, max(end.Col-at+1, 1))
 		}
 		return b.slide(p, col, at, -n)
-	})
-	if cmd != nil {
+	}, func(t *Tab) {
 		if t.cur = r.A; col {
 			t.cur.Row = 1
 		} else {
 			t.cur.Col = 1
 		}
 		t.mark = t.cur
-		t.follow()
-	}
-	return cmd
+	})
 }
 
 // pagesKey — курсор на именах страниц: ←→ листают, ↓ — обратно к данным.
@@ -218,15 +217,13 @@ func (t *Tab) pagesKey(k string, write bool) (tea.Cmd, bool) {
 
 func (t *Tab) newPage() tea.Cmd {
 	name := ""
-	cmd := t.try(func(b *Book) (err error) {
+	return t.arrange(func(b *Book) (err error) {
 		name, err = b.addPage()
 		return err
-	})
-	if cmd != nil { // дальше — набирать, а имя меняет Ctrl+N
+	}, func(t *Tab) { // дальше — набирать, а имя меняет Ctrl+N
 		t.onPages = false
 		t.show(name)
-	}
-	return cmd
+	})
 }
 
 func (t *Tab) clashKey(k string) (tea.Cmd, bool) {

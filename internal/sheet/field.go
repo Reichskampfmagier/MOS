@@ -75,11 +75,15 @@ func (t *Tab) save() (cmd tea.Cmd, ok bool) {
 	if s != f.was {
 		var err error
 		if f.name {
-			name, was := strings.TrimSpace(s), t.place
-			if cmd, err = t.edit(func(b *Book) error { return b.renamePage(f.page, name) }); err == nil {
-				t.show(name)
-				t.place = was
-				t.follow()
+			name := strings.TrimSpace(s)
+			if err = t.doc.nameError(f.page, name); err == nil {
+				cmd = t.arrange(func(b *Book) error { return b.renamePage(f.page, name) }, func(t *Tab) {
+					if t.page == f.page {
+						was := t.place
+						t.show(name)
+						t.place = was
+					}
+				})
 			}
 		} else {
 			cmd, err = t.edit(func(b *Book) error { return b.enter(b.page(f.page), f.c, s) })
@@ -89,7 +93,7 @@ func (t *Tab) save() (cmd tea.Cmd, ok bool) {
 		}
 		if err != nil {
 			f.err = err.Error()
-			return nil, false
+			return cmd, false
 		}
 	}
 	t.field = nil
@@ -98,14 +102,16 @@ func (t *Tab) save() (cmd tea.Cmd, ok bool) {
 
 // Finish — из листа уходят: набранное сохраняется. ok — false: сохранить нельзя.
 func (t *Tab) Finish() (cmd tea.Cmd, ok bool) {
+	first := t.finish()
 	t.win, t.ask = nil, ""
 	if t.clash != nil { // пока не решено, чей файл, своей правки на диске нет
-		return nil, false
+		return first, false
 	}
 	if t.field == nil {
-		return nil, true
+		return first, true
 	}
-	return t.save()
+	cmd, ok = t.save()
+	return tea.Batch(first, cmd), ok
 }
 
 // Typing — в листе что-то вводят.
@@ -384,8 +390,8 @@ func (t *Tab) copy(cut bool) tea.Cmd {
 	}
 	cmd := t.env.Copy(k.Text)
 	if cut {
-		r := t.selected()
-		wiped, err := t.edit(func(b *Book) error { return b.wipe(b.page(t.page), r) })
+		r, page := t.selected(), t.page
+		wiped, err := t.edit(func(b *Book) error { return b.wipe(b.page(page), r) })
 		if err != nil {
 			t.note = err.Error()
 			return nil
@@ -441,11 +447,17 @@ func (t *Tab) Paste(text string) tea.Cmd {
 		r.B = Ref{min(r.B.Col, max(end.Col, r.A.Col)), min(r.B.Row, max(end.Row, r.A.Row))}
 	}
 	var to Range
-	cmd := t.try(func(b *Book) (err error) {
-		to, err = b.paste(b.page(t.page), r, k, own)
+	page, shown := t.page, t.doc
+	cmd, err := t.edit(func(b *Book) error {
+		at, err := b.paste(b.page(page), r, k, own)
+		if b == shown {
+			to = at
+		}
 		return err
 	})
-	if cmd != nil {
+	if err != nil {
+		t.note = err.Error()
+	} else {
 		t.whole, t.cur, t.mark = Cells, to.A, to.B
 		t.follow()
 	}

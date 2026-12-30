@@ -84,11 +84,10 @@ func (t *Tab) View(l Look) []string {
 		return lipgloss.NewStyle().Foreground(st.Line).Render(string(s))
 	}
 	out := []string{t.contentLine(l), rule("┬"), t.lettersLine(l), rule("┼")}
-	rows, cols := t.rows(), t.cols()
-	for i, r := range rows {
-		out = append(out, t.rowLine(l, cols, rows, i, r))
+	out = append(t.fit(out)[:min(len(out), t.h)], t.grid(l)...)
+	for len(out) < t.h {
+		out = append(out, blanks(t.w))
 	}
-	out = t.fit(out)
 	if t.field != nil && !t.field.name && t.field.page == t.page {
 		out = t.fieldOver(l, out)
 	}
@@ -117,9 +116,8 @@ func (t *Tab) fit(rows []string) []string {
 // put — box поверх rows ширины w от знака x строки y.
 func put(rows, box []string, x, y, w int) []string {
 	for i, b := range box {
-		if r := y + i; r >= 0 && r < len(rows) {
-			n := min(lipgloss.Width(b), max(w-x, 0))
-			rows[r] = ansi.Truncate(rows[r], x, "") + ansi.Truncate(b, n, "") + ansi.TruncateLeft(rows[r], x+n, "")
+		if n := min(lipgloss.Width(b), w-x); n > 0 && y+i >= 0 && y+i < len(rows) {
+			rows[y+i] = theme.Splice(rows[y+i], theme.Patch{X: x, W: n, Text: ansi.Truncate(b, n, "")})
 		}
 	}
 	return rows
@@ -211,77 +209,178 @@ func (t *Tab) lettersLine(l Look) string {
 	return b.String()
 }
 
-// rowLine — строка r листа: i-я на экране.
-func (t *Tab) rowLine(l Look, cols []colSpan, rows []int, i, r int) string {
-	st, p := l.St, t.now()
-	frozen := t.frozen()
-	last := i == len(rows)-1 && len(rows) == t.body() // линию под ней рисует рамка
-	lined := func(s lipgloss.Style, on bool) lipgloss.Style {
-		if on && !last {
-			c := st.Shade(st.Line)
-			if r == frozen.Row {
-				c = st.Line
-			}
-			s = s.Underline(true).UnderlineColor(c)
-		}
+// ink — вид куска строки листа.
+type ink struct {
+	kind   byte // n — номер, | — линия, иначе ячейка
+	strong bool // линия рамки, а не тусклая
+	on     byte // s — строка выделена, c — под курсором, m — в выделенном
+	err    bool
+	bold   bool
+	under  byte // линия снизу: l — тусклая, f — под закреплённой строкой
+}
+
+// inks — готовые цвета: вид собирается один раз на кадр, а не для каждой ячейки.
+type inks struct {
+	st   theme.Styles
+	list map[ink][2]string // что включить и что выключить
+}
+
+func (k *inks) of(i ink) [2]string {
+	if s, ok := k.list[i]; ok {
 		return s
 	}
+	st := k.st
+	var s lipgloss.Style
+	switch i.kind {
+	case 'n':
+		switch s = st.Header; i.on {
+		case 'c':
+			s = st.List.Cursor
+		case 's':
+			s = st.Selected
+		}
+	case '|':
+		s = sep(st, i.strong)
+	default:
+		if s = st.Row; i.err {
+			s = st.Error
+		}
+		if i.on == 'c' {
+			s = st.List.Cursor
+		}
+		s = s.Bold(i.bold)
+	}
+	if i.on == 'm' {
+		s = s.Background(st.MarkBg[theme.Inactive])
+	}
+	if i.under != 0 {
+		c := st.Shade(st.Line)
+		if i.under == 'f' {
+			c = st.Line
+		}
+		s = s.Underline(true).UnderlineColor(c)
+	}
+	on, off, _ := strings.Cut(s.Render("x"), "x")
+	k.list[i] = [2]string{on, off}
+	return k.list[i]
+}
+
+// inkLine — строка из кусков; соседние одного вида — одним куском.
+type inkLine struct {
+	inks *inks
+	b    strings.Builder
+	cur  ink
+	open bool
+}
+
+func (l *inkLine) add(i ink, s string) {
+	if !l.open || i != l.cur {
+		l.end()
+		l.b.WriteString(l.inks.of(i)[0])
+		l.cur, l.open = i, true
+	}
+	l.b.WriteString(s)
+}
+
+func (l *inkLine) end() string {
+	if l.open {
+		l.b.WriteString(l.inks.of(l.cur)[1])
+		l.open = false
+	}
+	return l.b.String()
+}
+
+// grid — строки данных на экране.
+func (t *Tab) grid(l Look) []string {
+	st, p, w := l.St, t.now(), t.gutter()
+	rows, cols, frozen := t.rows(), t.cols(), t.frozen()
 	sel, picked := t.marks()
-	var b strings.Builder
-	num := st.Header
-	corners := span(t.mark, t.cur)
-	if in := r >= corners.A.Row && r <= corners.B.Row && t.whole != Columns && !t.onPages && l.Focus; in && t.whole == Rows {
-		num = st.List.Cursor
-	} else if in {
-		num = st.Selected
+	corners, cursor := span(t.mark, t.cur), p.anchor(t.cur)
+	atCell := l.Focus && t.whole == Cells && !t.onPages && t.field == nil
+	inks := &inks{st, map[ink][2]string{}}
+	width := w // сколько знаков в строке
+	if n := len(cols); n > 0 {
+		if width += cols[n-1].x + cols[n-1].w; width < t.w {
+			width++
+		}
 	}
-	n := rowName(r)
-	b.WriteString(lined(num, true).Render(blanks(t.gutter()-2-len(n))+n+" ") + lined(sep(st, true), true).Render("│"))
-	for k := 0; k < len(cols); {
-		c := Ref{cols[k].col, r}
-		m, merged := p.merged(c)
-		w, next := cols[k].w, k+1
-		for merged && next < len(cols) && m.has(Ref{cols[next].col, r}) {
-			w += 1 + cols[next].w
-			next++
+	tail := blanks(t.w - width)
+	var empty string // пробелы пустых ячеек
+	for _, c := range cols {
+		if c.w > len(empty) {
+			empty = blanks(c.w)
 		}
-		end := cols[next-1]
-		at, text := c, true
-		if merged { // текст — в первой видимой строке объединённой
-			at = m.A
-			text = r == m.A.Row || i == 0 || rows[i-1] < m.A.Row
-		}
-		cell := Cell{}
-		if text {
-			cell = t.doc.cell(p, at)
-		}
-		style := st.Row
-		if cell.Err != "" {
-			style = st.Error
-		}
-		if cell.Bold {
-			style = style.Bold(true)
-		}
-		cursor := l.Focus && t.whole == Cells && !t.onPages && at == p.anchor(t.cur) && t.field == nil
-		switch {
-		case cursor:
-			style = st.List.Cursor.Bold(cell.Bold)
-		case picked.has(c) || sel.has(c):
-			style = style.Background(st.MarkBg[theme.Inactive])
-		}
-		under := !merged || r >= m.B.Row
-		b.WriteString(lined(style, under).Render(fitCell(cell, w)))
-		if x := t.gutter() + end.x + end.w; x < t.w {
-			line := sep(st, end.col == frozen.Col)
-			right := Ref{end.col + 1, r}
-			if sel.has(c) && sel.has(right) || picked.has(c) && picked.has(right) {
-				line = line.Background(st.MarkBg[theme.Inactive])
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		line := inkLine{inks: inks}
+		line.b.Grow(t.w * 3)
+		var under byte
+		if i < len(rows)-1 || len(rows) < t.body() { // под последней линию рисует рамка
+			if under = 'l'; r == frozen.Row {
+				under = 'f'
 			}
-			b.WriteString(lined(line, under).Render("│"))
 		}
-		k = next
+		num := ink{kind: 'n', under: under}
+		if r >= corners.A.Row && r <= corners.B.Row && t.whole != Columns && !t.onPages && l.Focus {
+			if num.on = 's'; t.whole == Rows {
+				num.on = 'c'
+			}
+		}
+		n := rowName(r)
+		line.add(num, blanks(w-2-len(n))+n+" ")
+		line.add(ink{kind: '|', strong: true, under: under}, "│")
+		for k := 0; k < len(cols); {
+			c := Ref{cols[k].col, r}
+			m, merged := p.merged(c)
+			wide, next := cols[k].w, k+1
+			for merged && next < len(cols) && m.has(Ref{cols[next].col, r}) {
+				wide += 1 + cols[next].w
+				next++
+			}
+			end := cols[next-1]
+			at, text := c, true
+			if merged { // текст — в первой видимой строке объединённой
+				at = m.A
+				text = r == m.A.Row || i == 0 || rows[i-1] < m.A.Row
+			}
+			low := under
+			if merged && r < m.B.Row {
+				low = 0
+			}
+			look := ink{under: low}
+			in := sel.has(c) || picked.has(c)
+			if atCell && at == cursor {
+				look.on = 'c'
+			} else if in {
+				look.on = 'm'
+			}
+			s := ""
+			if text && p.used[at] {
+				cell := t.doc.cell(p, at)
+				look.err, look.bold = cell.Err != "", cell.Bold
+				s = fitCell(cell, wide)
+			} else if wide <= len(empty) {
+				s = empty[:wide]
+			} else {
+				s = blanks(wide)
+			}
+			line.add(look, s)
+			if w+end.x+end.w < t.w {
+				edge := ink{kind: '|', strong: end.col == frozen.Col, under: low}
+				right := Ref{end.col + 1, r}
+				if sel.has(c) && sel.has(right) || picked.has(c) && picked.has(right) {
+					edge.on = 'm'
+				}
+				line.add(edge, "│")
+			}
+			k = next
+		}
+		if out[i] = line.end() + tail; width > t.w { // окно уже номеров строк
+			out[i] = ansi.Truncate(out[i], t.w, "")
+		}
 	}
-	return b.String()
+	return out
 }
 
 // marks — выделенное и ячейки, которые выбирают для формулы.

@@ -158,7 +158,8 @@ func (t *Tab) Release() (cmd tea.Cmd, ok bool) {
 		return nil, false
 	}
 	if was.width > 0 && was.width != was.was {
-		return t.try(func(b *Book) error { return b.setWidth(b.page(t.page), was.col, fileWidth(was.width)) }), true
+		page := t.page
+		return t.try(func(b *Book) error { return b.setWidth(b.page(page), was.col, fileWidth(was.width)) }), true
 	}
 	return nil, true
 }
