@@ -26,7 +26,7 @@ const (
 	// againFor — за одну вставку программа может прочитать буфер дважды.
 	againFor = 250 * time.Millisecond
 	// oldWait — сколько ждать прежнее содержимое буфера.
-	oldWait = 500 * time.Millisecond
+	oldWait = time.Second
 	// secretHint — «это пароль»: такое историю буфера не интересует (cliphist).
 	secretHint = "x-kde-passwordManagerHint"
 )

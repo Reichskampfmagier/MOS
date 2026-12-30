@@ -172,13 +172,24 @@ func (p *Clip) Types() []string {
 	return slices.Clone(p.offers[p.now])
 }
 
-// Read — содержимое буфера типов types. Кто не ответил за wait, того нет.
+// Read — содержимое буфера типов types, в том же порядке. Кто не ответил за
+// wait, того нет; типы читаются разом, чтобы медленный не отнял срок у других.
 func (p *Clip) Read(types []string, wait time.Duration) []Item {
-	var out []Item
+	got := make([]*Item, len(types))
 	until := time.Now().Add(wait)
-	for _, t := range types {
-		if data, err := p.read(t, until); err == nil {
-			out = append(out, Item{t, data})
+	var all sync.WaitGroup
+	for i, t := range types {
+		all.Go(func() {
+			if data, err := p.read(t, until); err == nil {
+				got[i] = &Item{t, data}
+			}
+		})
+	}
+	all.Wait()
+	var out []Item
+	for _, x := range got {
+		if x != nil {
+			out = append(out, *x)
 		}
 	}
 	return out
@@ -295,6 +306,21 @@ func readers(f int) []int {
 		return nil
 	}
 	want := "pipe:[" + strconv.FormatUint(st.Ino, 10) + "]"
+	for range 8 {
+		if out := holders(want); len(out) > 0 {
+			return out
+		}
+		p := []unix.PollFd{{Fd: int32(f)}}
+		if unix.Poll(p, 0); p[0].Revents&unix.POLLERR != 0 {
+			return nil // читать уже некому
+		}
+		time.Sleep(2 * time.Millisecond) // конец трубы как раз переходил к новому процессу
+	}
+	return nil
+}
+
+// holders — у каких процессов труба want открыта на чтение прямо сейчас.
+func holders(want string) []int {
 	procs, _ := filepath.Glob("/proc/[0-9]*")
 	var out []int
 	for _, p := range procs {

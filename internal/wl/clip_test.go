@@ -112,4 +112,26 @@ func TestClip(t *testing.T) {
 	if got := strings.TrimSpace(paste(t)); got != "" {
 		t.Errorf("буфер не пуст: %q", got)
 	}
+
+	// Один тип отдают медленно — остальные всё равно на месте.
+	q, err := OpenClip()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	p.Own(Source{Types: []string{"slow", "text/plain"}, Data: func(r Request) []byte {
+		if r.Type == "slow" {
+			time.Sleep(600 * time.Millisecond)
+		}
+		return []byte(r.Type)
+	}})
+	for range 40 {
+		if slices.Contains(q.Types(), "slow") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if got := q.Read([]string{"slow", "text/plain"}, 300*time.Millisecond); len(got) != 1 || got[0].Type != "text/plain" {
+		t.Errorf("прочитано %q", got)
+	}
 }
